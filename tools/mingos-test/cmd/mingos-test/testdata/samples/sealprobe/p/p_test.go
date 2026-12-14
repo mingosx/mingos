@@ -2,6 +2,7 @@ package p
 
 import (
 	"os"
+	"os/user"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,10 @@ func TestEnvSealedFromInit(t *testing.T) {
 	}
 	if initHome == fakeHome || strings.HasPrefix(initHome, fakeHome+string(os.PathSeparator)) {
 		t.Errorf("HOME at package init = %q is the entry's own home %q", initHome, fakeHome)
+	}
+	if u, err := user.Current(); err == nil && u.HomeDir != "" &&
+		(initHome == u.HomeDir || strings.HasPrefix(initHome, u.HomeDir+string(os.PathSeparator))) {
+		t.Errorf("HOME at package init = %q is the account's real home %q; want a sandbox", initHome, u.HomeDir)
 	}
 	if leaked {
 		t.Errorf("%s visible at package init (%q); want only whitelisted variables", leakName, initLeak)

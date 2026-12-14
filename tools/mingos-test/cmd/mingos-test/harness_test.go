@@ -11,7 +11,8 @@ package main
 // points at this module (so the samples' TestMain can go through
 // shared/testseal), and committed into its own git repository.
 //
-// The entry always gets a fake home directory (a per-run temp dir) and the
+// The entry gets the variables a real shell gives it — a home (a fake one,
+// a per-run temp dir) and no XDG_* variables — and the
 // harness checks after every run that nothing was written into it except
 // Go's own build cache and telemetry at their default locations ([补] 19:19).
 //
@@ -204,7 +205,10 @@ func (s *sample) write(t *testing.T, rel, content string) {
 
 func (s *sample) git(t *testing.T, args ...string) string {
 	t.Helper()
-	cmd := exec.Command(gitBin(), append([]string{"-C", s.dir}, args...)...)
+	// No background housekeeping: it would change .git after the commit
+	// returns and look like the entry wrote into the project.
+	pre := []string{"-C", s.dir, "-c", "gc.auto=0", "-c", "maintenance.auto=false"}
+	cmd := exec.Command(gitBin(), append(pre, args...)...)
 	cmd.Env = []string{
 		"PATH=/usr/bin:/bin",
 		"HOME=" + t.TempDir(),
@@ -259,12 +263,11 @@ type result struct {
 
 func defaultEnv(t *testing.T, home string) map[string]string {
 	return map[string]string{
-		"PATH":          childPath(),
-		"HOME":          home,
-		"GOCACHE":       shared.cache,
-		"XDG_DATA_HOME": filepath.Join(t.TempDir(), "xdg-data"),
-		"GOPROXY":       "off",
-		"TMPDIR":        os.TempDir(),
+		"PATH":    childPath(),
+		"HOME":    home,
+		"GOCACHE": shared.cache,
+		"GOPROXY": "off",
+		"TMPDIR":  os.TempDir(),
 	}
 }
 
@@ -323,6 +326,7 @@ func runEntryRaw(t *testing.T, spec runSpec) *result {
 	t.Helper()
 	home := t.TempDir()
 	cmd, env := startEntry(t, spec, home)
+	before := snapshotTree(t, spec.dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	start := time.Now()
@@ -342,7 +346,58 @@ func runEntryRaw(t *testing.T, spec runSpec) *result {
 	r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes(), elapsed: time.Since(start), home: home}
 	r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
 	assertHomeUntouched(t, home, env)
+	assertTreeUnchanged(t, spec.dir, before)
 	return r
+}
+
+// snapshotTree records every file under dir with its size, mode and
+// modification time.
+func snapshotTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	snap := map[string]string{}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil // file entries carry the evidence; directory times churn
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		snap[p] = fmt.Sprintf("%d %v %d", info.Size(), info.Mode(), info.ModTime().UnixNano())
+		return nil
+	})
+	return snap
+}
+
+// Test standard 5.3「不碰被测对象」; the real repository lives inside his
+// home, so「家目录一个文件都不多」covers the worktree too: after a run the
+// project tree (and its .git) is exactly as before.
+func assertTreeUnchanged(t *testing.T, dir string, before map[string]string) {
+	t.Helper()
+	after := snapshotTree(t, dir)
+	var diff []string
+	for p, v := range after {
+		if w, ok := before[p]; !ok {
+			diff = append(diff, "added "+p)
+		} else if w != v {
+			diff = append(diff, "changed "+p)
+		}
+	}
+	for p := range before {
+		if _, ok := after[p]; !ok {
+			diff = append(diff, "removed "+p)
+		}
+	}
+	if len(diff) > 0 {
+		slices.Sort(diff)
+		if len(diff) > 10 {
+			diff = append(diff[:10], "…")
+		}
+		t.Errorf("the run changed the project tree %s: %v", dir, diff)
+	}
 }
 
 // Intent [补] 19:19:「跑完一趟，除 Go 自己的编译缓存与遥测外，假家目录下没有新文件」.
@@ -614,6 +669,9 @@ func readHelp(t *testing.T, args ...string) helpDoc {
 	if r.exitCode != 0 {
 		t.Fatalf("%v: exit %d (signaled %v); want 0\nstdout:\n%s\nstderr:\n%s", args, r.exitCode, r.signaled, r.stdout, r.stderr)
 	}
+	if len(r.stderr) != 0 {
+		t.Errorf("%v: machine-mode help must keep stderr silent; got:\n%s", args, r.stderr)
+	}
 	var h helpDoc
 	dec := json.NewDecoder(bytes.NewReader(r.stdout))
 	if err := dec.Decode(&h); err != nil {
@@ -729,6 +787,7 @@ func runInPty(t *testing.T, dir string, env map[string]string, args ...string) (
 	}
 	cmd.Dir = dir
 	cmd.Env = envList(full)
+	before := snapshotTree(t, dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	out := make(chan []byte, 1)
@@ -746,6 +805,7 @@ func runInPty(t *testing.T, dir string, env map[string]string, args ...string) (
 		t.Fatalf("entry under a pty did not finish within 4 minutes")
 	}
 	assertHomeUntouched(t, home, full)
+	assertTreeUnchanged(t, dir, before)
 	return shown, cmd.ProcessState.ExitCode()
 }
 
@@ -753,7 +813,9 @@ func runInPty(t *testing.T, dir string, env map[string]string, args ...string) (
 func firstLine(b []byte) string {
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
-		if s := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "^D")); s != "" {
+		s := strings.TrimPrefix(sc.Text(), "^D")
+		s = strings.TrimLeftFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ' ' })
+		if s = strings.TrimSpace(s); s != "" {
 			return s
 		}
 	}

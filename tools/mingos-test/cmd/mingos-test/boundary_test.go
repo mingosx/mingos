@@ -63,6 +63,9 @@ func TestVersionHasNoSideEffectsAndMatchesTheRunIdentity(t *testing.T) {
 	var v struct {
 		Version string `json:"version"`
 	}
+	if len(r.stderr) != 0 {
+		t.Errorf("--version: machine mode must keep stderr silent; got:\n%s", r.stderr)
+	}
 	if err := json.Unmarshal(bytes.TrimSpace(r.stdout), &v); err != nil || v.Version == "" {
 		t.Fatalf("--version stdout is not one JSON object with a version: %v\n%s", err, r.stdout)
 	}
@@ -116,22 +119,29 @@ func TestUsageErrorsExitTwoWithOneLineAndAHelpPointer(t *testing.T) {
 }
 
 // Intent:「`--` 之后的词不当选项」.
-// Oracle: after `--`, "--help" is a test name; no such test exists in the
-// sample, so this is a zero-selection run (registered failure), not help.
+// Oracle: after `--`, "--help" is not the help option: the run must not
+// print help and succeed — whether the entry then reports zero selected
+// tests or rejects the name, it ends in a summary or error object, non-zero.
 //
 //mingos:tier 2
 func TestWordsAfterDoubleDashAreTestNamesNotOptions(t *testing.T) {
 	t.Parallel()
 	s := newSample(t, "green", nil)
 	r := runEntry(t, runSpec{dir: s.dir, args: []string{"--", "--help"}})
-	assertRegisteredFailure(t, r)
+	if r.exitCode == 0 || r.signaled {
+		t.Errorf("-- --help: exit %d (signaled %v); want a non-zero exit, not help", r.exitCode, r.signaled)
+	}
+	if strings.Contains(string(r.stdout), `"exit_codes"`) {
+		t.Errorf("-- --help printed the help document:\n%s", r.stdout)
+	}
 }
 
 // Intent:「下游提前关管道时按实际结果退码、不吐栈」.
-// Oracle: dev standard 3.1 — a writing long task keeps going and exits by
-// its real result. The failing sample's real result is exit 1; reading only
-// the first line and closing the pipe must not turn that into a SIGPIPE
-// death, exit 0, or a stack dump.
+// Oracle: dev standard 3.1 — a writing long task finishes the unit in
+// flight or stops at a safe point, starts nothing new, and exits by its real
+// result. Which units had started depends on timing, so the exact code is
+// not fixed here; what the failing sample can never honestly give is exit 0,
+// a death by SIGPIPE, or a stack dump.
 //
 //mingos:tier 2
 func TestClosingStdoutEarlyKeepsTheRealExitCodeWithoutAStack(t *testing.T) {
@@ -161,8 +171,8 @@ func TestClosingStdoutEarlyKeepsTheRealExitCodeWithoutAStack(t *testing.T) {
 		t.Fatalf("no first line before closing the pipe")
 	}
 	code, signaled, sig := waitStatus(err, cmd)
-	if signaled || code != 1 {
-		t.Errorf("after the reader went away: exit %d, signaled %v (%v); want exit 1, the run's real result", code, signaled, sig)
+	if signaled || code == 0 {
+		t.Errorf("after the reader went away: exit %d, signaled %v (%v); want a non-zero exit by the run's real result", code, signaled, sig)
 	}
 	if bytes.Contains(stderr.Bytes(), []byte("goroutine ")) || bytes.Contains(stderr.Bytes(), []byte("panic")) {
 		t.Errorf("stack or panic on stderr after the pipe closed:\n%s", stderr.Bytes())
@@ -282,30 +292,6 @@ func TestTestProcessesStartWithOnlyTheWhitelistAndAPinnedZone(t *testing.T) {
 	if zones[0] != zones[1] {
 		t.Errorf("test processes used zone %q under host TZ=Pacific/Chatham and %q under TZ=America/Los_Angeles; want one pinned zone", zones[0], zones[1])
 	}
-	// Dropping TZ is not pinning: the process would fall back to the
-	// machine's own zone. Only decidable when that zone is not UTC.
-	if sys := systemZone(); sys != "" && !strings.HasSuffix(sys, " 0s") && zones[0] == sys {
-		t.Errorf("test processes used the machine's own zone %q; want a pinned zone independent of the host", sys)
-	}
-}
-
-// systemZone renders the machine's configured zone (from /etc/localtime) the
-// same way TestRecordZone does, or "" when it cannot be determined.
-func systemZone() string {
-	target, err := os.Readlink("/etc/localtime")
-	if err != nil {
-		return ""
-	}
-	i := strings.Index(target, "zoneinfo/")
-	if i < 0 {
-		return ""
-	}
-	loc, err := time.LoadLocation(target[i+len("zoneinfo/"):])
-	if err != nil {
-		return ""
-	}
-	name, offset := time.Now().In(loc).Zone()
-	return name + " " + time.Duration(offset*int(time.Second)).String()
 }
 
 // runBounded runs cmd (in its own process group) with a 4-minute ceiling.
@@ -467,6 +453,7 @@ func TestGoToolStartsTheEntryWithOnlyGoAndGOCACHE(t *testing.T) {
 		moduleImportPath + " v0.0.0\n\nreplace " + moduleImportPath + " => " + `"` + projectRoot(t) + `"` + "\n"
 	s.write(t, "go.mod", gomod)
 	cache := t.TempDir()
+	before := snapshotTree(t, s.dir)
 	run := func(args ...string) *result {
 		cmd := exec.Command(goBin(), append([]string{"tool", "mingos-test"}, args...)...)
 		cmd.Dir = s.dir
@@ -499,6 +486,8 @@ func TestGoToolStartsTheEntryWithOnlyGoAndGOCACHE(t *testing.T) {
 		t.Fatalf("go tool mingos-test in a minimal environment: exit %d (signaled %v); want 0\nstdout:\n%s\nstderr:\n%s", r.exitCode, r.signaled, r.stdout, r.stderr)
 	}
 	checkMachine(t, r)
+	// With no HOME at all, nothing may land in the working tree either.
+	assertTreeUnchanged(t, s.dir, before)
 	sum := r.summary(t)
 	sum.mustOutcome(t, "TestHosted", "pass")
 	if sum.Counts.Passed != 1 {

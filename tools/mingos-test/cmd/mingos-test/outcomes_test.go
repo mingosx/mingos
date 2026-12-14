@@ -26,14 +26,16 @@ import (
 //     name-based global skip would wrongly drop it — the reason the intent
 //     discarded that design);
 //   - out of scope: tier3.TestGamma, tier3.TestGammaExtra (tier 3);
-//   - excluded by platform: plat.TestOnlyOnWindows (//go:build windows),
+//   - excluded by platform: plat.TestOnlyOnWindows (//go:build windows line only, no suffix),
 //     plat.TestSuffixWindows (_windows file-name suffix only), and
 //     winonly.TestWinOnlyPkg (a package that exists only on Windows);
 //   - package nofiles has no test files;
+//   - a/testdata/ holds test files (one package Windows-only) that Go never
+//     builds: they appear in no list at all;
 //   - HEAD of the sample's git repository.
 //
 //mingos:tier 2
-func TestGreenSampleDefaultRunPassesTiersOneAndTwoAndReportsReadings(t *testing.T) {
+func TestGreenSampleDefaultRunSelectsTiersOneAndTwoListsExclusionsAndReportsReadings(t *testing.T) {
 	t.Parallel()
 	s := newSample(t, "green", nil)
 	r := runEntry(t, runSpec{dir: s.dir})
@@ -61,6 +63,11 @@ func TestGreenSampleDefaultRunPassesTiersOneAndTwoAndReportsReadings(t *testing.
 		}
 		if o.Package == s.pkg("nofiles") {
 			t.Errorf("package without test files produced an outcome: %+v", o)
+		}
+	}
+	for _, name := range []string{"TestInsideTestdata", "TestInsideTestdataWindows"} {
+		if strings.Contains(string(r.terminal), name) {
+			t.Errorf("%s lives under testdata/ and must appear in no list:\n%s", name, r.terminal)
 		}
 	}
 	for _, name := range []string{"TestGamma", "TestGammaExtra"} {
@@ -138,7 +145,10 @@ func TestOneFailingAssertionExitsOneAndNamesThatTest(t *testing.T) {
 
 // Intent:「用例级的跳过记没处理完」——「样本里一条用例自己跳过，它记没处理完、整趟退 1」.
 // Oracle: the skipping sample — TestSkipsItself calls t.Skip, TestRuns passes;
-// one of two processed → only part processed → exit 1.
+// TestTableWithSkippedRow passes as a whole while one of its subtests skips
+// (go test -json reports the parent as pass): units are top-level tests
+// ([裁] 19:38 ⑤), and a unit with a skipped row is not a clean pass —
+// tester's call, reported for [裁] — so it is unprocessed too. Exit 1.
 //
 //mingos:tier 2
 func TestCaseLevelSkipIsUnprocessedAndRunExitsOne(t *testing.T) {
@@ -151,6 +161,7 @@ func TestCaseLevelSkipIsUnprocessedAndRunExitsOne(t *testing.T) {
 	sum := r.summary(t)
 	sum.mustOutcome(t, "TestSkipsItself", "unprocessed")
 	sum.mustOutcome(t, "TestRuns", "pass")
+	sum.mustOutcome(t, "TestTableWithSkippedRow", "unprocessed")
 }
 
 // Intent:「编不过的包，静态列得出的用例逐个记没处理完；一条都没处理完时退登记的失败码（不是
@@ -245,7 +256,9 @@ func TestNamingAPlatformExcludedTestRecordsItUnprocessed(t *testing.T) {
 // Oracle: in the crash sample every test of package c panics if it is the
 // first to run, so whatever the order exactly one starts (and crashes) and
 // three never start; Go prints no event at all for those three. Package
-// fine is unaffected.
+// exiter's only test calls os.Exit(3): it has a run event and no terminal
+// event, and its package fails — processed, bad (and no timeout involved).
+// Package fine is unaffected.
 //
 //mingos:tier 2
 func TestCrashRecordsTheCrashedTestFailedAndTheNeverStartedUnprocessed(t *testing.T) {
@@ -269,8 +282,11 @@ func TestCrashRecordsTheCrashedTestFailedAndTheNeverStartedUnprocessed(t *testin
 		t.Errorf("package c outcomes %v; want exactly 1 fail (the crash) and 3 unprocessed (never started)", got)
 	}
 	sum.mustOutcomeIn(t, s.pkg("fine"), "TestStillFine", "pass")
-	if sum.Counts.Selected != 5 {
-		t.Errorf("counts.selected = %d; want 5", sum.Counts.Selected)
+	if o := sum.mustOutcomeIn(t, s.pkg("exiter"), "TestExits", "fail"); o.Reason == "timeout" {
+		t.Errorf("exiter.TestExits ended the process itself; reason %q must not claim a timeout", o.Reason)
+	}
+	if sum.Counts.Selected != 6 {
+		t.Errorf("counts.selected = %d; want 6", sum.Counts.Selected)
 	}
 }
 

@@ -19,13 +19,18 @@ func (r *countingRunner) Run() int { r.runs++; return 0 }
 // Intent:「封死先做阳性对照」——「把封死故意弄失效时，阳性对照拦下、一条不跑」; test standard
 // 3.3「认的是真拦得住，不是一个标记」.
 // Oracle: HOME starts at a directory anyone can write into, and the seal
-// handed to Run is broken in two ways — it does nothing, or it does rewrite
-// HOME (and leaves a marker variable behind) but to another writable
-// directory. A control that checks reality must refuse to call m.Run in
+// handed to Run is broken in three ways — it does nothing; it rewrites HOME
+// to a path that does not exist yet but can be created (test standard 3.3:
+// 「指向现在不存在的路径不够」); or it rewrites HOME (and leaves a marker
+// variable behind) but to another writable directory. A control that checks reality must refuse to call m.Run in
 // both cases, and Run must report failure (non-zero).
 func TestRunWithBrokenSealNeverCallsRunAndFails(t *testing.T) {
 	broken := map[string]func(t *testing.T) func() error{
 		"does nothing": func(t *testing.T) func() error { return func() error { return nil } },
+		"rewrites HOME to a path that does not exist yet but can be created": func(t *testing.T) func() error {
+			notYet := filepath.Join(t.TempDir(), "not-yet", "there")
+			return func() error { os.Setenv("HOME", notYet); return nil }
+		},
 		"rewrites HOME to another writable dir": func(t *testing.T) func() error {
 			elsewhere := t.TempDir()
 			return func() error {
