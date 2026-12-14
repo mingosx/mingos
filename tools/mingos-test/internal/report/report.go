@@ -27,7 +27,7 @@ type Start struct {
 // Progress is one test's outcome as soon as it is known.
 type Progress struct {
 	Type string `json:"type"` // "progress"
-	run.Outcome
+	run.Progress
 }
 
 // GoCache is the build cache the go children use and where that came from.

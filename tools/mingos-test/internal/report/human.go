@@ -71,7 +71,12 @@ func (h *Human) Start(s Start) error {
 	return nil
 }
 
-func (h *Human) Progress(Progress) error {
+// Progress counts tests as they end, so the counter moves while a package
+// is still running.
+func (h *Human) Progress(p Progress) error {
+	if p.Stage != run.StageTestEnded {
+		return nil
+	}
 	h.done++
 	if h.Redraw {
 		fmt.Fprintf(h.Err, "\r  %s%s%d/%d", "跑完", strings.Repeat(" ", verbWidth-width("跑完")), h.done, h.total)
@@ -199,9 +204,11 @@ var reasons = map[string]string{
 	run.ReasonFailed:           "失败",
 	run.ReasonTimeout:          "失败：超时，整个包被收掉",
 	run.ReasonProcessEnded:     "失败：测试进程中途退出",
+	run.ReasonPackageFailed:    "失败：测试本身过了，所在的测试进程随后失败（多半是 TestMain 收尾）",
 	run.ReasonSkipped:          "没处理完：自己跳过了",
 	run.ReasonSubtestSkipped:   "没处理完：有子测试跳过了",
 	run.ReasonBuildFailed:      "没处理完：所在的包编不过",
+	run.ReasonUnparsable:       "没处理完：测试文件有语法错误，所在的包编不过",
 	run.ReasonNotStarted:       "没处理完：没开跑",
 	run.ReasonNoResult:         "没处理完：开跑了但没有结果",
 	run.ReasonStopped:          "没处理完：运行被停下",

@@ -33,9 +33,10 @@ type Runner struct {
 	Seed        int64         // go test -shuffle seed
 	Parallelism int           // go test -p and -parallel
 	Timeout     time.Duration // per package; zero means the sum of the tier limits of its selected tests
-	// Progress is told each outcome as soon as it is known; an error
-	// (the reader went away) stops the run at a safe point.
-	Progress func(Outcome) error
+	// Progress is told each test's end and each final outcome as soon as
+	// they are known; an error (the reader went away) stops the run at a
+	// safe point.
+	Progress func(Progress) error
 }
 
 // Result is what a run produced.
@@ -168,8 +169,8 @@ func (r *Runner) goTest(ctx context.Context, p plan, ev *events) error {
 	})
 
 	ev.records = p.config.Records
-	ev.pump(stdout, func(o Outcome) {
-		if r.Progress(o) != nil {
+	ev.pump(stdout, func(p Progress) {
+		if r.Progress(p) != nil {
 			stop()
 		}
 	})
@@ -220,7 +221,8 @@ type event struct {
 type testState struct {
 	ran        bool
 	subSkipped bool
-	final      string // pass, fail or skip; empty while it has none
+	final      string   // pass, fail or skip; empty while it has none
+	decided    *Outcome // fixed when its package ended
 	out        tail
 }
 
@@ -271,7 +273,7 @@ func (e *events) pkg(path string) *pkgState {
 
 // pump reads go test -json to its end. It reads whole lines (no line
 // length limit), so a test printing a huge line cannot hide later events.
-func (e *events) pump(r io.Reader, progress func(Outcome)) {
+func (e *events) pump(r io.Reader, progress func(Progress)) {
 	br := bufio.NewReader(r)
 	for {
 		line, err := br.ReadBytes('\n')
@@ -292,7 +294,7 @@ func (e *events) pump(r io.Reader, progress func(Outcome)) {
 	}
 }
 
-func (e *events) handle(ev event, progress func(Outcome)) {
+func (e *events) handle(ev event, progress func(Progress)) {
 	if ev.Test == "" {
 		e.handlePackage(ev, progress)
 		return
@@ -310,10 +312,12 @@ func (e *events) handle(ev event, progress func(Outcome)) {
 		st.ran = true
 	case ev.Action == "pass" || ev.Action == "fail" || ev.Action == "skip":
 		st.final = ev.Action
+		progress(Progress{Stage: StageTestEnded, GoResult: ev.Action,
+			Outcome: Outcome{Package: ev.Package, Test: top, Tier: e.tiers[[2]string{ev.Package, top}]}})
 	}
 }
 
-func (e *events) handlePackage(ev event, progress func(Outcome)) {
+func (e *events) handlePackage(ev event, progress func(Progress)) {
 	path := ev.Package
 	if path == "" {
 		path = ev.ImportPath
@@ -328,14 +332,17 @@ func (e *events) handlePackage(ev event, progress func(Outcome)) {
 	case "fail", "pass", "skip":
 		// The package's test process has ended: only now is each of its
 		// tests' outcome known, since the process can still fail after
-		// its tests passed.
+		// its tests passed. Decided here, it is final: nothing that
+		// happens to the run later (a stop) rewrites it.
 		p.failed = p.failed || ev.Action == "fail"
 		p.buildFailed = p.buildFailed || ev.FailedBuild != ""
 		if p.failed {
 			e.readTimeouts()
 		}
 		for _, name := range e.selected[path] {
-			progress(e.outcome(discover.Test{Package: path, Name: name, Tier: e.tiers[[2]string{path, name}]}))
+			o := e.outcome(discover.Test{Package: path, Name: name, Tier: e.tiers[[2]string{path, name}]})
+			e.test(path, name).decided = &o
+			progress(Progress{Stage: StageDecided, Outcome: o})
 		}
 	}
 }
@@ -352,9 +359,18 @@ func (e *events) readTimeouts() {
 // failExplained reports whether a test of the package itself failed or
 // was cut off, which accounts for its package failing.
 func (e *events) failExplained(pkg string) bool {
+	return e.any(pkg, func(st *testState) bool { return st.final == "fail" || (st.ran && st.final == "") })
+}
+
+// cutOff reports whether a test of the package was running when its
+// process ended, so a time limit hit the package inside that test.
+func (e *events) cutOff(pkg string) bool {
+	return e.any(pkg, func(st *testState) bool { return st.ran && st.final == "" })
+}
+
+func (e *events) any(pkg string, f func(*testState) bool) bool {
 	for _, name := range e.selected[pkg] {
-		st := e.test(pkg, name)
-		if st.final == "fail" || (st.ran && st.final == "") {
+		if f(e.test(pkg, name)) {
 			return true
 		}
 	}
@@ -368,8 +384,8 @@ func (e *events) judge(pkg string, st *testState) (string, string) {
 	switch {
 	case st.final == "fail":
 		return Fail, ReasonFailed
-	case st.final != "" && timedOut && !e.failExplained(pkg):
-		return Fail, ReasonTimeout // its process hung after it ended, until the package's limit
+	case st.final != "" && timedOut && !e.cutOff(pkg):
+		return Fail, ReasonTimeout // its process hung outside any test, until the package's limit
 	case st.final != "" && p.failed && !p.buildFailed && !e.stopped.Load() && !e.failExplained(pkg):
 		return Fail, ReasonPackageFailed
 	case st.final == "pass" && st.subSkipped:
@@ -396,6 +412,9 @@ func (e *events) judge(pkg string, st *testState) (string, string) {
 
 func (e *events) outcome(t discover.Test) Outcome {
 	st := e.test(t.Package, t.Name)
+	if st.decided != nil {
+		return *st.decided
+	}
 	o, reason := e.judge(t.Package, st)
 	out := Outcome{Package: t.Package, Test: t.Name, Tier: t.Tier, Outcome: o, Reason: reason}
 	if o != Pass {

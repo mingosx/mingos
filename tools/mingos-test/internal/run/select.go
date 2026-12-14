@@ -47,10 +47,26 @@ type Outcome struct {
 	Package string `json:"package"`
 	Test    string `json:"test"`
 	Tier    int    `json:"tier"`
-	Outcome string `json:"outcome"`
+	Outcome string `json:"outcome,omitempty"` // always set, except on a "test_ended" progress
 	Reason  string `json:"reason,omitempty"`
 	File    string `json:"file,omitempty"`   // for an unparsable test file, whose tests cannot be listed
 	Output  string `json:"output,omitempty"` // tail of what it (or its package) printed, when it did not pass
+}
+
+// Progress stages. A test reports "test_ended" when go test shows its own
+// end (GoResult says how, the outcome is not final yet: its test process
+// can still fail afterwards), and "decided" when its package ends and its
+// outcome is final — the outcome the summary carries.
+const (
+	StageTestEnded = "test_ended"
+	StageDecided   = "decided"
+)
+
+// Progress is one step of a run as it happens.
+type Progress struct {
+	Stage    string `json:"stage"`
+	GoResult string `json:"go_result,omitempty"` // pass, fail or skip, on "test_ended"
+	Outcome
 }
 
 // Selection is the result of applying a Scope to the discovered tests.

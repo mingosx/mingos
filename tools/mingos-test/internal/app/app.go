@@ -85,7 +85,7 @@ func (a *App) Run(ctx context.Context) int {
 		stop() // nobody reads: start nothing
 	}
 	r := run.Runner{Go: pre.goChild, Self: a.Self, Tmp: tmp, Seed: seed, Parallelism: parallelism, Timeout: a.Request.Timeout,
-		Progress: func(o run.Outcome) error { return a.Out.Progress(report.Progress{Type: "progress", Outcome: o}) }}
+		Progress: func(p run.Progress) error { return a.Out.Progress(report.Progress{Type: "progress", Progress: p}) }}
 	res, err := r.Run(runCtx, pre.packages, sel)
 	if err != nil {
 		return a.fail(ctx, cli.NewError(codeRun, err.Error(), "", nil))
