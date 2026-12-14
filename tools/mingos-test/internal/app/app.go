@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,7 +63,7 @@ func (a *App) Run(ctx context.Context) int {
 	if err != nil {
 		return a.fail(ctx, cli.NewError(codeTmp, err.Error(), "", nil))
 	}
-	defer os.RemoveAll(tmp)
+	defer removeAll(tmp)
 
 	pre, err := a.prepare(ctx, tmp)
 	if err != nil {
@@ -160,14 +161,22 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 	if err := os.Mkdir(goTmp, 0o700); err != nil {
 		return p, cli.NewError(codeTmp, err.Error(), "", nil)
 	}
-	// Asked with the caller's own environment, so Go reports its default
-	// cache (or the caller's GOCACHE) the way it would for the caller.
-	asked := gocmd.Go{Path: a.GoPath, Env: append(slices.Clone(a.Env), "GOTOOLCHAIN=local", "TMPDIR="+goTmp), Dir: a.Dir}
-	out, err := asked.Output(ctx, "env", "-json", "GOCACHE", "GOMOD")
+	// Every go child gets the caller's own environment, home included,
+	// exactly as when the caller runs go: Go reads its own settings and
+	// keeps its build cache where it always does. A Go that shares a build
+	// cache with go commands run with the home, but runs without it, misreads
+	// that cache (it takes every directory for the immutable module cache):
+	// so the go children are not cut off from the home. Only the local
+	// toolchain is pinned, and Go's temporary files go into the run's own
+	// directory. The test processes never see this home: the -exec layer
+	// gives them the sealed one.
+	goEnv := append(slices.Clone(a.Env), "GOTOOLCHAIN=local", "TMPDIR="+goTmp)
+	asked := gocmd.Go{Path: a.GoPath, Env: goEnv, Dir: a.Dir}
+	out, err := asked.Output(ctx, "env", "-json", "GOCACHE", "GOMOD", "GOMODCACHE")
 	if err != nil {
 		return p, cli.NewError(codeGoEnv, err.Error(), "", nil)
 	}
-	var goenv struct{ GOCACHE, GOMOD string }
+	var goenv struct{ GOCACHE, GOMOD, GOMODCACHE string }
 	if err := json.Unmarshal(out, &goenv); err != nil {
 		return p, cli.NewError(codeGoEnv, fmt.Sprintf("go env output: %v", err), "", nil)
 	}
@@ -183,7 +192,14 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 	if v, ok := lookup(a.Env, "GOCACHE"); ok && v != "" {
 		p.cache.Source = "GOCACHE"
 	}
-	p.goChild = gocmd.Go{Path: a.GoPath, Env: goChildEnv(a.Env, goenv.GOCACHE, goTmp), Dir: p.root}
+	if goenv.GOMODCACHE == "" {
+		// No home and no GOPATH: without a module cache Go takes every
+		// directory for the immutable module cache and serves stale
+		// listings and builds from GOCACHE once the code changes. The run
+		// gives it one of its own, removed with the run's directory.
+		goEnv = append(goEnv, "GOMODCACHE="+filepath.Join(tmp, "modcache"))
+	}
+	p.goChild = gocmd.Go{Path: a.GoPath, Env: goEnv, Dir: p.root}
 	p.packages, err = discover.Load(ctx, p.goChild, p.root, a.SealPath, command.Tiers)
 	if err != nil {
 		return p, err
@@ -203,24 +219,17 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 	return p, nil
 }
 
-// homeVars are the variables through which Go finds the user's home,
-// configuration and cache. The go children get none of them: they get the
-// build cache by GOCACHE and write nothing into the home (no telemetry,
-// no default cache).
-var homeVars = []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"}
-
-// goChildEnv is the environment of every go child after `go env`: the
-// entry's own minus the home, with the build cache spelled out, the local
-// toolchain only and the run's temporary directory.
-func goChildEnv(env []string, gocache, tmp string) []string {
-	var out []string
-	for _, kv := range env {
-		k, _, _ := strings.Cut(kv, "=")
-		if !slices.Contains(homeVars, k) && k != "GOCACHE" && k != "GOTOOLCHAIN" && k != "TMPDIR" {
-			out = append(out, kv)
+// removeAll removes the run's directory, module cache included: Go makes
+// the module cache's directories read-only, so they are made writable
+// first.
+func removeAll(dir string) {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
 		}
-	}
-	return append(out, "GOCACHE="+gocache, "GOTOOLCHAIN=local", "TMPDIR="+tmp)
+		return nil
+	})
+	_ = os.RemoveAll(dir)
 }
 
 func lookup(env []string, key string) (string, bool) {

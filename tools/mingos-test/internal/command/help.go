@@ -46,8 +46,9 @@ func Help() HelpDoc {
 			"(progress on stderr, the result on stdout), with the same exit code.",
 		MachineOut: "Otherwise JSON Lines on stdout, stderr silent: a \"start\" line (version, run_id), \"progress\" lines, " +
 			"and exactly one terminal line last — \"summary\" when tests were selected, \"error\" when the run could not start.",
-		Writes: "Nothing in the project or the home directory; its own temporary area under TMPDIR is removed before it exits. " +
-			"Go's build cache is used where Go puts it (GOCACHE when given).",
+		Writes: "Nothing in the project; its own temporary area under TMPDIR is removed before it exits. " +
+			"The go commands it starts run with the caller's environment and write only what go always writes: " +
+			"its build cache (GOCACHE when given) and telemetry. Test processes see a sealed home instead of the real one.",
 		TierRule: "A test declares its tier with the line //mingos:tier N (N = 1, 2 or 3) in its doc comment; without one it is tier 1. " +
 			"Any other //mingos: line, or a tier directive not on a test function, stops the run naming the file.",
 		Arguments: []Argument{{Name: "TestName", Repeatable: true,
