@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mingosx/mingos/shared/testseal"
 )
 
 // Read during package initialisation, i.e. before TestMain (and so before
@@ -54,6 +56,19 @@ func TestEnvSealedFromInit(t *testing.T) {
 func TestRecordZone(t *testing.T) {
 	if err := os.WriteFile(zoneFile, []byte(initZone+"\n"), 0o644); err != nil {
 		t.Fatalf("write zone file: %v", err)
+	}
+}
+
+// TestZonePinnedFromInit passes only when, already at package init, the
+// process used the zone the sealing module names (its single source).
+func TestZonePinnedFromInit(t *testing.T) {
+	loc, err := time.LoadLocation(testseal.Zone)
+	if err != nil {
+		t.Fatalf("load %s: %v", testseal.Zone, err)
+	}
+	name, offset := time.Now().In(loc).Zone()
+	if want := name + " " + time.Duration(offset*int(time.Second)).String(); initZone != want {
+		t.Errorf("zone at package init = %q; want the pinned %s (%q)", initZone, testseal.Zone, want)
 	}
 }
 

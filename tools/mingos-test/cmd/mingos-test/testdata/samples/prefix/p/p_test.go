@@ -13,6 +13,8 @@ func TestGamma(t *testing.T) {}
 //
 //mingos:tier 3
 func TestGammaSlow(t *testing.T) {
-	_ = os.WriteFile(marker, []byte("ran\n"), 0o644)
+	if err := os.WriteFile(marker, []byte("ran\n"), 0o644); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
 	t.Fatal("tier 3: must not run by default")
 }

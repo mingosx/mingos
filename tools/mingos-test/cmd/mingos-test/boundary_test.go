@@ -271,6 +271,10 @@ func TestAbortSignalEndsTheRunAsAbortedAndLeavesNoOrphans(t *testing.T) {
 // values with the entry's fake home and an extra variable given to the
 // entry; TestRecordZone writes the zone the test process uses, and two runs
 // started under different host TZ values must see the same zone;
+// TestZonePinnedFromInit checks the zone at package init against the one
+// shared/testseal names (single source) — so a -exec layer that hands over
+// no TZ at all (process falls back to the machine's zone) is caught too,
+// unless the machine itself runs in that zone;
 // TestSentinelFails always fails, proving outcomes were really observed.
 //
 //mingos:tier 2
@@ -298,6 +302,7 @@ func TestTestProcessesStartWithOnlyTheWhitelistAndAPinnedZone(t *testing.T) {
 		sum := r.summary(t)
 		sum.mustOutcome(t, "TestEnvSealedFromInit", "pass")
 		sum.mustOutcome(t, "TestRecordZone", "pass")
+		sum.mustOutcome(t, "TestZonePinnedFromInit", "pass")
 		sum.mustOutcome(t, "TestSentinelFails", "fail")
 		data, err := os.ReadFile(zoneFile)
 		if err != nil {

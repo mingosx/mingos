@@ -19,6 +19,12 @@ func Example_wrong() {
 	// Output: expected
 }
 
+// Example_noOutput has no output comment: go test compiles it but never
+// runs it, so it is not a test that can have an outcome.
+func Example_noOutput() {
+	fmt.Println("not checked")
+}
+
 // FuzzSeed runs its seed corpus under plain go test; the seed fails.
 func FuzzSeed(f *testing.F) {
 	f.Add("boom")

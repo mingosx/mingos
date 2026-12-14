@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -484,6 +485,10 @@ func TestExamplesAndFuzzSeedsAreRunAndReported(t *testing.T) {
 	sum.mustOutcome(t, "Example_ok", "pass")
 	sum.mustOutcome(t, "Example_wrong", "fail")
 	sum.mustOutcome(t, "FuzzSeed", "fail")
+	// Example_noOutput has no output comment: go test never runs it.
+	if o, ok := sum.find("Example_noOutput"); ok {
+		t.Errorf("Example_noOutput (never run by go test) got an outcome: %+v", o)
+	}
 }
 
 // Intent:「故意弄坏一条测试再跑，它报红…退出时不报成功」and「时限落在包上…写明是超时」;
@@ -529,9 +534,26 @@ func TestSyntaxErrorInOnePackageDoesNotStopTheOthers(t *testing.T) {
 	if r.exitCode != 1 || r.signaled {
 		t.Errorf("exit %d (signaled %v); want 1 — one package ran, one could not", r.exitCode, r.signaled)
 	}
-	r.summary(t).mustOutcomeIn(t, s.pkg("ok"), "TestStillRuns", "pass")
+	sum := r.summary(t)
+	sum.mustOutcomeIn(t, s.pkg("ok"), "TestStillRuns", "pass")
 	if !strings.Contains(string(r.terminal), s.pkg("broken")) && !strings.Contains(string(r.terminal), "broken_test.go") {
 		t.Errorf("summary names neither the broken package nor its file:\n%s", r.terminal)
+	}
+	// What cannot compile is not processed — never a processed-bad fail.
+	unprocessed := 0
+	for _, o := range sum.Outcomes {
+		if o.Package != s.pkg("broken") {
+			continue
+		}
+		switch o.Outcome {
+		case "unprocessed":
+			unprocessed++
+		default:
+			t.Errorf("broken package unit %+v; a package that cannot compile is unprocessed", o)
+		}
+	}
+	if unprocessed == 0 {
+		t.Errorf("no unprocessed unit for %s; outcomes: %+v", s.pkg("broken"), sum.Outcomes)
 	}
 }
 
@@ -557,5 +579,68 @@ func TestDefaultRunDoesNotRunATierThreeTestSharingANamePrefix(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Errorf("tier-3 TestGammaSlow ran in a default run")
+	}
+
+	// Positive control in the same test: named, TestGammaSlow does run and
+	// does leave its marker, so the absence above means something.
+	named := runEntry(t, runSpec{dir: s.dir, args: []string{"TestGammaSlow"}})
+	named.summary(t).mustOutcome(t, "TestGammaSlow", "fail")
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("named TestGammaSlow left no marker (%v); the marker is not a working witness", err)
+	}
+}
+
+// Test standard 3.6「重放用同一个种子、串行跑」, behind the intent's「用例顺序随机、
+// 带种子…用同一个种子重放」. Oracle: the parallel sample's six t.Parallel
+// tests (two packages) record how many tests were running at once. Without
+// --seed and with parallelism above 1, some overlap must show (control: the
+// detector works); with --seed nothing may overlap, within or across
+// packages, and the reading says 1.
+//
+//mingos:tier 3
+func TestSeedReplayReallyRunsSerially(t *testing.T) {
+	t.Parallel()
+	running, seen := t.TempDir(), t.TempDir()
+	gen := map[string]string{}
+	for _, p := range []string{"x", "y"} {
+		gen[p+"/zz_gen_test.go"] = genConst(p, "runningDir", running, "seenDir", seen)
+	}
+	s := newSample(t, "parallel", gen)
+	maxSeen := func() int {
+		entries, err := os.ReadDir(seen)
+		if err != nil || len(entries) != 6 {
+			t.Fatalf("concurrency records: %d (%v); want 6", len(entries), err)
+		}
+		m := 0
+		for _, e := range entries {
+			data, _ := os.ReadFile(filepath.Join(seen, e.Name()))
+			n, _ := strconv.Atoi(string(data))
+			m = max(m, n)
+			_ = os.Remove(filepath.Join(seen, e.Name()))
+		}
+		return m
+	}
+
+	free := runEntry(t, runSpec{dir: s.dir})
+	if free.exitCode != 0 {
+		t.Fatalf("default run: exit %d\n%s", free.exitCode, free.terminal)
+	}
+	if p := free.summary(t).Parallelism; p > 1 {
+		if m := maxSeen(); m < 2 {
+			t.Fatalf("control: parallelism %d but at most %d test running at once; the detector sees nothing", p, m)
+		}
+	} else {
+		maxSeen()
+	}
+
+	replay := runEntry(t, runSpec{dir: s.dir, args: []string{"--seed", "5"}})
+	if replay.exitCode != 0 {
+		t.Fatalf("--seed 5: exit %d\n%s", replay.exitCode, replay.terminal)
+	}
+	if m := maxSeen(); m != 1 {
+		t.Errorf("--seed replay had up to %d tests running at once; a replay runs serially", m)
+	}
+	if p := replay.summary(t).Parallelism; p != 1 {
+		t.Errorf("--seed replay reports parallelism %d; want 1", p)
 	}
 }
