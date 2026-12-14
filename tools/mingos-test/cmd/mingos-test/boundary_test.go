@@ -680,3 +680,66 @@ read:
 	}
 	assertLeftNothing(t, env, home, s.dir, before)
 }
+
+// Intent:「退出时不报成功」; dev standard 3.1/3.2 (after the reader goes away,
+// exit by the real result; a failure never exits 0). Added after code review
+// r3: the same place was reported a second time — a test whose package had
+// not ended yet was taken as a final pass once the reader left, so the run
+// exited 0. Oracle: in the windingdown sample package w's two tests pass,
+// then w winds down (15s at most) and fails (go test: FAIL); package tick's
+// test finishes only when the outer test lets it, after the reader left. The
+// reader leaves as soon as a test is reported as having run, i.e. while the
+// package has not ended; whether the entry then waits the package out or
+// stops it, it cannot know the package passed, so it must not exit 0.
+//
+//mingos:tier 2
+func TestReaderLeavingWhileAPackageWindsDownDoesNotExitZero(t *testing.T) {
+	t.Parallel()
+	release := filepath.Join(t.TempDir(), "release")
+	tick := filepath.Join(t.TempDir(), "tick")
+	s := newSample(t, "windingdown", map[string]string{
+		"w/zz_gen_test.go":    genConst("w", "releaseFile", release),
+		"tick/zz_gen_test.go": genConst("tick", "tickFile", tick),
+	})
+	home := t.TempDir()
+	before := snapshotTree(t, s.dir)
+	cmd, env, out, lines := streamLines(t, runSpec{dir: s.dir}, home)
+	defer func() { _ = os.WriteFile(release, nil, 0o644) }()
+
+	saw := false
+	wait := time.After(2 * time.Minute)
+read:
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				break read
+			}
+			if strings.Contains(l, `"progress"`) && (strings.Contains(l, "TestWindsDown") || strings.Contains(l, "TestAlsoWindsDown")) {
+				saw = true
+				break read
+			}
+		case <-wait:
+			break read
+		}
+	}
+	// Leave now, while the package still winds down (it is not released:
+	// it ends by itself after 15s unless the entry stops it first); then let
+	// package tick finish, so the entry has something to write after the
+	// reader has gone and finds out it is gone.
+	_ = out.Close()
+	_ = os.WriteFile(tick, nil, 0o644)
+	go func() {
+		for range lines {
+		}
+	}()
+	err := waitBounded(t, cmd)
+	if !saw {
+		t.Fatalf("never saw a progress line for the windingdown tests before the run ended")
+	}
+	code, signaled, sig := waitStatus(err, cmd)
+	if signaled || code == 0 {
+		t.Errorf("reader left while the package was winding down: exit %d, signaled %v (%v); the package fails, the run must not exit 0", code, signaled, sig)
+	}
+	assertLeftNothing(t, env, home, s.dir, before)
+}
