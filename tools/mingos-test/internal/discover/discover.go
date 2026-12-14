@@ -147,7 +147,7 @@ type listedPackage struct {
 // goList asks go about each directory by name: unlike ./..., naming a
 // directory reports it even when its build constraints exclude every file.
 func goList(ctx context.Context, g gocmd.Go, dirs []string) ([]listedPackage, error) {
-	args := []string{"list", "-e", "-json"}
+	args := []string{"list", gocmd.NoVCSStamp, "-e", "-json"}
 	for _, d := range dirs {
 		args = append(args, "./"+filepath.ToSlash(d))
 	}

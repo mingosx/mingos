@@ -27,7 +27,8 @@ type Runner interface{ Run() int }
 // passThrough are the variables a test process keeps from the environment
 // it was started with; everything else is dropped.
 //   - PATH: tests start tools (go, git) by name.
-//   - GOCACHE: tests that build with go reuse the caller's build cache.
+//   - GOCACHE: when the starter names a build cache, tests that build with
+//     go reuse it (with no home, go has no default one to fall back on).
 //   - TMPDIR: the temporary area the starter gave this process.
 //   - GOCOVERDIR: go test -cover hands coverage output over through it.
 var passThrough = []string{"PATH", "GOCACHE", "TMPDIR", "GOCOVERDIR"}

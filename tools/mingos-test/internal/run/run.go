@@ -131,7 +131,7 @@ func (r *Runner) goTest(ctx context.Context, p plan, ev *events) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"test", "-json", "-exec", self,
+	args := []string{"test", gocmd.NoVCSStamp, "-json", "-exec", self,
 		"-shuffle=" + strconv.FormatInt(r.Seed, 10),
 		"-p=" + strconv.Itoa(r.Parallelism),
 		"-parallel=" + strconv.Itoa(r.Parallelism),

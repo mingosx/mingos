@@ -163,10 +163,11 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 	}
 	// Every go child gets the caller's own environment, home included,
 	// exactly as when the caller runs go: Go reads its own settings and
-	// keeps its build cache where it always does. A Go that shares a build
-	// cache with go commands run with the home, but runs without it, misreads
-	// that cache (it takes every directory for the immutable module cache):
-	// so the go children are not cut off from the home. Only the local
+	// keeps its build cache where it always does. A Go run with no module
+	// cache (no home, no GOPATH, no GOMODCACHE) takes every directory for
+	// the immutable module cache and serves stale listings from its build
+	// cache once the code changes: so the go children are not cut off from
+	// the home, and without one they get a module cache below. Only the local
 	// toolchain is pinned, and Go's temporary files go into the run's own
 	// directory. The test processes never see this home: the -exec layer
 	// gives them the sealed one.

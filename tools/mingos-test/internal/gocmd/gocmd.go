@@ -10,6 +10,13 @@ import (
 	"strings"
 )
 
+// NoVCSStamp turns off Go's version-control stamping for main packages.
+// Every go child that loads packages (list, test) passes it: stamping runs
+// git status (which rewrites the repository's index) and records each
+// commit under the module cache in the home, and mingos-test reads the
+// commit itself.
+const NoVCSStamp = "-buildvcs=false"
+
 // Go is a go command bound to its environment and working directory.
 type Go struct {
 	Path string   // absolute path of the go binary
