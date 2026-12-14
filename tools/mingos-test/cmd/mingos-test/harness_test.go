@@ -127,7 +127,9 @@ func entryBin(t testing.TB) string {
 		shared.dir = dir
 		shared.cache = filepath.Join(dir, "gocache")
 		shared.bin = filepath.Join(dir, "bin", "mingos-test")
-		cmd := exec.Command(goBin(), "build", "-o", shared.bin, "./tools/mingos-test/cmd/mingos-test")
+		// -buildvcs=false: stamping runs git status, which rewrites .git/index
+		// of his repository (code review r6; [裁] 20:03).
+		cmd := exec.Command(goBin(), "build", "-buildvcs=false", "-o", shared.bin, "./tools/mingos-test/cmd/mingos-test")
 		cmd.Dir = projectRoot(t)
 		cmd.Env = []string{
 			"PATH=" + childPath(),
