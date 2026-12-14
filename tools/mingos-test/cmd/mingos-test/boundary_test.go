@@ -793,8 +793,8 @@ func TestGoToolAfterACodeChangeOnHisDefaultCacheReportsTheTruth(t *testing.T) {
 		t.Fatalf("first run: exit %d\nstdout:\n%s\nstderr:\n%s", first.exitCode, first.stdout, first.stderr)
 	}
 
-	s.write(t, "a/later_test.go", "package a\n\nimport (\n\t\"encoding/xml\"\n\t\"net/rpc\"\n\t\"testing\"\n)\n\n"+
-		"// TestLater arrives with the code change.\nfunc TestLater(t *testing.T) {\n\t_ = rpc.DefaultServer\n\tif _, err := xml.Marshal(struct{ A int }{1}); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n")
+	s.write(t, "a/later_test.go", "package a\n\nimport (\n\t\"encoding/xml\"\n\t\"io\"\n\t\"net/rpc\"\n\t\"testing\"\n)\n\n"+
+		"// TestLater arrives with the code change.\nfunc TestLater(t *testing.T) {\n\t_ = rpc.DefaultServer\n\tif err := xml.EscapeText(io.Discard, []byte(\"a<b\")); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n")
 	r := entry()
 	if r.exitCode != 0 || r.signaled {
 		t.Errorf("second run after the code change: exit %d (signaled %v); want 0\nstdout:\n%s\nstderr:\n%s", r.exitCode, r.signaled, r.stdout, r.stderr)
@@ -839,8 +839,8 @@ func TestMinimalEnvironmentAfterACodeChangeStillFindsEveryTest(t *testing.T) {
 	if first := entry(); first.exitCode != 0 {
 		t.Fatalf("first run: exit %d\nstdout:\n%s\nstderr:\n%s", first.exitCode, first.stdout, first.stderr)
 	}
-	s.write(t, "a/later_test.go", "package a\n\nimport (\n\t\"encoding/xml\"\n\t\"net/rpc\"\n\t\"testing\"\n)\n\n"+
-		"// TestLater arrives with the code change.\nfunc TestLater(t *testing.T) {\n\t_ = rpc.DefaultServer\n\tif _, err := xml.Marshal(struct{ A int }{1}); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n")
+	s.write(t, "a/later_test.go", "package a\n\nimport (\n\t\"encoding/xml\"\n\t\"io\"\n\t\"net/rpc\"\n\t\"testing\"\n)\n\n"+
+		"// TestLater arrives with the code change.\nfunc TestLater(t *testing.T) {\n\t_ = rpc.DefaultServer\n\tif err := xml.EscapeText(io.Discard, []byte(\"a<b\")); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n")
 	r := entry()
 	if r.exitCode != 0 || r.signaled {
 		t.Errorf("second run after the code change: exit %d (signaled %v); want 0\nstdout:\n%s\nstderr:\n%s", r.exitCode, r.signaled, r.stdout, r.stderr)
