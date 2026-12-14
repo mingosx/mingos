@@ -24,7 +24,8 @@ type Start struct {
 	Selected    int       `json:"selected"`
 }
 
-// Progress is one test's outcome as soon as it is known.
+// Progress is one step of a run as it happens: a test ended in go test, or
+// a test's final outcome, decided when its package ended.
 type Progress struct {
 	Type string `json:"type"` // "progress"
 	run.Progress

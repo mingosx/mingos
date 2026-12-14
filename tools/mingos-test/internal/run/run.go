@@ -330,17 +330,19 @@ func (e *events) handlePackage(ev event, progress func(Progress)) {
 	case "build-fail":
 		p.failed, p.buildFailed = true, true
 	case "fail", "pass", "skip":
-		// The package's test process has ended: only now is each of its
-		// tests' outcome known, since the process can still fail after
-		// its tests passed. Decided here, it is final: nothing that
-		// happens to the run later (a stop) rewrites it.
+		// The package has ended in go test. This is the one moment its
+		// tests' outcomes are decided, all at once and for good: what
+		// go test said about each test before is only a step on the way
+		// (the process can still fail afterwards). A package that ends
+		// because the run was stopped tells nothing about its tests.
 		p.failed = p.failed || ev.Action == "fail"
 		p.buildFailed = p.buildFailed || ev.FailedBuild != ""
 		if p.failed {
 			e.readTimeouts()
 		}
+		stopped := e.stopped.Load()
 		for _, name := range e.selected[path] {
-			o := e.outcome(discover.Test{Package: path, Name: name, Tier: e.tiers[[2]string{path, name}]})
+			o := e.decide(discover.Test{Package: path, Name: name, Tier: e.tiers[[2]string{path, name}]}, stopped)
 			e.test(path, name).decided = &o
 			progress(Progress{Stage: StageDecided, Outcome: o})
 		}
@@ -377,7 +379,8 @@ func (e *events) any(pkg string, f func(*testState) bool) bool {
 	return false
 }
 
-// judge maps what go test showed about one top-level test onto an outcome.
+// judge maps what go test showed about one top-level test of a package
+// that has ended onto an outcome.
 func (e *events) judge(pkg string, st *testState) (string, string) {
 	p := e.pkg(pkg)
 	_, timedOut := e.timedOut[pkg]
@@ -386,7 +389,7 @@ func (e *events) judge(pkg string, st *testState) (string, string) {
 		return Fail, ReasonFailed
 	case st.final != "" && timedOut && !e.cutOff(pkg):
 		return Fail, ReasonTimeout // its process hung outside any test, until the package's limit
-	case st.final != "" && p.failed && !p.buildFailed && !e.stopped.Load() && !e.failExplained(pkg):
+	case st.final != "" && p.failed && !p.buildFailed && !e.failExplained(pkg):
 		return Fail, ReasonPackageFailed
 	case st.final == "pass" && st.subSkipped:
 		return Unprocessed, ReasonSubtestSkipped
@@ -396,26 +399,46 @@ func (e *events) judge(pkg string, st *testState) (string, string) {
 		return Unprocessed, ReasonSkipped
 	case st.ran && timedOut:
 		return Fail, ReasonTimeout
-	case st.ran && e.stopped.Load():
-		return Unprocessed, ReasonStopped
 	case st.ran && p.failed:
 		return Fail, ReasonProcessEnded
 	case st.ran:
 		return Unprocessed, ReasonNoResult
 	case p.buildFailed:
 		return Unprocessed, ReasonBuildFailed
-	case e.stopped.Load():
-		return Unprocessed, ReasonStopped
 	}
 	return Unprocessed, ReasonNotStarted
 }
 
+// decide fixes a test's outcome when its package ends.
+func (e *events) decide(t discover.Test, stopped bool) Outcome {
+	st := e.test(t.Package, t.Name)
+	o, reason := Unprocessed, ReasonStopped
+	if !stopped {
+		o, reason = e.judge(t.Package, st)
+	}
+	return e.withOutput(t, st, o, reason)
+}
+
+// outcome is a test's outcome for the summary: the one decided when its
+// package ended. A test whose package never ended in go test (the run was
+// stopped, or go ended without reporting it) has no outcome to show: it is
+// unprocessed, whatever go test said about it on the way.
 func (e *events) outcome(t discover.Test) Outcome {
 	st := e.test(t.Package, t.Name)
 	if st.decided != nil {
 		return *st.decided
 	}
-	o, reason := e.judge(t.Package, st)
+	reason := ReasonNotStarted
+	switch {
+	case e.stopped.Load():
+		reason = ReasonStopped
+	case st.ran:
+		reason = ReasonNoResult
+	}
+	return e.withOutput(t, st, Unprocessed, reason)
+}
+
+func (e *events) withOutput(t discover.Test, st *testState, o, reason string) Outcome {
 	out := Outcome{Package: t.Package, Test: t.Name, Tier: t.Tier, Outcome: o, Reason: reason}
 	if o != Pass {
 		out.Output = st.out.String()

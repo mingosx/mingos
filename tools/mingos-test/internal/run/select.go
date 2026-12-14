@@ -21,7 +21,7 @@ type Scope struct {
 // Reasons an outcome carries. A pass carries none.
 const (
 	ReasonFailed           = "failed"            // fail: the test reported failure
-	ReasonTimeout          = "timeout"           // fail: its package hit the time limit while it ran
+	ReasonTimeout          = "timeout"           // fail: its package hit the time limit, inside this test or outside every test
 	ReasonProcessEnded     = "process_ended"     // fail: the test process ended while it ran
 	ReasonPackageFailed    = "package_failed"    // fail: it passed, then its test process failed (TestMain after m.Run)
 	ReasonSkipped          = "skipped"           // unprocessed: the test skipped itself
@@ -29,8 +29,8 @@ const (
 	ReasonBuildFailed      = "build_failed"      // unprocessed: its package did not compile
 	ReasonUnparsable       = "unparsable"        // unprocessed: a test file of its package does not parse (the unit names the file when its tests cannot be listed)
 	ReasonNotStarted       = "not_started"       // unprocessed: its package ran but it never started
-	ReasonNoResult         = "no_result"         // unprocessed: it started, its package passed, it has no result
-	ReasonStopped          = "stopped"           // unprocessed: the run was stopped before it finished
+	ReasonNoResult         = "no_result"         // unprocessed: it started, but no result came (its package passed, or go never reported the package)
+	ReasonStopped          = "stopped"           // unprocessed: the run was stopped before its package ended
 	ReasonPlatformExcluded = "platform_excluded" // unprocessed: named, but built only on other platforms
 	ReasonNotFound         = "not_found"         // unprocessed: named, but no test has this name
 )
