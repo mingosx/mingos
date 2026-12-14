@@ -14,7 +14,15 @@ var (
 	initHome         = os.Getenv("HOME")
 	initLeak, leaked = os.LookupEnv(leakName)
 	initEnviron      = os.Environ()
+	initZone         = zoneNow()
 )
+
+// zoneNow renders the zone the process uses right now; called at package
+// init, time.Local reflects the TZ the -exec layer handed over.
+func zoneNow() string {
+	name, offset := time.Now().Zone()
+	return name + " " + time.Duration(offset*int(time.Second)).String()
+}
 
 // TestEnvSealedFromInit passes only when, from the first instruction of the
 // test process, HOME is not the entry's own home and the extra variable
@@ -40,12 +48,11 @@ func TestEnvSealedFromInit(t *testing.T) {
 	}
 }
 
-// TestRecordZone writes the zone the test process uses, so the outer test
-// can compare runs started under different host time zones.
+// TestRecordZone writes the zone the test process had at package init (so
+// before TestMain could pin anything), so the outer test can compare runs
+// started under different host time zones.
 func TestRecordZone(t *testing.T) {
-	name, offset := time.Now().Zone()
-	line := name + " " + time.Duration(offset*int(time.Second)).String() + "\n"
-	if err := os.WriteFile(zoneFile, []byte(line), 0o644); err != nil {
+	if err := os.WriteFile(zoneFile, []byte(initZone+"\n"), 0o644); err != nil {
 		t.Fatalf("write zone file: %v", err)
 	}
 }

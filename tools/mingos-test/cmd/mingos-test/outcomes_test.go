@@ -374,7 +374,8 @@ func TestFingerprintFollowsTrackedFilesOnly(t *testing.T) {
 	}
 }
 
-// Intent:「用例顺序随机、带种子」——「读数里带种子；用同一个种子重放，顺序相同」; also
+// Intent:「用例顺序随机、带种子」——「读数里带种子；用同一个种子重放，顺序相同」 (test
+// standard 3.6: a replay runs serially); also
 // 「参数用自己写的小解析器」(options and test names may come in any order).
 // Oracle: the order sample's eight tests append their names to a log as they
 // run; the log is the observed order.
@@ -410,6 +411,10 @@ func TestOrderIsShuffledAndReplaysFromTheReportedSeed(t *testing.T) {
 	replay, sum2 := runOrder("--seed", seed)
 	if !slices.Equal(first, replay) {
 		t.Errorf("replaying seed %s gave order %v; the original run gave %v", seed, replay, first)
+	}
+	// Test standard 3.6「重放用同一个种子、串行跑」.
+	if sum2.Parallelism != 1 {
+		t.Errorf("replay with --seed reports parallelism %d; a replay runs serially (1)", sum2.Parallelism)
 	}
 	if got := rawString(sum2.Seed); got != seed {
 		t.Errorf("replay reports seed %q; want %q", got, seed)
@@ -456,5 +461,101 @@ func TestWithoutGOCACHEGoBuildsIntoItsDefaultCacheAndNothingElseLandsInHome(t *t
 	sum := r.summary(t)
 	if sum.GoCache.Path != want || sum.GoCache.Source == "GOCACHE" || sum.GoCache.Source == "" {
 		t.Errorf("gocache = %+v; want Go's default %s with a non-GOCACHE source", sum.GoCache, want)
+	}
+}
+
+// Intent:「把测试跑完，告诉他通过几条、失败几条」and「故意弄坏一条测试再跑，它报红」;
+// test standard 5.3「选中的每条用例都要有结局」. Added after code review r1
+// (Example and Fuzz were never run nor listed, a failing one exited 0).
+// Oracle: plain go test on the forms sample — Example_ok passes, Example_wrong
+// fails (output mismatch), FuzzSeed fails on its seed corpus, TestPlain
+// passes. Examples and fuzz tests are top-level tests like TestXxx.
+//
+//mingos:tier 2
+func TestExamplesAndFuzzSeedsAreRunAndReported(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "forms", nil)
+	r := runEntry(t, runSpec{dir: s.dir})
+	if r.exitCode != 1 || r.signaled {
+		t.Errorf("exit %d (signaled %v); want 1 — a failing example and a failing fuzz seed", r.exitCode, r.signaled)
+	}
+	sum := r.summary(t)
+	sum.mustOutcome(t, "TestPlain", "pass")
+	sum.mustOutcome(t, "Example_ok", "pass")
+	sum.mustOutcome(t, "Example_wrong", "fail")
+	sum.mustOutcome(t, "FuzzSeed", "fail")
+}
+
+// Intent:「故意弄坏一条测试再跑，它报红…退出时不报成功」and「时限落在包上…写明是超时」;
+// dev standard 3.2「失败绝不退 0」. Added after code review r1 (a package
+// whose tests all pass but which itself fails was reported green, exit 0).
+// Oracle: plain go test on the pkgfail sample — package leak's TestMain runs
+// every test (all pass) and then exits 1 (go test: FAIL); package stuck's
+// TestMain hangs after its tests pass and is collected at the 3s limit;
+// package fine is fine. Units are top-level tests ([裁] 19:38 ⑤), so the
+// package's failure lands on its tests: a test whose test process went on
+// to fail is not a clean pass — processed, bad — and the one stopped at its
+// package's limit says timeout.
+//
+//mingos:tier 3
+func TestPackageFailingAfterItsTestsPassedIsNotReportedGreen(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "pkgfail", nil)
+	r := runEntry(t, runSpec{dir: s.dir, args: []string{"--timeout", "3s"}})
+	if r.exitCode != 1 || r.signaled {
+		t.Errorf("exit %d (signaled %v); want 1 — go test itself reports two packages as FAIL", r.exitCode, r.signaled)
+	}
+	sum := r.summary(t)
+	sum.mustOutcomeIn(t, s.pkg("fine"), "TestReallyFine", "pass")
+	sum.mustOutcomeIn(t, s.pkg("leak"), "TestLeakyButPasses", "fail")
+	if o := sum.mustOutcomeIn(t, s.pkg("stuck"), "TestStuckButPasses", "fail"); o.Reason != "timeout" {
+		t.Errorf("stuck.TestStuckButPasses reason = %q; its package was stopped at the limit, want \"timeout\"", o.Reason)
+	}
+}
+
+// Intent:「编不过的包，静态列得出的用例逐个记没处理完」; dev standard 1.3: one unit
+// not processed does not take the others down. Added after code review r1
+// (a syntax error in one test file refused the whole run).
+// Oracle: the syntax sample — package ok compiles and its test passes;
+// package broken has a test file with a syntax error. Only part processed →
+// exit 1; ok's test passes; the broken package is named.
+//
+//mingos:tier 2
+func TestSyntaxErrorInOnePackageDoesNotStopTheOthers(t *testing.T) {
+	t.Parallel()
+	broken := "package broken\n\nimport \"testing\"\n\nfunc TestHalfWritten(t *testing.T) {\n\tif true {\n}\n"
+	s := newSample(t, "syntax", map[string]string{"broken/broken_test.go": broken})
+	r := runEntry(t, runSpec{dir: s.dir})
+	if r.exitCode != 1 || r.signaled {
+		t.Errorf("exit %d (signaled %v); want 1 — one package ran, one could not", r.exitCode, r.signaled)
+	}
+	r.summary(t).mustOutcomeIn(t, s.pkg("ok"), "TestStillRuns", "pass")
+	if !strings.Contains(string(r.terminal), s.pkg("broken")) && !strings.Contains(string(r.terminal), "broken_test.go") {
+		t.Errorf("summary names neither the broken package nor its file:\n%s", r.terminal)
+	}
+}
+
+// Intent:「默认只选一、二档」. Added after code review r1 (an unanchored
+// per-package name filter ran a tier-3 test whose name starts with a tier-1
+// test's name in the same package, and nothing noticed).
+// Oracle: in the prefix sample, tier-3 TestGammaSlow leaves a marker file if
+// it ever runs; a default run selects only TestGamma.
+//
+//mingos:tier 2
+func TestDefaultRunDoesNotRunATierThreeTestSharingANamePrefix(t *testing.T) {
+	t.Parallel()
+	marker := filepath.Join(t.TempDir(), "ran")
+	s := newSample(t, "prefix", map[string]string{"p/zz_gen_test.go": genConst("p", "marker", marker)})
+	r := runEntry(t, runSpec{dir: s.dir})
+	if r.exitCode != 0 || r.signaled {
+		t.Errorf("exit %d (signaled %v); want 0", r.exitCode, r.signaled)
+	}
+	sum := r.summary(t)
+	sum.mustOutcome(t, "TestGamma", "pass")
+	if len(sum.Outcomes) != 1 {
+		t.Errorf("default run selected %+v; want only TestGamma", sum.Outcomes)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Errorf("tier-3 TestGammaSlow ran in a default run")
 	}
 }
