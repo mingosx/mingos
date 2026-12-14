@@ -4,7 +4,6 @@ package basedir_test
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/basedir"
@@ -70,19 +69,21 @@ func TestUnixCellIgnoresRelativeXDGValuesAndSaysSo(t *testing.T) {
 	}
 }
 
-// Intent:「交出数据与缓存两个基准」. Oracle: with no XDG variables the two bases
-// are absolute, distinct, and live under HOME (the only input given).
-func TestUnixCellDefaultsAreTwoDistinctAbsoluteDirsUnderHome(t *testing.T) {
+// Intent:「交出数据与缓存两个基准」, and the same cell follows the XDG spec
+// 「照规范」. Oracle: XDG Base Directory spec defaults — "$HOME/.local/share"
+// for data and "$HOME/.cache" for cache when the variables are unset.
+func TestUnixCellDefaultsFollowTheXDGSpec(t *testing.T) {
 	b, err := basedir.Resolve(lookup(map[string]string{"HOME": "/home/sample"}))
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	for name, p := range map[string]string{"Data": b.Data.Path, "Cache": b.Cache.Path} {
-		if !filepath.IsAbs(p) || !strings.HasPrefix(p, "/home/sample/") {
-			t.Errorf("%s = %q; want an absolute path under /home/sample", name, p)
-		}
+	if b.Data.Path != filepath.Join("/home/sample", ".local", "share") {
+		t.Errorf("Data = %+v; want /home/sample/.local/share (XDG default)", b.Data)
 	}
-	if b.Data.Path == b.Cache.Path {
-		t.Errorf("Data and Cache are the same path %q; want two bases", b.Data.Path)
+	if b.Cache.Path != filepath.Join("/home/sample", ".cache") {
+		t.Errorf("Cache = %+v; want /home/sample/.cache (XDG default)", b.Cache)
+	}
+	if b.Data.Source == "" || b.Data.Source == "XDG_DATA_HOME" || b.Cache.Source == "" || b.Cache.Source == "XDG_CACHE_HOME" {
+		t.Errorf("default sources %q / %q; want a non-empty source that is not the unset variable", b.Data.Source, b.Cache.Source)
 	}
 }

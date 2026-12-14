@@ -16,12 +16,21 @@ import (
 // Intent:「把测试跑完，告诉他通过几条、失败几条、跑的是哪个范围」——「样本项目全绿时退 0，
 // 终态汇总的计数、范围与实际一致」; also「默认只选一、二档」「没有测试文件的包出的包级跳过
 // 事件不算」「按平台排除一律靠文件的系统标签」「没写的按一档」, and the readings
-// 「范围、命令、提交、条数、耗时、种子、并行度、内容指纹」plus「外部给了 GOCACHE 时用外部的、
-// 回显来源」.
-// Oracle: the green sample's source — TestAlpha (no directive → tier 1),
-// TestBeta (tier 2), TestPlatCommon (no directive) pass; TestGamma (tier 3)
-// is out of scope; TestOnlyOnWindows is excluded by its file's windows tag;
-// package nofiles has no test files; HEAD of the sample's git repository.
+// 「范围、命令、提交、条数、耗时、种子、并行度、内容指纹」plus「调用方给了（GOCACHE）就照用
+// 并回显来源」([补] 19:19).
+// Oracle: the green sample's source —
+//   - selected and passing: a.TestAlpha (no directive → tier 1), a.TestBeta
+//     (tier 2), a.TestWithSubtests (one top-level test; its subtests are not
+//     units of their own — tester's call, see handback), plat.TestPlatCommon,
+//     twin.TestGamma (no directive, same name as a tier-3 test elsewhere: a
+//     name-based global skip would wrongly drop it — the reason the intent
+//     discarded that design);
+//   - out of scope: tier3.TestGamma, tier3.TestGammaExtra (tier 3);
+//   - excluded by platform: plat.TestOnlyOnWindows (//go:build windows),
+//     plat.TestSuffixWindows (_windows file-name suffix only), and
+//     winonly.TestWinOnlyPkg (a package that exists only on Windows);
+//   - package nofiles has no test files;
+//   - HEAD of the sample's git repository.
 //
 //mingos:tier 2
 func TestGreenSampleDefaultRunPassesTiersOneAndTwoAndReportsReadings(t *testing.T) {
@@ -33,33 +42,41 @@ func TestGreenSampleDefaultRunPassesTiersOneAndTwoAndReportsReadings(t *testing.
 	}
 	sum := r.summary(t)
 
-	for _, name := range []string{"TestAlpha", "TestBeta", "TestPlatCommon"} {
-		sum.mustOutcome(t, name, "pass")
+	pass := [][2]string{{"a", "TestAlpha"}, {"a", "TestBeta"}, {"a", "TestWithSubtests"}, {"plat", "TestPlatCommon"}, {"twin", "TestGamma"}}
+	for _, pt := range pass {
+		sum.mustOutcomeIn(t, s.pkg(pt[0]), pt[1], "pass")
 	}
-	if a, ok := sum.find("TestAlpha"); ok && a.Tier != 1 {
+	if a, ok := sum.findIn(s.pkg("a"), "TestAlpha"); ok && a.Tier != 1 {
 		t.Errorf("TestAlpha has no tier directive; tier = %d, want 1", a.Tier)
 	}
-	if b, ok := sum.find("TestBeta"); ok && b.Tier != 2 {
+	if b, ok := sum.findIn(s.pkg("a"), "TestBeta"); ok && b.Tier != 2 {
 		t.Errorf("TestBeta declares tier 2; tier = %d", b.Tier)
 	}
-	if sum.Counts.Selected != 3 || sum.Counts.Passed != 3 || sum.Counts.Failed != 0 || sum.Counts.Unprocessed != 0 {
-		t.Errorf("counts = %+v; want 3 selected, 3 passed, 0 failed, 0 unprocessed", sum.Counts)
-	}
-	if _, ok := sum.find("TestGamma"); ok {
-		t.Errorf("tier-3 TestGamma was selected in a default run")
-	}
-	if !containsTest(sum.OutOfScope, "TestGamma") {
-		t.Errorf("out_of_scope = %+v; want tier-3 TestGamma listed", sum.OutOfScope)
-	}
-	if _, ok := sum.find("TestOnlyOnWindows"); ok {
-		t.Errorf("TestOnlyOnWindows (windows-tagged file) appears among selected outcomes")
-	}
-	if !containsTest(sum.PlatformExcluded, "TestOnlyOnWindows") {
-		t.Errorf("platform_excluded = %+v; want TestOnlyOnWindows listed", sum.PlatformExcluded)
+	if sum.Counts.Selected != len(pass) || sum.Counts.Passed != len(pass) || sum.Counts.Failed != 0 || sum.Counts.Unprocessed != 0 {
+		t.Errorf("counts = %+v; want %d selected and passed, 0 failed, 0 unprocessed", sum.Counts, len(pass))
 	}
 	for _, o := range sum.Outcomes {
+		if strings.Contains(o.Test, "/") {
+			t.Errorf("subtest %s counted as a unit of its own", o.Test)
+		}
 		if o.Package == s.pkg("nofiles") {
 			t.Errorf("package without test files produced an outcome: %+v", o)
+		}
+	}
+	for _, name := range []string{"TestGamma", "TestGammaExtra"} {
+		if _, ok := sum.findIn(s.pkg("tier3"), name); ok {
+			t.Errorf("tier-3 tier3.%s was selected in a default run", name)
+		}
+		if !listed(sum.OutOfScope, s.pkg("tier3"), name) {
+			t.Errorf("out_of_scope = %+v; want tier-3 tier3.%s listed", sum.OutOfScope, name)
+		}
+	}
+	for _, pt := range [][2]string{{"plat", "TestOnlyOnWindows"}, {"plat", "TestSuffixWindows"}, {"winonly", "TestWinOnlyPkg"}} {
+		if _, ok := sum.findIn(s.pkg(pt[0]), pt[1]); ok {
+			t.Errorf("%s.%s (Windows only) appears among selected outcomes", pt[0], pt[1])
+		}
+		if !listed(sum.PlatformExcluded, s.pkg(pt[0]), pt[1]) {
+			t.Errorf("platform_excluded = %+v; want %s.%s listed", sum.PlatformExcluded, pt[0], pt[1])
 		}
 	}
 
@@ -180,9 +197,12 @@ func TestTierThreeRunsWhenNamedOrWithFull(t *testing.T) {
 			t.Errorf("exit %d; want 0", r.exitCode)
 		}
 		sum := r.summary(t)
-		sum.mustOutcome(t, "TestGamma", "pass")
-		if len(sum.Outcomes) != 1 {
-			t.Errorf("naming TestGamma selected %d tests: %+v; want only it", len(sum.Outcomes), sum.Outcomes)
+		// Exactly the tests named TestGamma, in every package, whatever
+		// their tier; not TestGammaExtra, whose name merely starts with it.
+		sum.mustOutcomeIn(t, s.pkg("tier3"), "TestGamma", "pass")
+		sum.mustOutcomeIn(t, s.pkg("twin"), "TestGamma", "pass")
+		if len(sum.Outcomes) != 2 {
+			t.Errorf("naming TestGamma selected %d tests: %+v; want exactly the two named TestGamma", len(sum.Outcomes), sum.Outcomes)
 		}
 		if !slices.Equal(sum.Scope.Named, []string{"TestGamma"}) {
 			t.Errorf("scope.named = %v; want [TestGamma]", sum.Scope.Named)
@@ -196,12 +216,62 @@ func TestTierThreeRunsWhenNamedOrWithFull(t *testing.T) {
 			t.Errorf("exit %d; want 0", r.exitCode)
 		}
 		sum := r.summary(t)
-		sum.mustOutcome(t, "TestGamma", "pass")
-		sum.mustOutcome(t, "TestAlpha", "pass")
+		sum.mustOutcomeIn(t, s.pkg("tier3"), "TestGamma", "pass")
+		sum.mustOutcomeIn(t, s.pkg("tier3"), "TestGammaExtra", "pass")
+		sum.mustOutcomeIn(t, s.pkg("a"), "TestAlpha", "pass")
 		if !sum.Scope.Full || len(sum.OutOfScope) != 0 {
 			t.Errorf("--full: scope.full = %v, out_of_scope = %+v; want full and nothing out of scope", sum.Scope.Full, sum.OutOfScope)
 		}
 	})
+}
+
+// Intent:「结局把 `go test -json` 的事件对成测试标准的三种结局」, test standard 5.3
+// 「点了名却被排除的不在此列，算没处理完」.
+// Oracle: TestOnlyOnWindows exists only in a windows-tagged file; naming it
+// on this system selects it, it cannot run, nothing else is selected — so
+// it is unprocessed and the run exits with a registered failure code.
+//
+//mingos:tier 2
+func TestNamingAPlatformExcludedTestRecordsItUnprocessed(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "green", nil)
+	r := runEntry(t, runSpec{dir: s.dir, args: []string{"TestOnlyOnWindows"}})
+	assertRegisteredFailure(t, r)
+	r.summary(t).mustOutcomeIn(t, s.pkg("plat"), "TestOnlyOnWindows", "unprocessed")
+}
+
+// Intent:「开跑了没有终态事件、包又失败的记处理完、结论不好；没开跑的记没处理完」; test
+// standard 5.3「崩了——处理完，结论不好」「跳过的静默消失」.
+// Oracle: in the crash sample every test of package c panics if it is the
+// first to run, so whatever the order exactly one starts (and crashes) and
+// three never start; Go prints no event at all for those three. Package
+// fine is unaffected.
+//
+//mingos:tier 2
+func TestCrashRecordsTheCrashedTestFailedAndTheNeverStartedUnprocessed(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "crash", nil)
+	r := runEntry(t, runSpec{dir: s.dir})
+	if r.exitCode != 1 || r.signaled {
+		t.Errorf("exit %d (signaled %v); want 1", r.exitCode, r.signaled)
+	}
+	sum := r.summary(t)
+	got := map[string]int{}
+	for _, name := range []string{"TestC1", "TestC2", "TestC3", "TestC4"} {
+		o, ok := sum.findIn(s.pkg("c"), name)
+		if !ok {
+			t.Errorf("c.%s vanished from the outcomes; every selected test needs one", name)
+			continue
+		}
+		got[o.Outcome]++
+	}
+	if got["fail"] != 1 || got["unprocessed"] != 3 {
+		t.Errorf("package c outcomes %v; want exactly 1 fail (the crash) and 3 unprocessed (never started)", got)
+	}
+	sum.mustOutcomeIn(t, s.pkg("fine"), "TestStillFine", "pass")
+	if sum.Counts.Selected != 5 {
+		t.Errorf("counts.selected = %d; want 5", sum.Counts.Selected)
+	}
 }
 
 // Intent:「每条测试用一行指令注释声明自己是几档」——「写错的档位指令被拒绝、报错点名是哪个文件」.
@@ -298,6 +368,11 @@ func TestOrderIsShuffledAndReplaysFromTheReportedSeed(t *testing.T) {
 	}
 	if got := rawString(sum2.Seed); got != seed {
 		t.Errorf("replay reports seed %q; want %q", got, seed)
+	}
+
+	_, again := runOrder()
+	if rawString(again.Seed) == seed {
+		t.Errorf("two default runs both used seed %s; without --seed each run picks a new one", seed)
 	}
 
 	orders := map[string]bool{}

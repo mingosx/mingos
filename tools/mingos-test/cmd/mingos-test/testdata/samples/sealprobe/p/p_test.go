@@ -4,28 +4,44 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
-// TestEnvSealed passes only when the test process cannot see the entry's
-// home directory, the extra variable given to the entry, or the host's TZ.
-func TestEnvSealed(t *testing.T) {
-	home := os.Getenv("HOME")
-	if home == "" {
-		t.Errorf("HOME is empty; want a sandbox home")
+// Read during package initialisation, i.e. before TestMain (and so before
+// the TestMain seal) runs: only the -exec layer can have cleaned these.
+var (
+	initHome         = os.Getenv("HOME")
+	initLeak, leaked = os.LookupEnv(leakName)
+	initEnviron      = os.Environ()
+)
+
+// TestEnvSealedFromInit passes only when, from the first instruction of the
+// test process, HOME is not the entry's own home and the extra variable
+// given to the entry is invisible.
+func TestEnvSealedFromInit(t *testing.T) {
+	if initHome == "" {
+		t.Errorf("HOME was empty at package init; want a sandbox home from the -exec layer")
 	}
-	if home == fakeHome || strings.HasPrefix(home, fakeHome+string(os.PathSeparator)) {
-		t.Errorf("HOME = %q is the entry's own home %q; want a sandbox", home, fakeHome)
+	if initHome == fakeHome || strings.HasPrefix(initHome, fakeHome+string(os.PathSeparator)) {
+		t.Errorf("HOME at package init = %q is the entry's own home %q", initHome, fakeHome)
 	}
-	if v, ok := os.LookupEnv(leakName); ok {
-		t.Errorf("%s is visible in the test process (%q); want only whitelisted variables", leakName, v)
+	if leaked {
+		t.Errorf("%s visible at package init (%q); want only whitelisted variables", leakName, initLeak)
 	}
-	for _, kv := range os.Environ() {
+	for _, kv := range initEnviron {
 		if strings.Contains(kv, leakValue) {
-			t.Errorf("environment entry %q carries the leaked value", kv)
+			t.Errorf("environment entry %q at package init carries the leaked value", kv)
 		}
 	}
-	if os.Getenv("TZ") == hostTZ {
-		t.Errorf("TZ = %q came through from the host; want it pinned", hostTZ)
+}
+
+// TestRecordZone writes the zone the test process uses, so the outer test
+// can compare runs started under different host time zones.
+func TestRecordZone(t *testing.T) {
+	name, offset := time.Now().Zone()
+	line := name + " " + time.Duration(offset*int(time.Second)).String() + "\n"
+	if err := os.WriteFile(zoneFile, []byte(line), 0o644); err != nil {
+		t.Fatalf("write zone file: %v", err)
 	}
 }
 

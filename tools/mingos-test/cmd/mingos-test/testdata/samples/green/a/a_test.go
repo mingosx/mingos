@@ -17,3 +17,9 @@ func TestBeta(t *testing.T) {
 		t.Fatal("Add(2, 2) != 4")
 	}
 }
+
+// TestWithSubtests is one top-level test with two subtests.
+func TestWithSubtests(t *testing.T) {
+	t.Run("one", func(t *testing.T) {})
+	t.Run("two", func(t *testing.T) {})
+}

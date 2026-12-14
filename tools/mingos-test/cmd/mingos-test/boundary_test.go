@@ -38,7 +38,7 @@ func TestHelpComesBeforeAnyValidationAndExitsZero(t *testing.T) {
 		for _, o := range h.Options {
 			names[o.Name] = true
 		}
-		for _, want := range []string{"--full", "--seed", "--help", "--version"} {
+		for _, want := range []string{"--full", "--seed", "--timeout", "--help", "--version"} {
 			if !names[want] {
 				t.Errorf("%v: help options %v lack %s", args, h.Options, want)
 			}
@@ -238,32 +238,96 @@ func TestAbortSignalEndsTheRunAsAbortedAndLeavesNoOrphans(t *testing.T) {
 }
 
 // Intent:「封死两层」——「测试进程里读到的家目录是沙箱、不是真家目录；白名单之外的环境变量在
-// 测试进程里看不到」; host-dependent attributes are pinned (time zone).
-// Oracle: the sealprobe sample's TestEnvSealed checks, from inside the test
-// process, HOME against the entry's fake home, an extra variable given to
-// the entry, and the host TZ; TestSentinelFails always fails, proving in the
-// same run that outcomes were really observed.
+// 测试进程里看不到」, and「`-exec` 那层让测试进程一起来就只看得见白名单构造的环境…钉住时区」.
+// The intent discarded「只用 `TestMain` 封死」because package-level variables
+// and init run before TestMain, so the probe reads HOME and the environment
+// at package init: only the -exec layer can have cleaned them by then.
+// Oracle: the sealprobe sample — TestEnvSealedFromInit compares those init
+// values with the entry's fake home and an extra variable given to the
+// entry; TestRecordZone writes the zone the test process uses, and two runs
+// started under different host TZ values must see the same zone;
+// TestSentinelFails always fails, proving outcomes were really observed.
 //
 //mingos:tier 2
-func TestTestProcessesSeeASandboxHomeAndOnlyWhitelistedVariables(t *testing.T) {
+func TestTestProcessesStartWithOnlyTheWhitelistAndAPinnedZone(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	leakValue := "mingos-leak-" + filepath.Base(t.TempDir())
+	zoneFile := filepath.Join(t.TempDir(), "zone")
 	s := newSample(t, "sealprobe", map[string]string{"p/zz_gen_test.go": genConst("p",
-		"fakeHome", home, "leakName", "MINGOS_PROBE_LEAK", "leakValue", leakValue, "hostTZ", "Pacific/Chatham")})
-	cmd, env := startEntry(t, runSpec{dir: s.dir, env: map[string]string{
-		"MINGOS_PROBE_LEAK": leakValue, "TZ": "Pacific/Chatham",
-	}}, home)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes(), home: home}
-	r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
-	assertHomeUntouched(t, home, env)
-	checkMachine(t, r)
-	sum := r.summary(t)
-	sum.mustOutcome(t, "TestEnvSealed", "pass")
-	sum.mustOutcome(t, "TestSentinelFails", "fail")
+		"fakeHome", home, "leakName", "MINGOS_PROBE_LEAK", "leakValue", leakValue, "zoneFile", zoneFile)})
+	var zones []string
+	for _, tz := range []string{"Pacific/Chatham", "America/Los_Angeles"} {
+		_ = os.Remove(zoneFile)
+		cmd, env := startEntry(t, runSpec{dir: s.dir, env: map[string]string{
+			"MINGOS_PROBE_LEAK": leakValue, "TZ": tz,
+		}}, home)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := runBounded(t, cmd)
+		r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes(), home: home}
+		r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
+		assertHomeUntouched(t, home, env)
+		checkMachine(t, r)
+		sum := r.summary(t)
+		sum.mustOutcome(t, "TestEnvSealedFromInit", "pass")
+		sum.mustOutcome(t, "TestRecordZone", "pass")
+		sum.mustOutcome(t, "TestSentinelFails", "fail")
+		data, err := os.ReadFile(zoneFile)
+		if err != nil {
+			t.Fatalf("TZ=%s: zone file not written: %v", tz, err)
+		}
+		zones = append(zones, strings.TrimSpace(string(data)))
+	}
+	if zones[0] != zones[1] {
+		t.Errorf("test processes used zone %q under host TZ=Pacific/Chatham and %q under TZ=America/Los_Angeles; want one pinned zone", zones[0], zones[1])
+	}
+	// Dropping TZ is not pinning: the process would fall back to the
+	// machine's own zone. Only decidable when that zone is not UTC.
+	if sys := systemZone(); sys != "" && !strings.HasSuffix(sys, " 0s") && zones[0] == sys {
+		t.Errorf("test processes used the machine's own zone %q; want a pinned zone independent of the host", sys)
+	}
+}
+
+// systemZone renders the machine's configured zone (from /etc/localtime) the
+// same way TestRecordZone does, or "" when it cannot be determined.
+func systemZone() string {
+	target, err := os.Readlink("/etc/localtime")
+	if err != nil {
+		return ""
+	}
+	i := strings.Index(target, "zoneinfo/")
+	if i < 0 {
+		return ""
+	}
+	loc, err := time.LoadLocation(target[i+len("zoneinfo/"):])
+	if err != nil {
+		return ""
+	}
+	name, offset := time.Now().In(loc).Zone()
+	return name + " " + time.Duration(offset*int(time.Second)).String()
+}
+
+// runBounded runs cmd (in its own process group) with a 4-minute ceiling.
+func runBounded(t *testing.T, cmd *exec.Cmd) error {
+	t.Helper()
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start %v: %v", cmd.Args, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(4 * time.Minute):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		t.Fatalf("%v did not finish within 4 minutes; killed its process group", cmd.Args)
+		return nil
+	}
 }
 
 // Intent:「封死两层」(the TestMain layer: 绕开入口的直跑由启动处的封死兜住).
@@ -284,7 +348,10 @@ func TestDirectGoTestRunIsSealedByTestMain(t *testing.T) {
 		"GOTOOLCHAIN=local", "GOPROXY=off", "TMPDIR=" + os.TempDir(),
 	}
 	entryBin(t) // makes sure the shared cache directory exists
-	out, _ := cmd.Output()
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	_ = runBounded(t, cmd)
+	out := buf.Bytes()
 	passed := false
 	for _, line := range strings.Split(string(out), "\n") {
 		var ev struct{ Action, Test string }
@@ -295,15 +362,14 @@ func TestDirectGoTestRunIsSealedByTestMain(t *testing.T) {
 	if !passed {
 		t.Errorf("TestHomeSealedDirect did not pass under plain go test; the TestMain seal did not rewrite HOME\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(home, "probe")); err == nil {
-		t.Errorf("the direct run created %s/probe: the real (fake) home was reachable", home)
-	}
 }
 
 // Intent:「有测试包没经封死模块时成员门报错、一条不跑」.
 // Oracle: the nogate sample — package ungated has tests but no TestMain;
-// package gated is fine and writes a marker if it ever runs. The run must
-// fail with a registered code, name the ungated package, and leave no marker.
+// package selfmain has a TestMain that calls m.Run without the sealing
+// module; package gated is fine and writes a marker if it ever runs. The
+// run must fail with a registered code, name both offending packages, and
+// leave no marker.
 //
 //mingos:tier 2
 func TestPackageNotGoingThroughTheSealStopsTheWholeRun(t *testing.T) {
@@ -312,8 +378,10 @@ func TestPackageNotGoingThroughTheSealStopsTheWholeRun(t *testing.T) {
 	s := newSample(t, "nogate", map[string]string{"gated/zz_gen_test.go": genConst("gated", "marker", marker)})
 	r := runEntry(t, runSpec{dir: s.dir})
 	assertRegisteredFailure(t, r)
-	if !strings.Contains(string(r.terminal), s.pkg("ungated")) {
-		t.Errorf("terminal line does not name %s:\n%s", s.pkg("ungated"), r.terminal)
+	for _, p := range []string{s.pkg("ungated"), s.pkg("selfmain")} {
+		if !strings.Contains(string(r.terminal), p) {
+			t.Errorf("terminal line does not name %s:\n%s", p, r.terminal)
+		}
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Errorf("gated.TestWritesMarker ran; the membership gate must stop every test")

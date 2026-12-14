@@ -363,6 +363,11 @@ func assertHomeUntouched(t *testing.T, home string, env map[string]string) {
 		return
 	}
 	allowed := goOwnDirs(t, home, env)
+	if env["GOCACHE"] != "" {
+		// The caller gave GOCACHE: Go's default cache in the home is then a
+		// stray write too; only telemetry stays allowed.
+		allowed = allowed[1:]
+	}
 	var stray []string
 	for _, p := range found {
 		ok := false
@@ -447,6 +452,9 @@ func checkMachine(t *testing.T, r *result) {
 	}
 	if terminals != 1 {
 		t.Fatalf("machine mode: %d terminal lines (summary/error); want exactly 1\n%s", terminals, r.stdout)
+	}
+	if r.termType == "summary" && len(raw) < 2 {
+		t.Errorf("machine mode: a summary must follow a start line; got a lone summary")
 	}
 	if len(raw) > 1 {
 		first := r.lines[0]
@@ -535,6 +543,37 @@ func (s *summary) find(test string) (outcome, bool) {
 		}
 	}
 	return outcome{}, false
+}
+
+func (s *summary) findIn(pkg, test string) (outcome, bool) {
+	for _, o := range s.Outcomes {
+		if o.Package == pkg && o.Test == test {
+			return o, true
+		}
+	}
+	return outcome{}, false
+}
+
+func (s *summary) mustOutcomeIn(t *testing.T, pkg, test, want string) outcome {
+	t.Helper()
+	o, ok := s.findIn(pkg, test)
+	if !ok {
+		t.Errorf("%s.%s has no outcome; outcomes: %+v", pkg, test, s.Outcomes)
+		return o
+	}
+	if o.Outcome != want {
+		t.Errorf("%s.%s outcome = %q (reason %q); want %q", pkg, test, o.Outcome, o.Reason, want)
+	}
+	return o
+}
+
+func listed(list []outcome, pkg, test string) bool {
+	for _, o := range list {
+		if o.Package == pkg && o.Test == test {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *summary) mustOutcome(t *testing.T, test, want string) outcome {

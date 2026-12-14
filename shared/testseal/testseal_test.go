@@ -16,26 +16,44 @@ type countingRunner struct{ runs int }
 
 func (r *countingRunner) Run() int { r.runs++; return 0 }
 
-// Intent:「封死先做阳性对照」——「把封死故意弄失效时，阳性对照拦下、一条不跑」.
-// Oracle: the seal handed to Run is deliberately broken (it does nothing),
-// and HOME points at a directory anyone can write into. A positive control
-// that checks reality, not a marker, must notice that HOME is still reachable
-// and refuse to call m.Run; Run must then report failure (non-zero).
+// Intent:「封死先做阳性对照」——「把封死故意弄失效时，阳性对照拦下、一条不跑」; test standard
+// 3.3「认的是真拦得住，不是一个标记」.
+// Oracle: HOME starts at a directory anyone can write into, and the seal
+// handed to Run is broken in two ways — it does nothing, or it does rewrite
+// HOME (and leaves a marker variable behind) but to another writable
+// directory. A control that checks reality must refuse to call m.Run in
+// both cases, and Run must report failure (non-zero).
 func TestRunWithBrokenSealNeverCallsRunAndFails(t *testing.T) {
-	writable := t.TempDir()
-	t.Setenv("HOME", writable)
-	if err := os.MkdirAll(filepath.Join(writable, "probe"), 0o755); err != nil {
-		t.Fatalf("precondition: HOME %q should be writable here: %v", writable, err)
+	broken := map[string]func(t *testing.T) func() error{
+		"does nothing": func(t *testing.T) func() error { return func() error { return nil } },
+		"rewrites HOME to another writable dir": func(t *testing.T) func() error {
+			elsewhere := t.TempDir()
+			return func() error {
+				os.Setenv("HOME", elsewhere)
+				os.Setenv("MINGOS_TEST_SEALED", "1")
+				return nil
+			}
+		},
 	}
+	for name, mk := range broken {
+		t.Run(name, func(t *testing.T) {
+			writable := t.TempDir()
+			t.Setenv("HOME", writable)
+			t.Setenv("MINGOS_TEST_SEALED", "")
+			if err := os.MkdirAll(filepath.Join(writable, "probe"), 0o755); err != nil {
+				t.Fatalf("precondition: HOME %q should be writable here: %v", writable, err)
+			}
 
-	r := &countingRunner{}
-	code := testseal.Run(r, func() error { return nil })
+			r := &countingRunner{}
+			code := testseal.Run(r, mk(t))
 
-	if r.runs != 0 {
-		t.Errorf("broken seal: m.Run was called %d time(s); the positive control must stop every test from running", r.runs)
-	}
-	if code == 0 {
-		t.Errorf("broken seal: Run returned 0; a run blocked by the positive control must not report success")
+			if r.runs != 0 {
+				t.Errorf("broken seal (%s): m.Run was called %d time(s); the positive control must stop every test from running", name, r.runs)
+			}
+			if code == 0 {
+				t.Errorf("broken seal (%s): Run returned 0; a run blocked by the positive control must not report success", name)
+			}
+		})
 	}
 }
 
