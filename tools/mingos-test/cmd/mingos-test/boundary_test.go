@@ -804,3 +804,49 @@ func TestGoToolAfterACodeChangeOnHisDefaultCacheReportsTheTruth(t *testing.T) {
 	sum.mustOutcome(t, "TestFirst", "pass")
 	sum.mustOutcome(t, "TestLater", "pass")
 }
+
+// Intent:「只给 Go、不给他家目录的任何配置，照样跑得通」and [裁] 2026-12-14 22:29:
+// with no home at all the go children would see an empty GOMODCACHE, take
+// every directory for the immutable module cache and serve stale listings
+// and builds from the caller's GOCACHE once the code changes. Oracle: plain
+// Go — the warmcache sample's tests pass. Environment exactly PATH=<go's
+// directory> and a caller-given GOCACHE: run once through `go tool`, change
+// the code (a new test file importing standard packages nothing compiled
+// yet), run again on the same cache: all pass, exit 0, the tree untouched.
+//
+//mingos:tier 2
+func TestMinimalEnvironmentAfterACodeChangeStillFindsEveryTest(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "warmcache", nil)
+	gomod := "module sample.invalid/warmcache\n\ngo 1.27\n\ntool " + moduleImportPath + "/tools/mingos-test/cmd/mingos-test\n\nrequire " +
+		moduleImportPath + " v0.0.0\n\nreplace " + moduleImportPath + " => " + `"` + projectRoot(t) + `"` + "\n"
+	s.write(t, "go.mod", gomod)
+	cache := t.TempDir()
+	entry := func() *result {
+		t.Helper()
+		cmd := exec.Command(goBin(), "tool", "mingos-test")
+		cmd.Dir = s.dir
+		cmd.Env = []string{"PATH=" + goDir(), "GOCACHE=" + cache}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		before := snapshotTree(t, s.dir)
+		err := runBounded(t, cmd)
+		r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes()}
+		r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
+		assertTreeUnchanged(t, s.dir, before)
+		return r
+	}
+	if first := entry(); first.exitCode != 0 {
+		t.Fatalf("first run: exit %d\nstdout:\n%s\nstderr:\n%s", first.exitCode, first.stdout, first.stderr)
+	}
+	s.write(t, "a/later_test.go", "package a\n\nimport (\n\t\"encoding/xml\"\n\t\"net/rpc\"\n\t\"testing\"\n)\n\n"+
+		"// TestLater arrives with the code change.\nfunc TestLater(t *testing.T) {\n\t_ = rpc.DefaultServer\n\tif _, err := xml.Marshal(struct{ A int }{1}); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n")
+	r := entry()
+	if r.exitCode != 0 || r.signaled {
+		t.Errorf("second run after the code change: exit %d (signaled %v); want 0\nstdout:\n%s\nstderr:\n%s", r.exitCode, r.signaled, r.stdout, r.stderr)
+	}
+	checkMachine(t, r)
+	sum := r.summary(t)
+	sum.mustOutcome(t, "TestFirst", "pass")
+	sum.mustOutcome(t, "TestLater", "pass")
+}
