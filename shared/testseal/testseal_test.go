@@ -23,7 +23,7 @@ func (r *countingRunner) Run() int { r.runs++; return 0 }
 // to a path that does not exist yet but can be created (test standard 3.3:
 // 「指向现在不存在的路径不够」); or it rewrites HOME (and leaves a marker
 // variable behind) but to another writable directory. A control that checks reality must refuse to call m.Run in
-// both cases, and Run must report failure (non-zero).
+// all three cases, and Run must report failure (non-zero).
 func TestRunWithBrokenSealNeverCallsRunAndFails(t *testing.T) {
 	broken := map[string]func(t *testing.T) func() error{
 		"does nothing": func(t *testing.T) func() error { return func() error { return nil } },

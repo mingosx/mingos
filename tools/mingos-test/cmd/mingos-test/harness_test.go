@@ -267,7 +267,7 @@ func defaultEnv(t *testing.T, home string) map[string]string {
 		"HOME":    home,
 		"GOCACHE": shared.cache,
 		"GOPROXY": "off",
-		"TMPDIR":  os.TempDir(),
+		"TMPDIR":  t.TempDir(),
 	}
 }
 
@@ -345,13 +345,31 @@ func runEntryRaw(t *testing.T, spec runSpec) *result {
 	}
 	r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes(), elapsed: time.Since(start), home: home}
 	r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
-	assertHomeUntouched(t, home, env)
-	assertTreeUnchanged(t, spec.dir, before)
+	assertLeftNothing(t, env, home, spec.dir, before)
 	return r
 }
 
-// snapshotTree records every file under dir with its size, mode and
-// modification time.
+// assertLeftNothing bundles the three leak checks every way of ending a run
+// must pass: the fake home (except Go's own cache and telemetry), the
+// project tree, and the run's own temporary area (TMPDIR, fresh per run).
+// Test standard 3.2「泄漏按单次运行的速率定罪」「每建必登记…退出时照着清」, 5.3.
+func assertLeftNothing(t *testing.T, env map[string]string, home, dir string, before map[string]string) {
+	t.Helper()
+	assertHomeUntouched(t, home, env)
+	assertTreeUnchanged(t, dir, before)
+	if tmp := env["TMPDIR"]; tmp != "" {
+		if entries, err := os.ReadDir(tmp); err == nil && len(entries) > 0 {
+			var names []string
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			t.Errorf("the run left %v in its temporary area %s", names, tmp)
+		}
+	}
+}
+
+// snapshotTree records every directory under dir (presence only) and
+// every file with its size, mode and modification time.
 func snapshotTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	snap := map[string]string{}
@@ -360,7 +378,8 @@ func snapshotTree(t *testing.T, dir string) map[string]string {
 			return nil
 		}
 		if d.IsDir() {
-			return nil // file entries carry the evidence; directory times churn
+			snap[p] = "dir" // presence only; directory times churn
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -804,8 +823,7 @@ func runInPty(t *testing.T, dir string, env map[string]string, args ...string) (
 		_ = cmd.Process.Kill()
 		t.Fatalf("entry under a pty did not finish within 4 minutes")
 	}
-	assertHomeUntouched(t, home, full)
-	assertTreeUnchanged(t, dir, before)
+	assertLeftNothing(t, full, home, dir, before)
 	return shown, cmd.ProcessState.ExitCode()
 }
 

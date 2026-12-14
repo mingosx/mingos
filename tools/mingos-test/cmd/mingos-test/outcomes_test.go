@@ -21,7 +21,7 @@ import (
 // Oracle: the green sample's source —
 //   - selected and passing: a.TestAlpha (no directive → tier 1), a.TestBeta
 //     (tier 2), a.TestWithSubtests (one top-level test; its subtests are not
-//     units of their own — tester's call, see handback), plat.TestPlatCommon,
+//     units of their own — [裁] 19:38 ⑤), plat.TestPlatCommon,
 //     twin.TestGamma (no directive, same name as a tier-3 test elsewhere: a
 //     name-based global skip would wrongly drop it — the reason the intent
 //     discarded that design);
@@ -30,8 +30,8 @@ import (
 //     plat.TestSuffixWindows (_windows file-name suffix only), and
 //     winonly.TestWinOnlyPkg (a package that exists only on Windows);
 //   - package nofiles has no test files;
-//   - a/testdata/ holds test files (one package Windows-only) that Go never
-//     builds: they appear in no list at all;
+//   - a/testdata/ (one package Windows-only), a/_hidden/ and a/.dotted/ hold
+//     test files that Go never builds: they appear in no list at all;
 //   - HEAD of the sample's git repository.
 //
 //mingos:tier 2
@@ -65,7 +65,7 @@ func TestGreenSampleDefaultRunSelectsTiersOneAndTwoListsExclusionsAndReportsRead
 			t.Errorf("package without test files produced an outcome: %+v", o)
 		}
 	}
-	for _, name := range []string{"TestInsideTestdata", "TestInsideTestdataWindows"} {
+	for _, name := range []string{"TestInsideTestdata", "TestInsideTestdataWindows", "TestInsideUnderscoreDir", "TestInsideDotDir"} {
 		if strings.Contains(string(r.terminal), name) {
 			t.Errorf("%s lives under testdata/ and must appear in no list:\n%s", name, r.terminal)
 		}
@@ -147,8 +147,8 @@ func TestOneFailingAssertionExitsOneAndNamesThatTest(t *testing.T) {
 // Oracle: the skipping sample — TestSkipsItself calls t.Skip, TestRuns passes;
 // TestTableWithSkippedRow passes as a whole while one of its subtests skips
 // (go test -json reports the parent as pass): units are top-level tests
-// ([裁] 19:38 ⑤), and a unit with a skipped row is not a clean pass —
-// tester's call, reported for [裁] — so it is unprocessed too. Exit 1.
+// ([裁] 19:38 ⑤), and a unit with a skipped row is not a clean pass
+// ([裁] 19:52), so it is unprocessed too. Exit 1.
 //
 //mingos:tier 2
 func TestCaseLevelSkipIsUnprocessedAndRunExitsOne(t *testing.T) {
@@ -314,6 +314,35 @@ func TestMalformedTierDirectiveIsRejectedNamingTheFile(t *testing.T) {
 				t.Errorf("terminal line does not name bad_test.go:\n%s", r.terminal)
 			}
 		})
+	}
+}
+
+// Intent: readings carry the commit (「测试入口自己读 git 取提交号进读数」) and
+// the content fingerprint, and every later ticket runs the entry inside a
+// linked git worktree (where .git is a file, not a directory).
+// Oracle: git itself — `git rev-parse HEAD` in the linked worktree; the same
+// committed content checked out in the main tree gives the same fingerprint.
+//
+//mingos:tier 2
+func TestReadingsAreRightInALinkedWorktree(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "green", nil)
+	wt := filepath.Join(t.TempDir(), "linked")
+	s.git(t, "worktree", "add", "-q", "-b", "linked", wt)
+	if fi, err := os.Lstat(filepath.Join(wt, ".git")); err != nil || fi.IsDir() {
+		t.Fatalf("precondition: %s/.git should be a file in a linked worktree (%v)", wt, err)
+	}
+	main := runEntry(t, runSpec{dir: s.dir}).summary(t)
+	r := runEntry(t, runSpec{dir: wt})
+	if r.exitCode != 0 {
+		t.Fatalf("in a linked worktree: exit %d; want 0\n%s", r.exitCode, r.terminal)
+	}
+	sum := r.summary(t)
+	if head := s.git(t, "-C", wt, "rev-parse", "HEAD"); sum.Commit != head {
+		t.Errorf("commit in the linked worktree = %q; want %q", sum.Commit, head)
+	}
+	if sum.Fingerprint == "" || sum.Fingerprint != main.Fingerprint {
+		t.Errorf("fingerprint in the linked worktree = %q, in the main tree = %q; same content, want equal and non-empty", sum.Fingerprint, main.Fingerprint)
 	}
 }
 

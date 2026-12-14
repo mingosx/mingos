@@ -119,6 +119,9 @@ func TestUsageErrorsExitTwoWithOneLineAndAHelpPointer(t *testing.T) {
 }
 
 // Intent:「`--` 之后的词不当选项」.
+// Two halves: a parser that does not know `--` at all must fail the first
+// (TestGamma after `--` is a real test name and must run); one that treats
+// what follows as options must fail the second.
 // Oracle: after `--`, "--help" is not the help option: the run must not
 // print help and succeed — whether the entry then reports zero selected
 // tests or rejects the name, it ends in a summary or error object, non-zero.
@@ -127,6 +130,12 @@ func TestUsageErrorsExitTwoWithOneLineAndAHelpPointer(t *testing.T) {
 func TestWordsAfterDoubleDashAreTestNamesNotOptions(t *testing.T) {
 	t.Parallel()
 	s := newSample(t, "green", nil)
+	ok := runEntry(t, runSpec{dir: s.dir, args: []string{"--", "TestGamma"}})
+	if ok.exitCode != 0 || ok.signaled {
+		t.Errorf("-- TestGamma: exit %d (signaled %v); want 0 — `--` ends the options and TestGamma runs\n%s", ok.exitCode, ok.signaled, ok.terminal)
+	} else {
+		ok.summary(t).mustOutcomeIn(t, s.pkg("twin"), "TestGamma", "pass")
+	}
 	r := runEntry(t, runSpec{dir: s.dir, args: []string{"--", "--help"}})
 	if r.exitCode == 0 || r.signaled {
 		t.Errorf("-- --help: exit %d (signaled %v); want a non-zero exit, not help", r.exitCode, r.signaled)
@@ -147,7 +156,9 @@ func TestWordsAfterDoubleDashAreTestNamesNotOptions(t *testing.T) {
 func TestClosingStdoutEarlyKeepsTheRealExitCodeWithoutAStack(t *testing.T) {
 	t.Parallel()
 	s := newSample(t, "failing", nil)
-	cmd, _ := startEntry(t, runSpec{dir: s.dir}, t.TempDir())
+	home := t.TempDir()
+	cmd, env := startEntry(t, runSpec{dir: s.dir}, home)
+	before := snapshotTree(t, s.dir)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
@@ -177,6 +188,7 @@ func TestClosingStdoutEarlyKeepsTheRealExitCodeWithoutAStack(t *testing.T) {
 	if bytes.Contains(stderr.Bytes(), []byte("goroutine ")) || bytes.Contains(stderr.Bytes(), []byte("panic")) {
 		t.Errorf("stack or panic on stderr after the pipe closed:\n%s", stderr.Bytes())
 	}
+	assertLeftNothing(t, env, home, s.dir, before)
 }
 
 // Intent:「时限落在包上」——「样本里卡死的测试包到点被收掉，整个进程组不留孤儿，结局记处理完
@@ -218,7 +230,9 @@ func TestAbortSignalEndsTheRunAsAbortedAndLeavesNoOrphans(t *testing.T) {
 	t.Parallel()
 	pidFile := filepath.Join(t.TempDir(), "pids")
 	s := newSample(t, "hang", map[string]string{"h/zz_gen_test.go": genConst("h", "pidFile", pidFile)})
-	cmd, _ := startEntry(t, runSpec{dir: s.dir, args: []string{"TestHangs"}}, t.TempDir())
+	home := t.TempDir()
+	cmd, env := startEntry(t, runSpec{dir: s.dir, args: []string{"TestHangs"}}, home)
+	before := snapshotTree(t, s.dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Start(); err != nil {
@@ -245,6 +259,7 @@ func TestAbortSignalEndsTheRunAsAbortedAndLeavesNoOrphans(t *testing.T) {
 		t.Errorf("after SIGINT: exit %d, signaled %v (%v); want the entry to end by SIGINT", code, signaled, sig)
 	}
 	assertAllGone(t, pids)
+	assertLeftNothing(t, env, home, s.dir, before)
 }
 
 // Intent:「封死两层」——「测试进程里读到的家目录是沙箱、不是真家目录；白名单之外的环境变量在
@@ -274,10 +289,11 @@ func TestTestProcessesStartWithOnlyTheWhitelistAndAPinnedZone(t *testing.T) {
 		}}, home)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		before := snapshotTree(t, s.dir)
 		err := runBounded(t, cmd)
 		r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes(), home: home}
 		r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
-		assertHomeUntouched(t, home, env)
+		assertLeftNothing(t, env, home, s.dir, before)
 		checkMachine(t, r)
 		sum := r.summary(t)
 		sum.mustOutcome(t, "TestEnvSealedFromInit", "pass")
