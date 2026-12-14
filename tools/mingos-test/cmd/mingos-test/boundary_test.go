@@ -1,0 +1,442 @@
+//go:build unix
+
+package main
+
+// The command's own boundary: arguments, help, version, broken pipe,
+// abort, terminal rendering, and starting it through `go tool` in a
+// minimal environment.
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Intent:「守开发标准第三章」——「`--help` 与 `-h` 先于一切校验、退 0」.
+// Oracle: dev standard 3.5 — help is intercepted before any validation or
+// side effect; here it comes together with an invalid option value or an
+// unknown option, in a directory that is not a Go module at all.
+//
+//mingos:tier 2
+func TestHelpComesBeforeAnyValidationAndExitsZero(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"--help"},
+		{"-h"},
+		{"--seed", "not-a-number", "--help"},
+		{"--no-such-option", "-h"},
+	} {
+		h := readHelp(t, args...)
+		names := map[string]bool{}
+		for _, o := range h.Options {
+			names[o.Name] = true
+		}
+		for _, want := range []string{"--full", "--seed", "--help", "--version"} {
+			if !names[want] {
+				t.Errorf("%v: help options %v lack %s", args, h.Options, want)
+			}
+		}
+	}
+}
+
+// Intent:「`--version` 退 0、零副作用」; also「机读输出带程序版本」.
+// Oracle: dev standard 3.5 (version before every gate, no side effects) —
+// run in an empty non-module directory with a fake home: exit 0, one JSON
+// object with a version equal to the version a real run reports in its
+// first line, and the directory and home stay empty.
+//
+//mingos:tier 2
+func TestVersionHasNoSideEffectsAndMatchesTheRunIdentity(t *testing.T) {
+	t.Parallel()
+	empty := t.TempDir()
+	r := runEntryRaw(t, runSpec{dir: empty, args: []string{"--version"}})
+	if r.exitCode != 0 || r.signaled {
+		t.Fatalf("--version: exit %d (signaled %v); want 0\n%s%s", r.exitCode, r.signaled, r.stdout, r.stderr)
+	}
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(r.stdout), &v); err != nil || v.Version == "" {
+		t.Fatalf("--version stdout is not one JSON object with a version: %v\n%s", err, r.stdout)
+	}
+	if entries, _ := os.ReadDir(empty); len(entries) != 0 {
+		t.Errorf("--version wrote into the working directory: %v", entries)
+	}
+	if entries, _ := os.ReadDir(r.home); len(entries) != 0 {
+		t.Errorf("--version wrote into the home directory: %v", entries)
+	}
+
+	s := newSample(t, "green", nil)
+	run := runEntry(t, runSpec{dir: s.dir})
+	if got := run.startVersion(t); got != v.Version {
+		t.Errorf("run identity version %q differs from --version %q", got, v.Version)
+	}
+}
+
+// Intent:「用法错退 2 并只报一行加 help 指针」and「参数拼错时报错里给出全部可用参数」.
+// Oracle: dev standard 3.3/3.6; the list of options comes from the help the
+// program itself prints (single source), not from this test.
+//
+//mingos:tier 2
+func TestUsageErrorsExitTwoWithOneLineAndAHelpPointer(t *testing.T) {
+	t.Parallel()
+	h := readHelp(t, "--help")
+	for _, args := range [][]string{{"--no-such-option"}, {"--ful"}} {
+		s := newSample(t, "green", nil)
+		r := runEntry(t, runSpec{dir: s.dir, args: args})
+		if r.exitCode != 2 || r.signaled {
+			t.Errorf("%v: exit %d (signaled %v); want 2", args, r.exitCode, r.signaled)
+		}
+		if r.termType != "error" || len(r.lines) != 1 {
+			t.Errorf("%v: want exactly one line, an error object; got %d line(s), terminal %q", args, len(r.lines), r.termType)
+		}
+		var e struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(r.terminal, &e)
+		if e.Code == "" || strings.ContainsFunc(e.Code, func(c rune) bool { return c > 127 || c == ' ' }) {
+			t.Errorf("%v: error code %q; want a stable ASCII identifier", args, e.Code)
+		}
+		if !strings.Contains(string(r.terminal), "--help") {
+			t.Errorf("%v: error does not point to --help: %s", args, r.terminal)
+		}
+		for _, o := range h.Options {
+			if !strings.Contains(string(r.terminal), o.Name) {
+				t.Errorf("%v: error does not list available option %s: %s", args, o.Name, r.terminal)
+			}
+		}
+	}
+}
+
+// Intent:「`--` 之后的词不当选项」.
+// Oracle: after `--`, "--help" is a test name; no such test exists in the
+// sample, so this is a zero-selection run (registered failure), not help.
+//
+//mingos:tier 2
+func TestWordsAfterDoubleDashAreTestNamesNotOptions(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "green", nil)
+	r := runEntry(t, runSpec{dir: s.dir, args: []string{"--", "--help"}})
+	assertRegisteredFailure(t, r)
+}
+
+// Intent:「下游提前关管道时按实际结果退码、不吐栈」.
+// Oracle: dev standard 3.1 — a writing long task keeps going and exits by
+// its real result. The failing sample's real result is exit 1; reading only
+// the first line and closing the pipe must not turn that into a SIGPIPE
+// death, exit 0, or a stack dump.
+//
+//mingos:tier 2
+func TestClosingStdoutEarlyKeepsTheRealExitCodeWithoutAStack(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "failing", nil)
+	cmd, _ := startEntry(t, runSpec{dir: s.dir}, t.TempDir())
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := bufio.NewReader(out).ReadString('\n')
+	_ = out.Close()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-time.After(4 * time.Minute):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		t.Fatalf("entry did not finish after its stdout was closed")
+	}
+	if first == "" {
+		t.Fatalf("no first line before closing the pipe")
+	}
+	code, signaled, sig := waitStatus(err, cmd)
+	if signaled || code != 1 {
+		t.Errorf("after the reader went away: exit %d, signaled %v (%v); want exit 1, the run's real result", code, signaled, sig)
+	}
+	if bytes.Contains(stderr.Bytes(), []byte("goroutine ")) || bytes.Contains(stderr.Bytes(), []byte("panic")) {
+		t.Errorf("stack or panic on stderr after the pipe closed:\n%s", stderr.Bytes())
+	}
+}
+
+// Intent:「时限落在包上」——「样本里卡死的测试包到点被收掉，整个进程组不留孤儿，结局记处理完
+// 结论不好、写明是超时」.
+// Oracle: the hang sample's TestHangs sleeps for an hour after starting a
+// /bin/sleep grandchild and recording both pids; with a 3s limit the
+// package must be collected long before that, both pids must be gone, and
+// the unrelated package's TestFine still passes.
+//
+//mingos:tier 3
+func TestHangingPackageIsKilledAtItsLimitWithItsWholeProcessGroup(t *testing.T) {
+	t.Parallel()
+	pidFile := filepath.Join(t.TempDir(), "pids")
+	s := newSample(t, "hang", map[string]string{"h/zz_gen_test.go": genConst("h", "pidFile", pidFile)})
+	r := runEntry(t, runSpec{dir: s.dir, args: []string{"--timeout", "3s"}})
+	pids := readPids(t, pidFile, time.Second)
+	assertAllGone(t, pids)
+	if r.exitCode != 1 || r.signaled {
+		t.Errorf("exit %d (signaled %v); want 1 (one processed-bad, others passed)", r.exitCode, r.signaled)
+	}
+	if r.elapsed > 90*time.Second {
+		t.Errorf("run took %v with a 3s package limit", r.elapsed)
+	}
+	sum := r.summary(t)
+	if o := sum.mustOutcome(t, "TestHangs", "fail"); o.Reason != "timeout" {
+		t.Errorf("TestHangs reason = %q; want \"timeout\"", o.Reason)
+	}
+	sum.mustOutcome(t, "TestFine", "pass")
+}
+
+// Intent:「调用方中止」——「收到中止信号后收尾、照被中止的方式结束，不退 0」.
+// Oracle: dev standard 3.2 — on POSIX the entry ends itself with the last
+// abort signal it got. The hang sample is mid-run (its pid file exists)
+// when SIGINT reaches the entry; afterwards the entry must have died of
+// SIGINT and the hanging test's process group must be gone.
+//
+//mingos:tier 2
+func TestAbortSignalEndsTheRunAsAbortedAndLeavesNoOrphans(t *testing.T) {
+	t.Parallel()
+	pidFile := filepath.Join(t.TempDir(), "pids")
+	s := newSample(t, "hang", map[string]string{"h/zz_gen_test.go": genConst("h", "pidFile", pidFile)})
+	cmd, _ := startEntry(t, runSpec{dir: s.dir, args: []string{"TestHangs"}}, t.TempDir())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	pids := readPids(t, pidFile, 60*time.Second)
+	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(60 * time.Second):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		for _, p := range pids {
+			_ = syscall.Kill(p, syscall.SIGKILL)
+		}
+		t.Fatalf("entry still running 60s after SIGINT")
+	}
+	code, signaled, sig := waitStatus(err, cmd)
+	if !signaled || sig != syscall.SIGINT {
+		t.Errorf("after SIGINT: exit %d, signaled %v (%v); want the entry to end by SIGINT", code, signaled, sig)
+	}
+	assertAllGone(t, pids)
+}
+
+// Intent:「封死两层」——「测试进程里读到的家目录是沙箱、不是真家目录；白名单之外的环境变量在
+// 测试进程里看不到」; host-dependent attributes are pinned (time zone).
+// Oracle: the sealprobe sample's TestEnvSealed checks, from inside the test
+// process, HOME against the entry's fake home, an extra variable given to
+// the entry, and the host TZ; TestSentinelFails always fails, proving in the
+// same run that outcomes were really observed.
+//
+//mingos:tier 2
+func TestTestProcessesSeeASandboxHomeAndOnlyWhitelistedVariables(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	leakValue := "mingos-leak-" + filepath.Base(t.TempDir())
+	s := newSample(t, "sealprobe", map[string]string{"p/zz_gen_test.go": genConst("p",
+		"fakeHome", home, "leakName", "MINGOS_PROBE_LEAK", "leakValue", leakValue, "hostTZ", "Pacific/Chatham")})
+	cmd, env := startEntry(t, runSpec{dir: s.dir, env: map[string]string{
+		"MINGOS_PROBE_LEAK": leakValue, "TZ": "Pacific/Chatham",
+	}}, home)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes(), home: home}
+	r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
+	assertHomeUntouched(t, home, env)
+	checkMachine(t, r)
+	sum := r.summary(t)
+	sum.mustOutcome(t, "TestEnvSealed", "pass")
+	sum.mustOutcome(t, "TestSentinelFails", "fail")
+}
+
+// Intent:「封死两层」(the TestMain layer: 绕开入口的直跑由启动处的封死兜住).
+// Oracle: the sealdirect sample run with plain `go test`, no entry, HOME set
+// to a writable fake home; its TestMain goes through shared/testseal, and
+// the test inside checks HOME was rewritten to something uncreatable.
+// go test's own -json events are the observation.
+//
+//mingos:tier 2
+func TestDirectGoTestRunIsSealedByTestMain(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	s := newSample(t, "sealdirect", map[string]string{"d/zz_gen_test.go": genConst("d", "fakeHome", home)})
+	cmd := exec.Command(goBin(), "test", "-count=1", "-json", "./d")
+	cmd.Dir = s.dir
+	cmd.Env = []string{
+		"PATH=" + childPath(), "HOME=" + home, "GOCACHE=" + shared.cache,
+		"GOTOOLCHAIN=local", "GOPROXY=off", "TMPDIR=" + os.TempDir(),
+	}
+	entryBin(t) // makes sure the shared cache directory exists
+	out, _ := cmd.Output()
+	passed := false
+	for _, line := range strings.Split(string(out), "\n") {
+		var ev struct{ Action, Test string }
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Test == "TestHomeSealedDirect" && ev.Action == "pass" {
+			passed = true
+		}
+	}
+	if !passed {
+		t.Errorf("TestHomeSealedDirect did not pass under plain go test; the TestMain seal did not rewrite HOME\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(home, "probe")); err == nil {
+		t.Errorf("the direct run created %s/probe: the real (fake) home was reachable", home)
+	}
+}
+
+// Intent:「有测试包没经封死模块时成员门报错、一条不跑」.
+// Oracle: the nogate sample — package ungated has tests but no TestMain;
+// package gated is fine and writes a marker if it ever runs. The run must
+// fail with a registered code, name the ungated package, and leave no marker.
+//
+//mingos:tier 2
+func TestPackageNotGoingThroughTheSealStopsTheWholeRun(t *testing.T) {
+	t.Parallel()
+	marker := filepath.Join(t.TempDir(), "ran")
+	s := newSample(t, "nogate", map[string]string{"gated/zz_gen_test.go": genConst("gated", "marker", marker)})
+	r := runEntry(t, runSpec{dir: s.dir})
+	assertRegisteredFailure(t, r)
+	if !strings.Contains(string(r.terminal), s.pkg("ungated")) {
+		t.Errorf("terminal line does not name %s:\n%s", s.pkg("ungated"), r.terminal)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Errorf("gated.TestWritesMarker ran; the membership gate must stop every test")
+	}
+}
+
+// Intent:「终端里另行渲染同一个结果」——「标准输出是终端时出给人看的渲染，结论与退出码和机读
+// 一致；`NO_COLOR` 下不出颜色码」.
+// Oracle: the machine-mode exit codes of the same samples (1 failing, 0
+// green); CLI output guide — ✓/✗ mark the outcome, the failing test is named,
+// NO_COLOR means no colour escape codes; the screen is not JSON Lines.
+//
+//mingos:tier 2
+func TestTerminalRenderingMatchesTheMachineResultWithoutColourUnderNoColor(t *testing.T) {
+	t.Parallel()
+	noColor := map[string]string{"NO_COLOR": "1", "TERM": "xterm-256color"}
+
+	failing := newSample(t, "failing", nil)
+	shown, code := runInPty(t, failing.dir, noColor)
+	if code != 1 {
+		t.Errorf("failing sample on a terminal: exit %d; machine mode exits 1\n%s", code, shown)
+	}
+	if !bytes.Contains(shown, []byte("TestBroken")) || !bytes.Contains(shown, []byte("✗")) {
+		t.Errorf("failing sample on a terminal does not show ✗ and the failing TestBroken:\n%s", shown)
+	}
+	if colourCode(shown) {
+		t.Errorf("NO_COLOR set, but the screen carries colour escape codes:\n%q", shown)
+	}
+	var obj map[string]any
+	if json.Unmarshal([]byte(firstLine(shown)), &obj) == nil {
+		t.Errorf("on a terminal the first line is still a JSON object: %s", firstLine(shown))
+	}
+
+	green := newSample(t, "green", nil)
+	shown, code = runInPty(t, green.dir, noColor)
+	if code != 0 {
+		t.Errorf("green sample on a terminal: exit %d; machine mode exits 0\n%s", code, shown)
+	}
+	if !bytes.Contains(shown, []byte("✓")) || bytes.Contains(shown, []byte("✗")) {
+		t.Errorf("green sample on a terminal: want ✓ and no ✗:\n%s", shown)
+	}
+}
+
+// colourCode reports whether b holds an SGR sequence that sets a colour
+// (30–37, 39, 40–47, 49, 90–97, 100–107, or 38/48 extended).
+func colourCode(b []byte) bool {
+	s := string(b)
+	for {
+		i := strings.Index(s, "\x1b[")
+		if i < 0 {
+			return false
+		}
+		s = s[i+2:]
+		j := strings.IndexByte(s, 'm')
+		if j < 0 {
+			return false
+		}
+		for _, p := range strings.Split(s[:j], ";") {
+			switch {
+			case len(p) == 2 && (p[0] == '3' || p[0] == '4' || p[0] == '9') && p[1] >= '0' && p[1] <= '9':
+				return true
+			case len(p) == 3 && p[0] == '1' && p[1] == '0':
+				return true
+			}
+		}
+		s = s[j+1:]
+	}
+}
+
+// Intent:「只给 Go、不给他家目录的任何配置，照样跑得通」——「环境只给 Go 所在目录与调用方给的
+// `GOCACHE`、不给家目录时，入口照样跑完并如实报结局」; also「经 `go tool mingos-test` 起」.
+// Oracle: a host module that registers this module's mingos-test as a tool
+// (replace → this checkout) is run with `go tool mingos-test` under an
+// environment of exactly PATH=<go's directory> and GOCACHE; its one test
+// passes, so the truthful result is exit 0 with one pass. `--version`
+// through the same path exits 0.
+//
+//mingos:tier 2
+func TestGoToolStartsTheEntryWithOnlyGoAndGOCACHE(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "toolhost", nil)
+	gomod := "module sample.invalid/toolhost\n\ngo 1.27\n\ntool " + moduleImportPath + "/tools/mingos-test/cmd/mingos-test\n\nrequire " +
+		moduleImportPath + " v0.0.0\n\nreplace " + moduleImportPath + " => " + `"` + projectRoot(t) + `"` + "\n"
+	s.write(t, "go.mod", gomod)
+	cache := t.TempDir()
+	run := func(args ...string) *result {
+		cmd := exec.Command(goBin(), append([]string{"tool", "mingos-test"}, args...)...)
+		cmd.Dir = s.dir
+		cmd.Env = []string{"PATH=" + goDir(), "GOCACHE=" + cache}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		done := make(chan error, 1)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { done <- cmd.Wait() }()
+		var err error
+		select {
+		case err = <-done:
+		case <-time.After(4 * time.Minute):
+			_ = cmd.Process.Kill()
+			t.Fatalf("go tool mingos-test %v did not finish", args)
+		}
+		r := &result{stdout: stdout.Bytes(), stderr: stderr.Bytes()}
+		r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
+		return r
+	}
+
+	v := run("--version")
+	if v.exitCode != 0 {
+		t.Errorf("go tool mingos-test --version: exit %d\n%s%s", v.exitCode, v.stdout, v.stderr)
+	}
+	r := run()
+	if r.exitCode != 0 || r.signaled {
+		t.Fatalf("go tool mingos-test in a minimal environment: exit %d (signaled %v); want 0\nstdout:\n%s\nstderr:\n%s", r.exitCode, r.signaled, r.stdout, r.stderr)
+	}
+	checkMachine(t, r)
+	sum := r.summary(t)
+	sum.mustOutcome(t, "TestHosted", "pass")
+	if sum.Counts.Passed != 1 {
+		t.Errorf("counts = %+v; want exactly 1 passed", sum.Counts)
+	}
+	if sum.GoCache.Path != cache || sum.GoCache.Source != "GOCACHE" {
+		t.Errorf("gocache = %+v; want the caller's %s echoed as GOCACHE", sum.GoCache, cache)
+	}
+}
