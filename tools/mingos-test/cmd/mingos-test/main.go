@@ -1,7 +1,136 @@
 // Command mingos-test runs the module's tests and reports every selected
 // test's outcome.
 //
-// Stub written by the tester: the developer replaces this body.
+// It is started as `go tool mingos-test`. The same program is also the
+// -exec layer go test starts around each test program; the run tells it so
+// through wrap.EnvConfig.
+//
+// This file only reads the outside world — arguments, environment,
+// terminal, randomness, clock, where go and git are — once, and hands it
+// down.
 package main
 
-func main() {}
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"time"
+
+	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/shared/testseal"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/app"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/command"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/report"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/wrap"
+)
+
+func main() {
+	command.Codes.Check()
+	if config, ok := os.LookupEnv(wrap.EnvConfig); ok {
+		cli.Main(func(v any) int {
+			fmt.Fprintf(os.Stderr, "mingos-test -exec: internal error: %v\n", v)
+			return command.WrapFailed
+		}, func() int { return wrap.Main(config, os.Args[1:], os.Environ()) })
+		return
+	}
+	out := output()
+	cli.Main(func(v any) int {
+		out.Error(cli.NewError("internal", fmt.Sprintf("mingos-test crashed: %v", v), "", nil))
+		return command.ExitInternal
+	}, func() int { return entry(out) })
+}
+
+// output picks the machine form or, when stdout is a terminal, the
+// rendering for a person.
+func output() report.Output {
+	if !cli.IsTerminal(os.Stdout) {
+		return report.NewMachine(os.Stdout)
+	}
+	_, noColor := os.LookupEnv("NO_COLOR")
+	noColor = noColor && os.Getenv("NO_COLOR") != ""
+	plain := os.Getenv("TERM") == "dumb"
+	return &report.Human{Out: os.Stdout, Err: os.Stderr,
+		Color:  cli.CanColor(os.Stdout) && !noColor && !plain,
+		Redraw: cli.IsTerminal(os.Stderr) && !plain}
+}
+
+func entry(out report.Output) int {
+	req, err := command.Parse(os.Args[1:])
+	var usage *command.UsageError
+	switch {
+	case errors.As(err, &usage):
+		out.Error(cli.NewError("usage", usage.Message, command.HelpHint, nil))
+		return cli.ExitUsage
+	case req.Help:
+		out.Help(command.Help())
+		return cli.ExitOK
+	case req.Version:
+		out.Version(command.Version)
+		return cli.ExitOK
+	}
+
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, cli.AbortSignals...)
+	ctx, abort := context.WithCancel(context.Background())
+	var aborted os.Signal
+	cli.Go(func() {
+		aborted = <-signals
+		abort()
+	})
+
+	dir, err := os.Getwd()
+	if err != nil {
+		out.Error(cli.NewError("no_working_directory", err.Error(), "", nil))
+		return command.ExitCannotRun
+	}
+	self, err := os.Executable()
+	if err != nil {
+		out.Error(cli.NewError("no_executable_path", err.Error(), "", nil))
+		return command.ExitCannotRun
+	}
+	var random [16]byte
+	_, _ = rand.Read(random[:]) // crypto/rand.Read never fails
+	a := &app.App{
+		Request:     req,
+		Command:     append([]string{filepath.Base(os.Args[0])}, os.Args[1:]...),
+		Env:         os.Environ(),
+		Dir:         dir,
+		TmpRoot:     os.TempDir(),
+		GoPath:      lookPath("go"),
+		GitPath:     lookPath("git"),
+		Self:        self,
+		SealPath:    reflect.TypeFor[testseal.Runner]().PkgPath(),
+		Seed:        int64(binary.BigEndian.Uint32(random[:4]) >> 1), // short enough to read out and retype
+		RunID:       hex.EncodeToString(random[8:]),
+		Parallelism: runtime.GOMAXPROCS(0),
+		Now:         time.Now,
+		Out:         out,
+	}
+	code := a.Run(ctx)
+	if ctx.Err() != nil {
+		cli.ExitBySignal(aborted)
+	}
+	return code
+}
+
+// lookPath finds a tool on PATH; a hit through an empty or "." entry of
+// PATH (the current directory) does not count.
+func lookPath(name string) string {
+	p, err := exec.LookPath(name)
+	if err != nil {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return ""
+}

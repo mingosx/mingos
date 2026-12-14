@@ -1,0 +1,122 @@
+// Package report holds the result objects of mingos-test and writes them
+// out: as JSON Lines for programs, or rendered for a person when stdout is
+// a terminal. Both renderings take the same objects.
+package report
+
+import (
+	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/command"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/discover"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/readings"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/run"
+)
+
+// Start is the first line of a run: who this run is.
+type Start struct {
+	Type        string    `json:"type"` // "start"
+	Version     string    `json:"version"`
+	RunID       string    `json:"run_id"`
+	Command     []string  `json:"command"`
+	Scope       run.Scope `json:"scope"`
+	Seed        int64     `json:"seed"`
+	SeedSource  string    `json:"seed_source"`
+	Parallelism int       `json:"parallelism"`
+	Selected    int       `json:"selected"`
+}
+
+// Progress is one test's outcome as soon as it is known.
+type Progress struct {
+	Type string `json:"type"` // "progress"
+	run.Outcome
+}
+
+// GoCache is the build cache the go children use and where that came from.
+type GoCache struct {
+	Path   string `json:"path"`
+	Source string `json:"source"` // "GOCACHE" (given by the caller) or "go env" (Go's own default or setting)
+}
+
+// Timeout is the time limit applied to each test package.
+type Timeout struct {
+	Source  string         `json:"source"`                // "--timeout" or "tier_limits"
+	Package string         `json:"per_package,omitempty"` // with --timeout
+	Tiers   map[int]string `json:"tier_limits,omitempty"` // per selected test, summed per package
+}
+
+// Counts summarise the outcomes.
+type Counts struct {
+	Selected    int `json:"selected"`
+	Passed      int `json:"passed"`
+	Failed      int `json:"failed"`
+	Unprocessed int `json:"unprocessed"`
+}
+
+// Summary is the terminal line of a run that selected tests.
+type Summary struct {
+	Type    string `json:"type"` // "summary"
+	Version string `json:"version"`
+	RunID   string `json:"run_id"`
+	// Code names the exit code when no selected test got processed.
+	Code       string    `json:"code,omitempty"`
+	Scope      run.Scope `json:"scope"`
+	Command    []string  `json:"command"`
+	ModuleRoot string    `json:"module_root"`
+	readings.Readings
+	Seed             int64           `json:"seed"`
+	SeedSource       string          `json:"seed_source"`
+	Parallelism      int             `json:"parallelism"`
+	Timeout          Timeout         `json:"timeout"`
+	DurationMS       int64           `json:"duration_ms"`
+	GoCache          GoCache         `json:"gocache"`
+	Counts           Counts          `json:"counts"`
+	Outcomes         []run.Outcome   `json:"outcomes"`
+	PlatformExcluded []discover.Test `json:"platform_excluded"`
+	OutOfScope       []discover.Test `json:"out_of_scope"`
+	Stopped          bool            `json:"stopped"`
+	RunnerOutput     string          `json:"runner_output,omitempty"`
+}
+
+// Count fills Counts from Outcomes and returns the exit code the outcomes
+// call for, naming it in Code when nothing got processed.
+func (s *Summary) Count() int {
+	c := Counts{Selected: len(s.Outcomes)}
+	for _, o := range s.Outcomes {
+		switch o.Outcome {
+		case run.Pass:
+			c.Passed++
+		case run.Fail:
+			c.Failed++
+		default:
+			c.Unprocessed++
+		}
+	}
+	s.Counts = c
+	code := cli.ExitAttention
+	switch {
+	case c.Selected == 0:
+		code = command.ExitNothingSelected
+	case c.Passed+c.Failed == 0:
+		code = command.ExitNoneProcessed
+	case c.Passed == c.Selected:
+		return cli.ExitOK
+	default:
+		return code
+	}
+	for _, row := range command.Codes {
+		if row.Code == code {
+			s.Code = row.Name
+		}
+	}
+	return code
+}
+
+// Output is where results go: the machine form or the human rendering.
+type Output interface {
+	Help(command.HelpDoc)
+	Version(string)
+	// Start and Progress return an error once nobody reads the output any more.
+	Start(Start) error
+	Progress(Progress) error
+	Summary(Summary)
+	Error(*cli.Error)
+}
