@@ -803,6 +803,7 @@ func TestGoToolAfterACodeChangeOnHisDefaultCacheReportsTheTruth(t *testing.T) {
 	sum := r.summary(t)
 	sum.mustOutcome(t, "TestFirst", "pass")
 	sum.mustOutcome(t, "TestLater", "pass")
+	sum.mustOutcome(t, "TestGreeting", "pass")
 }
 
 // Intent:「只给 Go、不给他家目录的任何配置，照样跑得通」and [裁] 2026-12-14 22:29:
@@ -849,4 +850,5 @@ func TestMinimalEnvironmentAfterACodeChangeStillFindsEveryTest(t *testing.T) {
 	sum := r.summary(t)
 	sum.mustOutcome(t, "TestFirst", "pass")
 	sum.mustOutcome(t, "TestLater", "pass")
+	sum.mustOutcome(t, "TestGreeting", "pass")
 }

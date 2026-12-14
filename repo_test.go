@@ -159,6 +159,11 @@ func TestModuleCompilesForWindowsAndLinux(t *testing.T) {
 			cmd.Env = []string{
 				"PATH=" + filepath.Dir(goTool()) + ":/usr/bin:/bin",
 				"GOCACHE=" + cache,
+				// No home here (the test process is sealed): without a
+				// GOMODCACHE, go takes every directory for the immutable
+				// module cache and serves stale results from a reused
+				// GOCACHE (code review r5) — give it one of its own.
+				"GOMODCACHE=" + t.TempDir(),
 				"GOTOOLCHAIN=local",
 				"GOPROXY=off",
 				"GOOS=" + goos,
