@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,7 +31,7 @@ type Runner struct {
 	Self        string        // absolute path of this program: the -exec layer
 	Tmp         string        // the run's own temporary directory; the caller removes it
 	Seed        int64         // go test -shuffle seed
-	Parallelism int           // go test -p
+	Parallelism int           // go test -p and -parallel
 	Timeout     time.Duration // per package; zero means the sum of the tier limits of its selected tests
 	// Progress is told each outcome as soon as it is known; an error
 	// (the reader went away) stops the run at a safe point.
@@ -132,6 +133,7 @@ func (r *Runner) goTest(ctx context.Context, p plan, ev *events) error {
 	args := []string{"test", "-json", "-exec", self,
 		"-shuffle=" + strconv.FormatInt(r.Seed, 10),
 		"-p=" + strconv.Itoa(r.Parallelism),
+		"-parallel=" + strconv.Itoa(r.Parallelism),
 		// Go's own limit stays behind the wrapper's, so the wrapper's fires first.
 		"-timeout=" + (p.limit + time.Minute).String(),
 	}
@@ -165,6 +167,7 @@ func (r *Runner) goTest(ctx context.Context, p plan, ev *events) error {
 		}
 	})
 
+	ev.records = p.config.Records
 	ev.pump(stdout, func(o Outcome) {
 		if r.Progress(o) != nil {
 			stop()
@@ -181,7 +184,7 @@ func (r *Runner) goTest(ctx context.Context, p plan, ev *events) error {
 	if err != nil {
 		return err
 	}
-	ev.timedOut = recs.TimedOut
+	maps.Copy(ev.timedOut, recs.TimedOut)
 	ev.runnerOutput = strings.TrimSpace(stderr.String() + ev.stray.String())
 	if ev.runnerOutput == "" && waitErr != nil && !ev.sawPackage {
 		ev.runnerOutput = waitErr.Error()
@@ -229,7 +232,9 @@ type pkgState struct {
 
 type events struct {
 	tests        map[[2]string]*testState
-	tiers        map[[2]string]int // of the selected tests
+	tiers        map[[2]string]int   // of the selected tests
+	selected     map[string][]string // package → its selected tests
+	records      string              // the wrappers' record directory
 	pkgs         map[string]*pkgState
 	timedOut     map[string]time.Duration
 	stopped      atomic.Bool // written by the stop watcher while events are read
@@ -239,9 +244,11 @@ type events struct {
 }
 
 func newEvents(selected []discover.Test) *events {
-	e := &events{tests: map[[2]string]*testState{}, tiers: map[[2]string]int{}, pkgs: map[string]*pkgState{}}
+	e := &events{tests: map[[2]string]*testState{}, tiers: map[[2]string]int{}, selected: map[string][]string{},
+		pkgs: map[string]*pkgState{}, timedOut: map[string]time.Duration{}}
 	for _, t := range selected {
 		e.tiers[[2]string{t.Package, t.Name}] = t.Tier
+		e.selected[t.Package] = append(e.selected[t.Package], t.Name)
 	}
 	return e
 }
@@ -287,7 +294,7 @@ func (e *events) pump(r io.Reader, progress func(Outcome)) {
 
 func (e *events) handle(ev event, progress func(Outcome)) {
 	if ev.Test == "" {
-		e.handlePackage(ev)
+		e.handlePackage(ev, progress)
 		return
 	}
 	top, _, isSub := strings.Cut(ev.Test, "/")
@@ -303,12 +310,10 @@ func (e *events) handle(ev event, progress func(Outcome)) {
 		st.ran = true
 	case ev.Action == "pass" || ev.Action == "fail" || ev.Action == "skip":
 		st.final = ev.Action
-		o, r := e.judge(ev.Package, st)
-		progress(Outcome{Package: ev.Package, Test: top, Tier: e.tiers[[2]string{ev.Package, top}], Outcome: o, Reason: r})
 	}
 }
 
-func (e *events) handlePackage(ev event) {
+func (e *events) handlePackage(ev event, progress func(Outcome)) {
 	path := ev.Package
 	if path == "" {
 		path = ev.ImportPath
@@ -318,12 +323,42 @@ func (e *events) handlePackage(ev event) {
 	switch ev.Action {
 	case "output", "build-output":
 		p.out.WriteString(ev.Output)
-	case "fail":
-		p.failed = true
-		p.buildFailed = p.buildFailed || ev.FailedBuild != ""
 	case "build-fail":
 		p.failed, p.buildFailed = true, true
+	case "fail", "pass", "skip":
+		// The package's test process has ended: only now is each of its
+		// tests' outcome known, since the process can still fail after
+		// its tests passed.
+		p.failed = p.failed || ev.Action == "fail"
+		p.buildFailed = p.buildFailed || ev.FailedBuild != ""
+		if p.failed {
+			e.readTimeouts()
+		}
+		for _, name := range e.selected[path] {
+			progress(e.outcome(discover.Test{Package: path, Name: name, Tier: e.tiers[[2]string{path, name}]}))
+		}
 	}
+}
+
+// readTimeouts picks up the time-limit records the wrappers wrote so far;
+// a wrapper writes its record before it exits, so before go reports the
+// package.
+func (e *events) readTimeouts() {
+	if recs, err := wrap.ReadRecords(e.records); err == nil {
+		maps.Copy(e.timedOut, recs.TimedOut)
+	}
+}
+
+// failExplained reports whether a test of the package itself failed or
+// was cut off, which accounts for its package failing.
+func (e *events) failExplained(pkg string) bool {
+	for _, name := range e.selected[pkg] {
+		st := e.test(pkg, name)
+		if st.final == "fail" || (st.ran && st.final == "") {
+			return true
+		}
+	}
+	return false
 }
 
 // judge maps what go test showed about one top-level test onto an outcome.
@@ -333,6 +368,10 @@ func (e *events) judge(pkg string, st *testState) (string, string) {
 	switch {
 	case st.final == "fail":
 		return Fail, ReasonFailed
+	case st.final != "" && timedOut && !e.failExplained(pkg):
+		return Fail, ReasonTimeout // its process hung after it ended, until the package's limit
+	case st.final != "" && p.failed && !p.buildFailed && !e.stopped.Load() && !e.failExplained(pkg):
+		return Fail, ReasonPackageFailed
 	case st.final == "pass" && st.subSkipped:
 		return Unprocessed, ReasonSubtestSkipped
 	case st.final == "pass":

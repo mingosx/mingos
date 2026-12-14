@@ -71,18 +71,20 @@ func (a *App) Run(ctx context.Context) int {
 	scope := a.scope()
 	sel := run.Select(pre.packages, scope)
 	reads := readings.Read(ctx, readings.Git{Path: a.GitPath, Env: append(slices.Clone(a.Env), "GIT_OPTIONAL_LOCKS=0"), Dir: pre.root})
-	seed, seedSource := a.Seed, "random"
+	// A replay (--seed given) runs serially, so the order it reproduces is
+	// not disturbed by tests running side by side.
+	seed, seedSource, parallelism := a.Seed, "random", a.Parallelism
 	if a.Request.SeedGiven {
-		seed, seedSource = a.Request.Seed, "--seed"
+		seed, seedSource, parallelism = a.Request.Seed, "--seed", 1
 	}
 	startErr := a.Out.Start(report.Start{Type: "start", Version: command.Version, RunID: a.RunID, Command: a.Command,
-		Scope: scope, Seed: seed, SeedSource: seedSource, Parallelism: a.Parallelism, Selected: len(sel.Runnable) + len(sel.Decided)})
+		Scope: scope, Seed: seed, SeedSource: seedSource, Parallelism: parallelism, Selected: len(sel.Runnable) + len(sel.Decided)})
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	if startErr != nil {
 		stop() // nobody reads: start nothing
 	}
-	r := run.Runner{Go: pre.goChild, Self: a.Self, Tmp: tmp, Seed: seed, Parallelism: a.Parallelism, Timeout: a.Request.Timeout,
+	r := run.Runner{Go: pre.goChild, Self: a.Self, Tmp: tmp, Seed: seed, Parallelism: parallelism, Timeout: a.Request.Timeout,
 		Progress: func(o run.Outcome) error { return a.Out.Progress(report.Progress{Type: "progress", Outcome: o}) }}
 	res, err := r.Run(runCtx, pre.packages, sel)
 	if err != nil {
@@ -91,7 +93,7 @@ func (a *App) Run(ctx context.Context) int {
 	run.SortTests(sel.OutOfScope)
 	run.SortTests(sel.PlatformExcluded)
 	sum := report.Summary{Type: "summary", Version: command.Version, RunID: a.RunID, Scope: scope, Command: a.Command,
-		ModuleRoot: pre.root, Readings: reads, Seed: seed, SeedSource: seedSource, Parallelism: a.Parallelism,
+		ModuleRoot: pre.root, Readings: reads, Seed: seed, SeedSource: seedSource, Parallelism: parallelism,
 		Timeout: a.timeout(), DurationMS: a.Now().Sub(start).Milliseconds(), GoCache: pre.cache,
 		Outcomes: nonNil(res.Outcomes), PlatformExcluded: nonNil(sel.PlatformExcluded), OutOfScope: nonNil(sel.OutOfScope),
 		Stopped: res.Stopped, RunnerOutput: res.RunnerOutput}
@@ -174,7 +176,7 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 	}
 	if goenv.GOCACHE == "" || goenv.GOCACHE == "off" {
 		return p, cli.NewError(codeNoCache, "Go has no build cache here (GOCACHE "+fmt.Sprintf("%q", goenv.GOCACHE)+"); without a home directory Go needs GOCACHE",
-			"GOCACHE=/path/to/a/cache/directory "+command.Invocation, nil)
+			"GOCACHE=/path/to/a/cache/directory "+command.Rerun(a.Command[1:]), nil)
 	}
 	p.root = filepath.Dir(goenv.GOMOD)
 	p.cache = report.GoCache{Path: goenv.GOCACHE, Source: "go env"}
@@ -188,7 +190,8 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 	}
 	var unsealed []string
 	for _, pkg := range p.packages {
-		if len(pkg.Tests) > 0 && !pkg.Sealed {
+		// A package that does not parse cannot build, so nothing in it runs.
+		if len(pkg.Tests) > 0 && !pkg.Sealed && len(pkg.Unparsable) == 0 {
 			unsealed = append(unsealed, pkg.ImportPath)
 		}
 	}

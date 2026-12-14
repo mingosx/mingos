@@ -1,7 +1,9 @@
 // Package discover finds a module's tests the way the go command sees them
 // on this platform: which test files Go builds here and which ones its build
-// constraints exclude, the top-level tests in each, their declared tier, and
-// whether each test package goes through the sealing module.
+// constraints exclude, the top-level units go test runs from each (tests,
+// fuzz targets with their seed corpus, examples with an output comment),
+// their declared tier, and whether each test package goes through the
+// sealing module.
 package discover
 
 import (
@@ -21,7 +23,8 @@ import (
 	"github.com/mingosx/mingos/tools/mingos-test/internal/gocmd"
 )
 
-// Test is one top-level test function.
+// Test is one top-level unit go test runs: TestXxx, FuzzXxx, or an
+// ExampleXxx that has an output comment.
 type Test struct {
 	Package string `json:"package"`
 	Name    string `json:"test"`
@@ -35,6 +38,9 @@ type Package struct {
 	Tests      []Test // in test files Go builds on this platform
 	Excluded   []Test // only in test files this platform's build constraints exclude
 	Sealed     bool   // its TestMain goes through the sealing module
+	// Unparsable lists its test files that do not parse: the package
+	// cannot build, and the tests in those files cannot be listed.
+	Unparsable []Problem
 }
 
 // Problem is something in a test file that stops the run.
@@ -47,7 +53,6 @@ type Problem struct {
 // Error codes of discovery.
 const (
 	CodeGoList       = "go_list_failed"
-	CodeUnparsable   = "unparsable_test_file"
 	CodeBadDirective = "bad_tier_directive"
 	CodeWalk         = "module_walk_failed"
 )
@@ -71,11 +76,8 @@ func Load(ctx context.Context, g gocmd.Go, root, sealPath string, tiers []int) (
 	for _, l := range listed {
 		pkgs = append(pkgs, r.pkg(l))
 	}
-	if len(r.unparsable) > 0 {
-		return nil, cli.NewError(CodeUnparsable, "test files do not parse: "+files(r.unparsable), "fix the syntax error and run again", r.unparsable)
-	}
 	if len(r.bad) > 0 {
-		return nil, cli.NewError(CodeBadDirective, "malformed //mingos: directives in "+files(r.bad)+"; the only directive is //mingos:tier N with N = 1, 2 or 3, in a test function's doc comment", "fix the directive and run again", r.bad)
+		return nil, cli.NewError(CodeBadDirective, "malformed //mingos: directives in "+files(r.bad)+"; the only directive is //mingos:tier N with N = 1, 2 or 3, in the doc comment of a test, fuzz target or example", "fix the directive and run again", r.bad)
 	}
 	return pkgs, nil
 }
@@ -169,7 +171,6 @@ func goList(ctx context.Context, g gocmd.Go, dirs []string) ([]listedPackage, er
 type reader struct {
 	root, sealPath string
 	tiers          []int
-	unparsable     []Problem
 	bad            []Problem
 }
 
@@ -178,6 +179,9 @@ func (r *reader) pkg(l listedPackage) Package {
 	built := map[string]bool{}
 	for _, name := range slices.Concat(l.TestGoFiles, l.XTestGoFiles) {
 		f := r.file(filepath.Join(l.Dir, name), l.ImportPath)
+		if f.unparsable != nil {
+			p.Unparsable = append(p.Unparsable, *f.unparsable)
+		}
 		p.Tests = append(p.Tests, f.tests...)
 		p.Sealed = p.Sealed || f.sealed
 		for _, t := range f.tests {

@@ -1,9 +1,13 @@
 package discover
 
 import (
+	"errors"
 	"go/ast"
+	"go/doc"
 	"go/parser"
+	"go/scanner"
 	"go/token"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -20,27 +24,41 @@ const (
 )
 
 type parsedFile struct {
-	tests  []Test
-	sealed bool // has a TestMain that calls the sealing module's Main or Run
+	tests      []Test
+	sealed     bool     // has a TestMain that calls the sealing module's Main or Run
+	unparsable *Problem // the file does not parse; tests and sealed say nothing
 }
 
-// file reads one test file, recording problems on r.
+// file reads one test file, recording malformed directives on r.
 func (r *reader) file(filename, importPath string) parsedFile {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filename, nil, parser.ParseComments|parser.SkipObjectResolution)
+	rel := r.rel(filename)
+	src, err := os.ReadFile(filename)
 	if err != nil {
-		r.unparsable = append(r.unparsable, Problem{File: r.rel(filename), Problem: err.Error()})
-		return parsedFile{}
+		return parsedFile{unparsable: &Problem{File: rel, Problem: err.Error()}}
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, rel, src, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		p := &Problem{File: rel, Problem: err.Error()}
+		var list scanner.ErrorList
+		if errors.As(err, &list) && len(list) > 0 {
+			p.Line, p.Problem = list[0].Pos.Line, list[0].Msg
+		}
+		return parsedFile{unparsable: p}
 	}
 	var out parsedFile
-	docs := map[*ast.CommentGroup]int{} // doc comment of a test → its index in out.tests
+	examples := map[string]bool{} // examples go test runs: those with an output comment
+	for _, ex := range doc.Examples(f) {
+		examples["Example"+ex.Name] = ex.Output != "" || ex.EmptyOutput
+	}
+	docs := map[*ast.CommentGroup]int{} // doc comment of a unit → its index in out.tests
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Recv != nil {
 			continue
 		}
 		switch {
-		case isTest(fn):
+		case isUnit(fn, examples):
 			if fn.Doc != nil {
 				docs[fn.Doc] = len(out.tests)
 			}
@@ -59,12 +77,12 @@ func (r *reader) file(filename, importPath string) parsedFile {
 			tier, problem := r.tier(c.Text)
 			switch {
 			case problem == "" && !onTest:
-				problem = "tier directive is not in a test function's doc comment"
+				problem = "tier directive is not in the doc comment of a test, fuzz target or example"
 			case problem == "" && declared[i]:
 				problem = "second tier directive on the same test"
 			}
 			if problem != "" {
-				r.bad = append(r.bad, Problem{File: r.rel(filename), Line: fset.Position(c.Pos()).Line, Problem: problem})
+				r.bad = append(r.bad, Problem{File: rel, Line: fset.Position(c.Pos()).Line, Problem: problem})
 				continue
 			}
 			declared[i] = true
@@ -87,20 +105,34 @@ func (r *reader) tier(text string) (int, string) {
 	return n, ""
 }
 
-// isTest is go test's rule: TestXxx where Xxx does not start with a lower
-// case letter, taking one *testing.T.
-func isTest(fn *ast.FuncDecl) bool {
+// isUnit reports whether go test runs fn as a top-level unit: a test
+// taking *testing.T, a fuzz target taking *testing.F (its seed corpus runs
+// under go test), or an example with an output comment (examples maps the
+// examples of the file to whether they have one).
+func isUnit(fn *ast.FuncDecl, examples map[string]bool) bool {
 	name := fn.Name.Name
-	if !strings.HasPrefix(name, "Test") || name == "TestMain" {
+	switch {
+	case name == "TestMain":
 		return false
+	case named(name, "Test"):
+		return takesPointerTo(fn, "T")
+	case named(name, "Fuzz"):
+		return takesPointerTo(fn, "F")
+	case named(name, "Example"):
+		return examples[name]
 	}
-	if rest := name[len("Test"):]; rest != "" {
-		r, _ := utf8.DecodeRuneInString(rest)
-		if unicode.IsLower(r) {
-			return false
-		}
+	return false
+}
+
+// named is go test's naming rule: prefix followed by nothing or by a
+// character that is not a lower case letter.
+func named(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok || rest == "" {
+		return ok
 	}
-	return takesPointerTo(fn, "T")
+	r, _ := utf8.DecodeRuneInString(rest)
+	return !unicode.IsLower(r)
 }
 
 // takesPointerTo reports whether fn has exactly one parameter of type

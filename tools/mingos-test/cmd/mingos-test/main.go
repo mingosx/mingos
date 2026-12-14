@@ -55,12 +55,13 @@ func output() report.Output {
 	if !cli.IsTerminal(os.Stdout) {
 		return report.NewMachine(os.Stdout)
 	}
-	_, noColor := os.LookupEnv("NO_COLOR")
-	noColor = noColor && os.Getenv("NO_COLOR") != ""
-	plain := os.Getenv("TERM") == "dumb"
+	// Colour is decided per stream: the stream a line is written to must
+	// draw colour, NO_COLOR must be unset or empty, TERM must not be dumb.
+	allowed := os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 	return &report.Human{Out: os.Stdout, Err: os.Stderr,
-		Color:  cli.CanColor(os.Stdout) && !noColor && !plain,
-		Redraw: cli.IsTerminal(os.Stderr) && !plain}
+		ColorOut: allowed && cli.CanColor(os.Stdout),
+		ColorErr: allowed && cli.CanColor(os.Stderr),
+		Redraw:   os.Getenv("TERM") != "dumb" && cli.IsTerminal(os.Stderr)}
 }
 
 func entry(out report.Output) int {
@@ -122,15 +123,13 @@ func entry(out report.Output) int {
 	return code
 }
 
-// lookPath finds a tool on PATH; a hit through an empty or "." entry of
-// PATH (the current directory) does not count.
+// lookPath finds a tool on PATH. exec.LookPath refuses a hit through a
+// relative entry of PATH (empty, ".", or any relative directory), so the
+// current directory never supplies a tool.
 func lookPath(name string) string {
 	p, err := exec.LookPath(name)
 	if err != nil {
 		return ""
 	}
-	if abs, err := filepath.Abs(p); err == nil {
-		return abs
-	}
-	return ""
+	return p
 }

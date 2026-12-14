@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,10 +14,11 @@ import (
 
 // Human renders for a person: the result on stdout, what happens on the
 // way and error explanations on stderr. Only ✓ and ✗ are coloured, and
-// only when Color is set.
+// only on a stream whose colour switch is on.
 type Human struct {
 	Out, Err io.Writer
-	Color    bool // stdout draws colour and NO_COLOR is not set and TERM is not dumb
+	ColorOut bool // colour on stdout: it draws colour, NO_COLOR is not set, TERM is not dumb
+	ColorErr bool // the same for stderr
 	Redraw   bool // stderr is a terminal: the progress counter is redrawn in place
 
 	total, done int
@@ -29,13 +31,14 @@ const (
 	outLines  = 8  // lines of a failing test's output shown under it
 )
 
-func (h *Human) mark(ok bool) string {
+// mark is ✓ or ✗, coloured when the stream it goes to takes colour.
+func mark(ok, color bool) string {
 	switch {
-	case ok && h.Color:
+	case ok && color:
 		return "\x1b[32m✓\x1b[0m"
 	case ok:
 		return "✓"
-	case h.Color:
+	case color:
 		return "\x1b[31m✗\x1b[0m"
 	}
 	return "✗"
@@ -95,7 +98,11 @@ func (h *Human) Summary(s Summary) {
 			break
 		}
 		listed++
-		fmt.Fprintf(h.Out, "%s %s  %s  %s\n", h.mark(false), o.Package, o.Test, reasonText(o.Reason))
+		name := o.Test
+		if name == "" {
+			name = o.File // a test file that does not parse: its tests have no names
+		}
+		fmt.Fprintf(h.Out, "%s %s  %s  %s\n", mark(false, h.ColorOut), o.Package, name, reasonText(o.Reason))
 		if o.Output == shown {
 			continue // the same package output, already shown under the previous test
 		}
@@ -107,11 +114,11 @@ func (h *Human) Summary(s Summary) {
 	took := (time.Duration(s.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
 	switch {
 	case ok:
-		fmt.Fprintf(h.Out, "%s %d 条全部通过（用时 %v）\n", h.mark(true), s.Counts.Selected, took)
+		fmt.Fprintf(h.Out, "%s %d 条全部通过（用时 %v）\n", mark(true, h.ColorOut), s.Counts.Selected, took)
 	case s.Counts.Selected == 0:
-		fmt.Fprintf(h.Out, "%s 没有选中任何测试（用时 %v）\n", h.mark(false), took)
+		fmt.Fprintf(h.Out, "%s 没有选中任何测试（用时 %v）\n", mark(false, h.ColorOut), took)
 	default:
-		fmt.Fprintf(h.Out, "%s 失败 %d 条，没处理完 %d 条，通过 %d 条（共 %d 条，用时 %v）\n", h.mark(false),
+		fmt.Fprintf(h.Out, "%s 失败 %d 条，没处理完 %d 条，通过 %d 条（共 %d 条，用时 %v）\n", mark(false, h.ColorOut),
 			s.Counts.Failed, s.Counts.Unprocessed, s.Counts.Passed, s.Counts.Selected, took)
 	}
 }
@@ -124,7 +131,7 @@ func (h *Human) block(s Summary) {
 		fmt.Fprintln(h.Err, "警告：运行中途被停下，没跑完的记为没处理完")
 	}
 	fmt.Fprintln(h.Err, "提示：按同一顺序重跑，用下面这一行")
-	fmt.Fprintf(h.Err, "      %s --seed %d\n", command.Invocation, s.Seed)
+	fmt.Fprintf(h.Err, "      %s\n", command.Rerun(replayArgs(s)))
 	commit := "取不到"
 	if s.Commit != nil {
 		commit = *s.Commit
@@ -144,8 +151,24 @@ func (h *Human) Error(e *cli.Error) {
 		fmt.Fprintf(h.Err, "提示：%s\n", e.Hint)
 	}
 	if e.Code != "usage" {
-		fmt.Fprintf(h.Err, "%s 没跑成（%s）\n", h.mark(false), e.Code)
+		fmt.Fprintf(h.Err, "%s 没跑成（%s）\n", mark(false, h.ColorErr), e.Code)
 	}
+}
+
+// replayArgs are the arguments that run this run again in the same order:
+// its seed, its scope and its time limit.
+func replayArgs(s Summary) []string {
+	args := []string{"--seed", strconv.FormatInt(s.Seed, 10)}
+	if s.Scope.Full {
+		args = append(args, "--full")
+	}
+	if s.Timeout.Source == "--timeout" {
+		args = append(args, "--timeout", s.Timeout.Package)
+	}
+	if len(s.Scope.Named) > 0 {
+		args = append(append(args, "--"), s.Scope.Named...)
+	}
+	return args
 }
 
 func scopeText(s run.Scope) string {

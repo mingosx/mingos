@@ -244,3 +244,20 @@ const Invocation = "go tool " + Name
 
 // HelpHint is the command that shows the full description.
 const HelpHint = Invocation + " --help"
+
+// Rerun is the command line, as a POSIX shell takes it, that starts the
+// command again with args.
+func Rerun(args []string) string {
+	line := Invocation
+	for _, a := range args {
+		line += " " + shellQuote(a)
+	}
+	return line
+}
+
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./=:,+@%") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

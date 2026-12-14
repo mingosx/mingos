@@ -5,6 +5,7 @@ package run
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/mingosx/mingos/tools/mingos-test/internal/discover"
@@ -22,9 +23,11 @@ const (
 	ReasonFailed           = "failed"            // fail: the test reported failure
 	ReasonTimeout          = "timeout"           // fail: its package hit the time limit while it ran
 	ReasonProcessEnded     = "process_ended"     // fail: the test process ended while it ran
+	ReasonPackageFailed    = "package_failed"    // fail: it passed, then its test process failed (TestMain after m.Run)
 	ReasonSkipped          = "skipped"           // unprocessed: the test skipped itself
 	ReasonSubtestSkipped   = "subtest_skipped"   // unprocessed: it passed but one of its subtests skipped
 	ReasonBuildFailed      = "build_failed"      // unprocessed: its package did not compile
+	ReasonUnparsable       = "unparsable"        // unprocessed: a test file of its package does not parse (the unit names the file when its tests cannot be listed)
 	ReasonNotStarted       = "not_started"       // unprocessed: its package ran but it never started
 	ReasonNoResult         = "no_result"         // unprocessed: it started, its package passed, it has no result
 	ReasonStopped          = "stopped"           // unprocessed: the run was stopped before it finished
@@ -46,6 +49,7 @@ type Outcome struct {
 	Tier    int    `json:"tier"`
 	Outcome string `json:"outcome"`
 	Reason  string `json:"reason,omitempty"`
+	File    string `json:"file,omitempty"`   // for an unparsable test file, whose tests cannot be listed
 	Output  string `json:"output,omitempty"` // tail of what it (or its package) printed, when it did not pass
 }
 
@@ -66,16 +70,26 @@ func Select(pkgs []discover.Package, s Scope) Selection {
 		named[n] = false // not matched yet
 	}
 	for _, p := range pkgs {
+		// A package with a test file that does not parse cannot build: its
+		// selected tests are decided without running it, and each such file
+		// is a unit of its own, since the tests in it cannot be listed.
+		for _, u := range p.Unparsable {
+			sel.Decided = append(sel.Decided, Outcome{Package: p.ImportPath, Outcome: Unprocessed, Reason: ReasonUnparsable,
+				File: u.File, Output: fmt.Sprintf("%s:%d: %s", u.File, u.Line, u.Problem)})
+		}
 		for _, t := range p.Tests {
 			_, isNamed := named[t.Name]
+			inScope := isNamed || (len(named) == 0 && slices.Contains(s.Tiers, t.Tier))
 			switch {
-			case isNamed:
-				named[t.Name] = true
-				sel.Runnable = append(sel.Runnable, t)
-			case len(named) == 0 && slices.Contains(s.Tiers, t.Tier):
+			case inScope && len(p.Unparsable) > 0:
+				sel.Decided = append(sel.Decided, decided(t, ReasonUnparsable))
+			case inScope:
 				sel.Runnable = append(sel.Runnable, t)
 			case len(named) == 0:
 				sel.OutOfScope = append(sel.OutOfScope, t)
+			}
+			if isNamed {
+				named[t.Name] = true
 			}
 		}
 		for _, t := range p.Excluded {
