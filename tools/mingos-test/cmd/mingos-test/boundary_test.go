@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -517,4 +518,165 @@ func TestGoToolStartsTheEntryWithOnlyGoAndGOCACHE(t *testing.T) {
 	if sum.GoCache.Path != cache || sum.GoCache.Source != "GOCACHE" {
 		t.Errorf("gocache = %+v; want the caller's %s echoed as GOCACHE", sum.GoCache, cache)
 	}
+}
+
+// streamLines starts the entry on spec and delivers stdout lines on a
+// channel (closed at EOF); the caller owns cmd and its stdout pipe.
+func streamLines(t *testing.T, spec runSpec, home string) (*exec.Cmd, map[string]string, io.ReadCloser, <-chan string) {
+	t.Helper()
+	cmd, env := startEntry(t, spec, home)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 256)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(out)
+		sc.Buffer(make([]byte, 1<<20), 1<<20)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	return cmd, env, out, lines
+}
+
+// Intent:「入口按长任务出 JSON Lines：首行运行身份与程序版本、中间进度、末行唯一的终态
+// 汇总」; dev standard 3.1 (a long task's caller reads progress before the run
+// ends); CLI output guide「在跑的要显得在跑」. Added after code review r2
+// (progress was held back until a whole package ended: 146 s of silence).
+// Oracle: the streaming sample's package keeps running — its last-started
+// test waits for the outer test — while its other two tests have already
+// finished (they recorded themselves). Before the package is released, the
+// machine output must already carry a progress line naming one of the
+// finished tests. Final outcomes stay the summary's business.
+//
+//mingos:tier 2
+func TestProgressStreamsWhileAPackageIsStillRunning(t *testing.T) {
+	t.Parallel()
+	records := t.TempDir()
+	release := filepath.Join(t.TempDir(), "release")
+	s := newSample(t, "streaming", map[string]string{"s/zz_gen_test.go": genConst("s", "recordDir", records, "releaseFile", release)})
+	home := t.TempDir()
+	before := snapshotTree(t, s.dir)
+	cmd, env, _, lines := streamLines(t, runSpec{dir: s.dir}, home)
+	defer func() { _ = os.WriteFile(release, nil, 0o644) }()
+
+	// Wait (bounded) until all three have started: two finished, one holding.
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		if entries, _ := os.ReadDir(records); len(entries) == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the streaming sample's tests did not all start within 2 minutes")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	entries, _ := os.ReadDir(records)
+	var seen []string
+	early := false
+	wait := time.After(20 * time.Second)
+collect:
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				break collect
+			}
+			seen = append(seen, l)
+			if strings.Contains(l, `"progress"`) {
+				for _, e := range entries {
+					if strings.Contains(l, e.Name()) {
+						early = true
+					}
+				}
+			}
+			if early {
+				break collect
+			}
+		case <-wait:
+			break collect
+		}
+	}
+	if !early {
+		t.Errorf("while the package was still running (held open by its last test), no progress line named any of its finished tests within 20s; lines so far:\n%s", strings.Join(seen, "\n"))
+	}
+	_ = os.WriteFile(release, nil, 0o644)
+	for range lines {
+	}
+	_ = waitBounded(t, cmd)
+	assertLeftNothing(t, env, home, s.dir, before)
+}
+
+// waitBounded waits for an already started cmd with a 4-minute ceiling.
+func waitBounded(t *testing.T, cmd *exec.Cmd) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(4 * time.Minute):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		t.Fatalf("%v did not finish within 4 minutes; killed its process group", cmd.Args)
+		return nil
+	}
+}
+
+// Intent:「故意弄坏一条测试再跑，它报红…退出时不报成功」, dev standard 3.1 (after
+// the reader goes away, exit by the real result) and 3.2「失败绝不退 0」.
+// Added after code review r2 (a package already judged failed was turned
+// back into a pass once the run was stopping; with `| grep -m1` the run
+// exited 0). Oracle: in the leakpipe sample, package leak passes its test
+// and then fails in TestMain (go test: FAIL); package slow is held open by
+// the outer test. The reader stops right after it has seen leak's test
+// reported as failed; the run must still end non-zero.
+//
+//mingos:tier 2
+func TestFailureAlreadyReportedSurvivesTheReaderGoingAway(t *testing.T) {
+	t.Parallel()
+	release := filepath.Join(t.TempDir(), "release")
+	s := newSample(t, "leakpipe", map[string]string{"slow/zz_gen_test.go": genConst("slow", "releaseFile", release)})
+	home := t.TempDir()
+	before := snapshotTree(t, s.dir)
+	cmd, env, out, lines := streamLines(t, runSpec{dir: s.dir}, home)
+	defer func() { _ = os.WriteFile(release, nil, 0o644) }()
+
+	sawFail := false
+	wait := time.After(2 * time.Minute)
+read:
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				break read
+			}
+			if strings.Contains(l, "TestLeakyButPasses") && strings.Contains(l, `"fail"`) {
+				sawFail = true
+				break read
+			}
+		case <-wait:
+			break read
+		}
+	}
+	_ = out.Close()
+	_ = os.WriteFile(release, nil, 0o644)
+	go func() {
+		for range lines {
+		}
+	}()
+	err := waitBounded(t, cmd)
+	if !sawFail {
+		t.Fatalf("never saw leak.TestLeakyButPasses reported as failed before the run ended")
+	}
+	code, signaled, sig := waitStatus(err, cmd)
+	if signaled || code == 0 {
+		t.Errorf("after the reader went away: exit %d, signaled %v (%v); a package go test judged FAIL must not end in exit 0", code, signaled, sig)
+	}
+	assertLeftNothing(t, env, home, s.dir, before)
 }
