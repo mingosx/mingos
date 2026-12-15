@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -43,30 +44,89 @@ var commitOrder = []receipt.Role{receipt.RoleInstaller, receipt.RoleManifest, re
 
 // prefix is one state an install can be stopped in between two commit
 // points: which files are renamed into place, which still sit in their
-// temporary file (cut short or whole).
+// temporary file (cut short or whole), and where the record stands.
 type prefix struct {
-	name      string
-	committed int  // how many of commitOrder are in place
-	temps     bool // the files not yet in place sit in their temporary files
-	cutShort  bool // the root's temporary file is cut short
+	name       string
+	recordTemp string // "", "pending" or "final": the record's temporary file holds that form
+	noRecord   bool   // the record itself is not written yet (first install: absent; upgrade: still the old one)
+	recordDirs bool   // first install: only the directories leading to the record exist yet
+	committed  int    // how many of commitOrder are in place
+	temps      bool   // the files not yet in place sit in their temporary files
+	cutShort   bool   // the root's temporary file is cut short
+	gap        bool   // [裁] 2026-12-16 ③: on a first install this window is a known gap —
+	// the directories made before the record lands are not on it; only that a
+	// rerun installs is asserted, not that an uninstall then gives the home back
 }
 
-// prefixes are the states the preset tests put a home in. They are the
-// test author's states, written by hand (intent 替身:「预置状态是写测试的人想出来的，读数里写
-// 明它不冒充「真杀在提交点之间」」): they do not stand for a real kill between
-// two commit points.
+// prefixes are the states the preset tests put a home in, one per stretch
+// between two commit points in the order of 怎么做 (record directory → in-flight
+// record → temporary files → installer → manifest → root → record). They are
+// the test author's states, written by hand (intent 替身:「预置状态是写测试的人想出来
+// 的，读数里写明它不冒充「真杀在提交点之间」」): they do not stand for a real kill
+// between two commit points.
 var prefixes = []prefix{
-	{name: "in-flight record written, no temporary file yet"},
+	{name: "the in-flight record still in its temporary file", recordTemp: "pending", noRecord: true, recordDirs: true, gap: true},
+	{name: "in-flight record written, no temporary file yet", recordDirs: true},
 	{name: "every temporary file written, the root's cut short", temps: true, cutShort: true},
 	{name: "installer renamed into place", committed: 1, temps: true},
 	{name: "installer and manifest renamed into place", committed: 2, temps: true},
 	{name: "all three in place, the record still in flight", committed: 3},
+	{name: "all three in place, the finished record in its temporary file", committed: 3, recordTemp: "final"},
+}
+
+// filled gives the record's lists a value: an empty list is written as [],
+// as a writer would, not as null.
+func filled(r receipt.Receipt) receipt.Receipt {
+	if r.Files == nil {
+		r.Files = []receipt.File{}
+	}
+	if r.Dirs == nil {
+		r.Dirs = []string{}
+	}
+	if r.Pending != nil {
+		p := *r.Pending
+		if p.Files == nil {
+			p.Files = []receipt.File{}
+		}
+		if p.Dirs == nil {
+			p.Dirs = []string{}
+		}
+		r.Pending = &p
+	}
+	return r
+}
+
+func (w *world) writeRecordTemp(r receipt.Receipt) {
+	w.t.Helper()
+	tmp := layout.TempName(w.receiptPath())
+	if tmp == "" {
+		w.t.Fatalf("layout.TempName(%q) is empty: no temporary file name to preset", w.receiptPath())
+	}
+	data, err := json.Marshal(filled(r))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.writeBytes(tmp, data, 0o644)
 }
 
 // put writes the files of a prefix state: those committed from next, the
-// rest from prev (nil: absent), and the temporary files of the rest.
-func (w *world) put(st prefix, next, prev *captured) {
+// rest from prev (nil: absent), the temporary files of the rest, and the
+// record: inFlight in its place unless st.noRecord (then prevRecord, or
+// nothing), and the form st.recordTemp names in its temporary file.
+func (w *world) put(st prefix, next, prev *captured, inFlight receipt.Receipt) {
 	w.t.Helper()
+	switch {
+	case !st.noRecord:
+		w.writeReceipt(filled(inFlight))
+	case prev != nil:
+		w.writeReceipt(filled(prev.rc))
+	}
+	switch st.recordTemp {
+	case "pending":
+		w.writeRecordTemp(inFlight)
+	case "final":
+		w.writeRecordTemp(next.rc)
+	}
 	for i, role := range commitOrder {
 		p := w.installed()[role]
 		_ = os.Remove(p)
@@ -95,7 +155,7 @@ func (w *world) put(st prefix, next, prev *captured) {
 // answers when it is in place, and the root's help — the release's root
 // reading this home's components directory — lists no broken manifest
 // (the temporary manifest does not end in .json).
-func (w *world) inState(st prefix, rootDir string, wantCommit string) {
+func (w *world) inState(rootDir string, wantCommit string) {
 	w.t.Helper()
 	if exists(w.rootPath()) {
 		if c := w.rootVersion(); c != wantCommit {
@@ -113,9 +173,9 @@ func (w *world) inState(st prefix, rootDir string, wantCommit string) {
 
 // converged checks a rerun's result: it succeeded, every file is release
 // rel's, no temporary file is left, another program's file under the
-// installer's temporary name for it is untouched, and an uninstall then
-// returns the home to s0 (so the directories it created were kept on the
-// record through the interruption).
+// installer's temporary name for it is untouched, and — unless s0 is nil —
+// an uninstall then returns the home to s0 (so the directories it created
+// were kept on the record through the interruption).
 func (w *world) converged(r result, rel release, bystander string, s0 map[string]string) {
 	w.t.Helper()
 	if r.code != 0 {
@@ -128,6 +188,9 @@ func (w *world) converged(r result, rel release, bystander string, s0 map[string
 	w.noTempFiles()
 	if bystander != "" && !exists(bystander) {
 		w.t.Errorf("%s, another program's file, was removed", bystander)
+	}
+	if s0 == nil {
+		return
 	}
 	w.run(installerIn(rel.dir), w.env(), "uninstall").outcome(w.t, "uninstalled")
 	w.sameAs(w.withoutLock(s0), w.withoutLock(w.snap()), "install interrupted, rerun, uninstalled: the home is not as it was")
@@ -143,11 +206,12 @@ func (w *world) bystander() string {
 // Intent 测什么「换到一半被打断……再跑一次就装成」:「预置每一种提交前缀状态——含首装被打断、根已放上而安装记
 // 录只有在途那一份——每种下 `mingos` 都能用（放上了的话）、根的 `--help` 里没有坏清单、再跑一次收敛到这一版、
 // 不把自己装了一半的当成外来的拒掉、那几个临时文件被清掉」; 怎么做「首装时先建出安装记录所在目录并落下只有在途
-// 那一份的记录」「恢复路径也是它」.
+// 那一份的记录」「恢复路径也是它」; [裁] 2026-12-16 ③ (the first window is a known gap).
 // Oracle: each state is built from what a real install of B left in this
 // very home (its bytes, its record turned back into an in-flight one),
 // after undoing that install by hand back to the furnished home; the rerun
-// is the first install command again. Preset states, not real kills.
+// is the first install command again, and an uninstall after it gives the
+// home back. Preset states, not real kills.
 //
 //mingos:tier 2
 func TestEveryPresetFirstInstallPrefixConvergesOnRerun(t *testing.T) {
@@ -180,18 +244,25 @@ func TestEveryPresetFirstInstallPrefixConvergesOnRerun(t *testing.T) {
 
 			slices.Reverse(dirs)
 			for _, d := range dirs {
+				if st.recordDirs && !isAncestor(d, w.receiptPath()) {
+					continue // only the record's directory is made before the record
+				}
 				if err := os.MkdirAll(d, 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
-			w.writeReceipt(receipt.Receipt{
+			inFlight := receipt.Receipt{
 				MinReaderVersion: receipt.FormatVersion, MinWriterVersion: receipt.FormatVersion, Source: src,
 				Pending: &receipt.Pending{Commit: got.rc.Commit, Files: got.rc.Files, Dirs: got.rc.Dirs},
-			})
-			w.put(st, &got, nil)
-			w.inState(st, src, b.commit)
+			}
+			w.put(st, &got, nil, inFlight)
+			w.inState(src, b.commit)
 
 			r := w.run(installerIn(src), w.env(), "install", "--from", src)
+			if st.gap {
+				w.converged(r, b, w.bystander(), nil)
+				return
+			}
 			w.converged(r, b, w.bystander(), s0)
 		})
 	}
@@ -199,10 +270,12 @@ func TestEveryPresetFirstInstallPrefixConvergesOnRerun(t *testing.T) {
 
 // Intent 测什么「换到一半被打断……再跑一次就装成」: the same states for an upgrade from A
 // to B — files not yet renamed still A's, the record saying A is installed
-// and B in flight.
+// and B in flight (or, in the first state, still only A, the in-flight
+// record in its temporary file).
 // Oracle: the states built from real installs of A and then B in this home;
 // while stopped, the root answers with B's commit once it is in place and
-// A's before; the rerun of B's installer converges to B.
+// A's before; the rerun of B's installer converges to B and an uninstall
+// after it gives the home back.
 //
 //mingos:tier 2
 func TestEveryPresetUpgradePrefixConvergesOnRerun(t *testing.T) {
@@ -218,15 +291,14 @@ func TestEveryPresetUpgradePrefixConvergesOnRerun(t *testing.T) {
 			w.run(installerIn(srcB), w.env(), "install", "--from", srcB).outcome(t, "installed")
 			next := w.capture()
 
-			rc := old.rc
-			rc.Pending = &receipt.Pending{Commit: next.rc.Commit, Files: next.rc.Files}
-			w.writeReceipt(rc)
-			w.put(st, &next, &old)
+			inFlight := old.rc
+			inFlight.Pending = &receipt.Pending{Commit: next.rc.Commit, Files: next.rc.Files}
+			w.put(st, &next, &old, inFlight)
 			want := a.commit
 			if st.committed == 3 {
 				want = b.commit
 			}
-			w.inState(st, srcB, want)
+			w.inState(srcB, want)
 
 			r := w.run(installerIn(srcB), w.env(), "install", "--from", srcB)
 			w.converged(r, b, w.bystander(), s0)
@@ -235,13 +307,14 @@ func TestEveryPresetUpgradePrefixConvergesOnRerun(t *testing.T) {
 }
 
 // Intent 测什么「换到一半被打断……」:「读取卡住时杀掉安装程序，`mingos --version` 仍是旧的完整版」; 替身
-// 「半路被杀用命名管道卡住读取再杀」.
-// Oracle: release B's root replaced by a named pipe; once the installed
-// installer has opened it and taken the first 4 KiB, it is killed. The old
-// root still answers with A's commit, the root's help lists no broken
-// manifest, and the same command with a whole release converges to B.
-// This is a real kill, while reading; the states between commit points are
-// the preset ones above.
+// 「半路被杀用命名管道卡住读取再杀」; [裁] 2026-12-16 ② (the release is read inside
+// the lock). Oracle: release B's SHA256SUMS replaced by a named pipe; once
+// the installed installer has opened it — a part of it written into the
+// pipe, read or not — the installer is killed. The old root still answers
+// with A's commit, the root's help lists no broken manifest, and the same
+// command with a whole release converges to B. A real kill, while reading;
+// the kill between placing and renaming is in the lock tests below, the
+// states between commit points are the preset ones above.
 //
 //mingos:tier 2
 func TestKilledWhileReadingTheReleaseTheOldRootStillWorksAndARerunConverges(t *testing.T) {
@@ -251,75 +324,185 @@ func TestKilledWhileReadingTheReleaseTheOldRootStillWorksAndARerunConverges(t *t
 	s0 := w.snap()
 	w.firstInstall(copyRelease(t, a))
 	src := copyRelease(t, b)
-	gate := newFifoGate(t, filepath.Join(src, relName(rootProg)))
+	gate := newFifoGate(t, filepath.Join(src, sumsName))
 	p := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", src)
 	gate.waitReader(t, p, time.Minute)
-	gate.writePart(t, 4096)
+	gate.writePart(t, len(gate.content)/2)
 	p.kill()
 
-	w.inState(prefix{}, a.dir, a.commit)
+	w.inState(a.dir, a.commit)
 	good := copyRelease(t, b)
 	r := w.rootRun(w.env(), "install", "--from", good)
 	w.converged(r, release{dir: good, commit: b.commit, files: b.files}, w.bystander(), s0)
 }
 
-// holdLock starts the installed installer on a copy of B whose SHA256SUMS
-// is a named pipe and returns once it has opened it: it then holds the
-// lock. That rests on the intent's order — 怎么做「安装：在锁里，先把要占的全部路径与目标指纹…
-// 写进在途那一份」: the target fingerprints come from SHA256SUMS, read while the
-// lock is held.
-func (w *world) holdLock(t *testing.T, b release) (*proc, *fifoGate) {
+// pauseAtVersion starts the installer on a copy of the gate release and
+// returns once it is running the new root's --version on its temporary
+// file (怎么做「在临时文件上跑 `--version`」, in the lock, after the temporary
+// files are placed and before any rename): the gate is held by the test.
+func (w *world) pauseAtVersion(t *testing.T, installer string) (*proc, *fifoGate, release) {
 	t.Helper()
-	src := copyRelease(t, b)
-	gate := newFifoGate(t, filepath.Join(src, sumsName))
-	p := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", src)
+	g := built(t, "root-gate")
+	gate := newFifoAt(t, probeLog("root-gate"), []byte("go\n"))
+	src := copyRelease(t, g)
+	p := w.start(runOpts{}, installer, w.env(), "install", "--from", src)
 	gate.waitReader(t, p, time.Minute)
-	return p, gate
+	return p, gate, release{dir: src, commit: g.commit, files: g.files}
 }
 
-// Intent 测什么「两个会话同时装，不会装成新旧混搭」:「两个同时跑，一个装成，另一个有界等待后报正忙；最终四样出自
-// 同一版」; 怎么做「抢不到有界等待、到点报正忙」.
-// Oracle: with A installed, the first install (of B) is held inside the
-// lock by a named pipe — a controlled gate, not a race; a second install
-// (of C) started then ends by itself — inside this test's four minutes —
-// with busy and writes nothing; let through, the first ends installed and
-// every file is B's. Tier 3: the second waits out its own clock.
+// Intent 他要什么「换文件时先写同目录的临时文件、确认完整、与预期一致…、起得来再一次换上去——换到一半被打断，手里的
+// `mingos` 还是旧的那个好的」; 测什么「两个程序都换新、目标文件身份变了（改名替换、不是原地写）」.
+// Oracle: held at the new root's --version, the root's temporary file is
+// beside its target holding the new bytes, and the target is still the old
+// root, answering with A's commit (upgrade) or not there yet (first
+// install: nothing is written straight into the target); let through, the
+// target is that very temporary file — the same identity — and the
+// temporary file is gone. Removing and writing anew, or writing in place,
+// gives the target another identity than the temporary file had.
 //
-//mingos:tier 3
-func TestASecondInstallWaitsBoundedThenReportsBusyAndTheFirstFinishesAlone(t *testing.T) {
-	a, b, c := built(t, "A"), built(t, "B"), built(t, "C")
+//mingos:tier 2
+func TestTheRootIsReplacedByRenamingTheTemporaryFileBesideIt(t *testing.T) {
+	a := built(t, "A")
+	for _, upgrade := range []bool{false, true} {
+		name := "first install"
+		if upgrade {
+			name = "upgrade from A"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.furnish()
+			installer := ""
+			var oldID string
+			if upgrade {
+				w.firstInstall(copyRelease(t, a))
+				installer, oldID = w.installerPath(), ident(t, w.rootPath())
+			}
+			var p *proc
+			var gate *fifoGate
+			var g release
+			if upgrade {
+				p, gate, g = w.pauseAtVersion(t, installer)
+			} else {
+				src := copyRelease(t, built(t, "root-gate"))
+				gate = newFifoAt(t, probeLog("root-gate"), []byte("go\n"))
+				p = w.start(runOpts{}, installerIn(src), w.env(), "install", "--from", src)
+				gate.waitReader(t, p, time.Minute)
+				g = built(t, "root-gate")
+			}
+			tmp := layout.TempName(w.rootPath())
+			if tmp == "" || !exists(tmp) {
+				t.Fatalf("held at the new root's --version, there is no temporary file %q beside %s", tmp, w.rootPath())
+			}
+			if !bytes.Equal(w.read(tmp), g.files[relName(rootProg)]) {
+				t.Errorf("the temporary file %s does not hold the new root", tmp)
+			}
+			tmpID := ident(t, tmp)
+			if upgrade {
+				if id := ident(t, w.rootPath()); id != oldID {
+					t.Errorf("before the rename the target is no longer the old root (%s => %s)", oldID, id)
+				}
+				if c := w.rootVersion(); c != a.commit {
+					t.Errorf("before the rename mingos --version reports %q; want the old %q", c, a.commit)
+				}
+			} else if exists(w.rootPath()) {
+				t.Errorf("before the rename %s is already there: the root was written straight into place", w.rootPath())
+			}
+			gate.release(t)
+			p.wait(t, time.Minute).outcome(t, "installed")
+			if id := ident(t, w.rootPath()); id != tmpID {
+				t.Errorf("the installed root (%s) is not the temporary file renamed into place (%s)", id, tmpID)
+			}
+			if exists(tmp) {
+				t.Errorf("the temporary file %s is still there", tmp)
+			}
+		})
+	}
+}
+
+// Intent 测什么「两个会话同时装，不会装成新旧混搭」:「持锁者被杀后下一个立即拿到锁」; 怎么做「锁…随持有者死亡由系统
+// 释放（开发标准「4.2」）」; 测什么「换到一半被打断…」(a real kill between placing and renaming).
+// Oracle: the holder, held inside the lock at the new root's --version,
+// killed; the old root still answers with A's commit; the next install (of
+// C) succeeds — had the lock outlived its holder, it would have reported
+// busy or outlasted this test's one-minute bound — and C is installed
+// whole, the holder's temporary files and in-flight record gone. «At once»
+// is not timed here beyond that bound.
+//
+//mingos:tier 2
+func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
+	a, c := built(t, "A"), built(t, "C")
 	w := newWorld(t)
+	w.furnish()
 	w.firstInstall(copyRelease(t, a))
-	first, gate := w.holdLock(t, b)
-
-	before := w.snap()
-	second := w.runWith(runOpts{timeout: 4 * time.Minute}, w.installerPath(), w.env(), "install", "--from", copyRelease(t, c))
-	second.errorObject(t, "busy")
-	w.sameAs(w.withoutLock(before), w.withoutLock(w.snap()), "the install that found the lock taken wrote")
-
-	gate.release(t)
-	first.wait(t, 2*time.Minute).outcome(t, "installed")
-	w.hasVersion(b)
+	holder, _, _ := w.pauseAtVersion(t, w.installerPath())
+	holder.kill()
+	if v := w.rootVersion(); v != a.commit {
+		t.Errorf("after the holder was killed mingos --version reports %q; want the old %q", v, a.commit)
+	}
+	w.run(w.installerPath(), w.env(), "install", "--from", copyRelease(t, c)).outcome(t, "installed")
+	w.hasVersion(c)
 	w.noTempFiles()
 }
 
-// Intent 测什么「两个会话同时装…」:「持锁者被杀后下一个立即拿到锁」; 怎么做「锁…随持有者死亡由系统释放（开发标准
-// 「4.2」）」.
-// Oracle: the holder, inside the lock, killed; the next install (of C)
-// succeeds — had the lock outlived its holder, it would have waited and
-// reported busy, or outlasted this test's one-minute bound — and C is
-// installed whole, the holder's leftovers gone.
+// Intent 测什么「两个会话同时装，不会装成新旧混搭」:「两个同时跑…最终四样出自同一版」; 怎么做「抢不到有界等待」.
+// Oracle: the first install held inside the lock at the new root's
+// --version; a second install (of C) is seen holding the lock file open —
+// waiting for the lock, not yet ended — and only then is the first let
+// through: both end installed, the second after the first, so every file
+// is C's. One that tries the lock once and gives up ends busy here.
 //
 //mingos:tier 2
-func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLockAtOnce(t *testing.T) {
+func TestASecondInstallWaitsForTheLockAndThenInstallsAlone(t *testing.T) {
+	a, c := built(t, "A"), built(t, "C")
+	w := newWorld(t)
+	w.firstInstall(copyRelease(t, a))
+	first, gate, _ := w.pauseAtVersion(t, w.installerPath())
+	second := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", copyRelease(t, c))
+	deadline := time.Now().Add(time.Minute)
+	for !hasOpen(t, second.cmd.Process.Pid, w.lockPath()) {
+		if second.exited() {
+			r := second.wait(t, time.Second)
+			t.Fatalf("the second install ended (exit %d) while the first held the lock, instead of waiting\n%s", r.code, r.stdout)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the second install never opened the lock file %s within a minute", w.lockPath())
+		}
+		time.Sleep(20 * time.Millisecond) // polling for an event, not waiting for time
+	}
+	gate.release(t)
+	first.wait(t, time.Minute).outcome(t, "installed")
+	second.wait(t, time.Minute).outcome(t, "installed")
+	w.hasVersion(c)
+	w.noTempFiles()
+}
+
+// Intent 测什么「两个会话同时装…」:「另一个有界等待后报正忙」; [裁] 2026-12-16 ② (the release
+// is read inside the lock, so a holder stuck reading it holds the lock with
+// no clock running).
+// Oracle: with A installed, the first install (of B) is held inside the
+// lock by a named pipe in place of B's SHA256SUMS; a second install (of C)
+// ends by itself — inside this test's four minutes — with busy and writes
+// nothing; let through, the first ends installed and every file is B's.
+// Tier 3: the second waits out its own clock.
+//
+//mingos:tier 3
+func TestASecondInstallReportsBusyPastItsBoundAndTheFirstFinishesAlone(t *testing.T) {
 	a, b, c := built(t, "A"), built(t, "B"), built(t, "C")
 	w := newWorld(t)
 	w.firstInstall(copyRelease(t, a))
-	holder, _ := w.holdLock(t, b)
-	holder.kill()
-	src := copyRelease(t, c)
-	w.run(w.installerPath(), w.env(), "install", "--from", src).outcome(t, "installed")
-	w.hasVersion(c)
+	src := copyRelease(t, b)
+	gate := newFifoGate(t, filepath.Join(src, sumsName))
+	first := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", src)
+	gate.waitReader(t, first, time.Minute)
+
+	before := w.snapStrict()
+	second := w.runWith(runOpts{timeout: 4 * time.Minute}, w.installerPath(), w.env(), "install", "--from", copyRelease(t, c))
+	second.errorObject(t, "busy")
+	w.sameAs(w.withoutLock(before), w.withoutLock(w.snapStrict()), "the install that found the lock taken wrote")
+
+	gate.release(t)
+	first.wait(t, 2*time.Minute).outcome(t, "installed")
+	w.hasVersion(release{dir: src, commit: b.commit, files: b.files})
 	w.noTempFiles()
 }
 

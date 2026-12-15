@@ -28,8 +28,14 @@ func TestWindowsSpellingPutsTheRootUnderProgramsAndTheInstallerUnderData(t *test
 		Lock:      []string{"mingos", "install.lock"},
 		Release:   []string{"mingos", "release"},
 	}
-	if got := layout.Windows(); !reflect.DeepEqual(got, want) {
-		t.Errorf("Windows() = %+v; want %+v", got, want)
+	got := layout.Windows()
+	for name, pair := range map[string][2][]string{
+		"Root": {got.Root, want.Root}, "Installer": {got.Installer, want.Installer}, "Receipt": {got.Receipt, want.Receipt},
+		"Lock": {got.Lock, want.Lock}, "Release": {got.Release, want.Release},
+	} {
+		if !reflect.DeepEqual(pair[0], pair[1]) {
+			t.Errorf("Windows().%s = %q; want %q", name, pair[0], pair[1])
+		}
 	}
 }
 

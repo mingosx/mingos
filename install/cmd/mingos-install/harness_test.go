@@ -22,8 +22,10 @@ package main
 //     `--version` 程序造」): the module plus a file whose init() takes over
 //     --version before main runs (exit 7, hang, a wrong program name, a wrong
 //     commit), committed, so the build information is clean and agrees.
-//   - The environment probe: a root whose --version appends the environment
-//     the kernel handed it to a log, then carries on as the real root.
+//   - The environment probe: both programs' --version append the environment
+//     the kernel handed them to a log, then carry on as the real programs.
+//   - The gate: a root whose --version waits on a named pipe the test holds,
+//     then carries on as the real root.
 //
 // Worlds. Every test runs the installer against a fake home of its own
 // (intent:「测试一律用临时的假家目录」「所有被测子进程的家目录、数据目录与缓存目录都指向测试
@@ -32,8 +34,9 @@ package main
 // the cache base <home>/.cache — the layout of the real machine. run refuses
 // an environment whose HOME, XDG_DATA_HOME, XDG_CACHE_HOME or LOCALAPPDATA
 // points outside the world. A furnished home holds a fake `agy` and a link
-// in .local/bin, shell start-up files, another program's data directory and
-// another component's manifest (intent 替身:「里面放假的 `agy` 与假的 shell 配置」).
+// in .local/bin, shell start-up files and another program's data directory,
+// no mingos directory, as on the real machine (intent 替身:「里面放假的 `agy` 与假
+// 的 shell 配置」); otherComponent adds another component's manifest.
 //
 // Contract read from the installer (machine output: stdout, exactly one
 // JSON object, stderr silent). Field names and codes are fixed here; the
@@ -46,8 +49,9 @@ package main
 //     source{path, from: "option" | "receipt"}; on_path (bool); path_hint
 //     (string, non-empty when on_path is false); shadowed_by (absolute path
 //     of a mingos earlier on PATH, absent or "" when none)
-//   - install --dry-run: dry_run true, writes[] (absolute paths it would
-//     write: files and the directories it would create)
+//   - install --dry-run: the outcome the real run would report, dry_run
+//     true, writes[] (absolute paths it would write: files, the lock, and
+//     every directory it would create)
 //   - uninstall: outcome "uninstalled" | "already_uninstalled";
 //     kept[{path,…}] (installed files left because they were changed);
 //     source_present (bool: the recorded release directory still exists)
@@ -479,15 +483,28 @@ var variants = map[string]func(name string) (release, error){
 		return releaseFromTree(name, tr)
 	},
 	"probe-env": func(name string) (release, error) {
-		body := fmt.Sprintf("\t\tif f, err := os.OpenFile(%q, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {\n\t\t\t_, _ = f.WriteString(probeRawEnv() + \"\\n\")\n\t\t\t_ = f.Close()\n\t\t}", probeLog(name))
-		src := versionTakeover(body, "os/exec", "runtime", "strconv", "strings") + rawEnvSource
-		tr, err := newTree(name, map[string]string{"root/cmd/mingos/zz_probe.go": src}, nil)
+		probe := func(who string) string {
+			body := fmt.Sprintf("\t\tif f, err := os.OpenFile(%q, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {\n\t\t\t_, _ = f.WriteString(%q + probeRawEnv() + \"\\n\")\n\t\t\t_ = f.Close()\n\t\t}", probeLog(name), who+": ")
+			return versionTakeover(body, "os/exec", "runtime", "strconv", "strings") + rawEnvSource
+		}
+		tr, err := newTree(name, map[string]string{
+			"root/cmd/mingos/zz_probe.go":            probe("root"),
+			"install/cmd/mingos-install/zz_probe.go": probe("installer"),
+		}, nil)
 		if err != nil {
 			return release{}, err
 		}
 		return releaseFromTree(name, tr)
 	},
 	"root-exit": takeover("root/cmd/mingos", "\t\tos.Exit(7)"),
+	// root-gate: while a named pipe sits at its gate path, --version first
+	// reads that pipe to its end, then answers as the real root — a gate the
+	// test holds while the installer runs the new root's --version on its
+	// temporary file, inside the lock, between placing and renaming.
+	"root-gate": func(name string) (release, error) {
+		body := fmt.Sprintf("\t\tif fi, err := os.Stat(%q); err == nil && fi.Mode()&os.ModeNamedPipe != 0 {\n\t\t\tif f, err := os.Open(%q); err == nil {\n\t\t\t\t_, _ = io.Copy(io.Discard, f)\n\t\t\t\t_ = f.Close()\n\t\t\t}\n\t\t}", probeLog(name), probeLog(name))
+		return takeover("root/cmd/mingos", body, "io")(name)
+	},
 	"root-hang": func(name string) (release, error) {
 		body := fmt.Sprintf("\t\tif f, err := os.OpenFile(%q, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {\n\t\t\t_, _ = f.WriteString(strconv.Itoa(os.Getpid()) + \"\\n\")\n\t\t\t_ = f.Close()\n\t\t}\n\t\tfor {\n\t\t\ttime.Sleep(time.Hour)\n\t\t}", probeLog(name))
 		return takeover("root/cmd/mingos", body, "strconv", "time")(name)
@@ -680,9 +697,10 @@ func (w *world) installed() map[receipt.Role]string {
 	}
 }
 
-// furnish puts what a lived-in home holds: a fake agy and a link in
-// .local/bin, shell start-up files, another program's data, another
-// component's manifest in the components directory.
+// furnish gives the home the shape of the real machine (intent:「现在里面有一个
+// `agy`」「`~/.local/share` 原本就有、里面有别的程序的目录」「`~/.local/share/mingos` 原本
+// 不存在」): a fake agy and a link in .local/bin, shell start-up files,
+// another program's data directory, no mingos directory.
 func (w *world) furnish() {
 	w.t.Helper()
 	w.writeFile(filepath.Join(w.bin(), "agy"), "#!/bin/sh\necho agy\n", 0o755)
@@ -697,6 +715,12 @@ func (w *world) furnish() {
 		w.writeFile(filepath.Join(w.home, rc), "export PATH=\"$HOME/bin:$PATH\"\n", 0o644)
 	}
 	w.writeFile(filepath.Join(w.share(), "otherapp", "data.txt"), "another program's data\n", 0o644)
+}
+
+// otherComponent puts another component's manifest into the components
+// directory, so that the installer's data directory is there before it.
+func (w *world) otherComponent() {
+	w.t.Helper()
 	w.writeFile(filepath.Join(w.components(), "other.json"),
 		`{"min_reader_version": 1, "min_writer_version": 1, "program": "/bin/echo", "words": [{"name": "other", "description": "another component"}]}`, 0o644)
 }
@@ -754,6 +778,7 @@ type runOpts struct {
 	stdin   io.Reader
 	stdout  *os.File      // instead of a buffer
 	timeout time.Duration // default 60 s
+	dir     string        // working directory; default the world's cwd
 }
 
 // proc is a program under test started in the background.
@@ -788,6 +813,9 @@ func (w *world) start(o runOpts, bin string, env []string, args ...string) *proc
 	p.cmd = exec.Command(bin, args...)
 	p.cmd.Env = env
 	p.cmd.Dir = w.cwd
+	if o.dir != "" {
+		p.cmd.Dir = o.dir
+	}
 	p.cmd.Stdin = o.stdin
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if o.stdout != nil {
@@ -1171,8 +1199,13 @@ func mapValues[K comparable, V any](m map[K]V) func(func(V) bool) {
 // snapshot records every entry below the roots: kind, permissions and
 // identity; for files also the modification time and content hash, for
 // links the target. Directories carry no time: adding and removing an entry
-// moves it.
-func snapshot(roots ...string) map[string]string {
+// moves it, so an install that rightly adds files changes them.
+func snapshot(roots ...string) map[string]string { return snapshotWith(false, roots...) }
+
+// snapshotWith is snapshot, with each directory's modification time too
+// when dirTimes is set: a file written and removed again in a directory
+// shows there, and nowhere else.
+func snapshotWith(dirTimes bool, roots ...string) map[string]string {
 	s := map[string]string{}
 	for _, root := range roots {
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -1196,6 +1229,8 @@ func snapshot(roots ...string) map[string]string {
 			case info.Mode().IsRegular():
 				data, _ := os.ReadFile(p)
 				v += " " + info.ModTime().String() + " " + sha(data)
+			case dirTimes && info.IsDir():
+				v += " " + info.ModTime().String()
 			}
 			s[p] = v
 			return nil
@@ -1205,6 +1240,59 @@ func snapshot(roots ...string) map[string]string {
 }
 
 func (w *world) snap() map[string]string { return snapshot(w.home) }
+
+// snapAll covers every place a program under test can write to without a
+// path from the test: the home, its TMPDIR and its working directory.
+func (w *world) snapAll() map[string]string { return snapshot(w.home, w.tmp, w.cwd) }
+
+// snapStrict is snapAll with directory times: for the calls that must write
+// nothing at all, not even a file they remove again.
+func (w *world) snapStrict() map[string]string { return snapshotWith(true, w.home, w.tmp, w.cwd) }
+
+// without drops the given paths from a snapshot.
+func without(s map[string]string, paths ...string) map[string]string {
+	out := map[string]string{}
+	for k, v := range s {
+		if !slices.Contains(paths, k) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// sameDir reports whether two spellings name the same directory (a
+// recorded or echoed path may be the given one or its real path).
+func sameDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
+// hasOpen reports whether process pid has file p open: lsof on macOS, the
+// process's descriptor links on Linux. A process waiting for a file lock
+// holds the lock file open while it waits.
+func hasOpen(t *testing.T, pid int, p string) bool {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		fds, _ := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
+		for _, fd := range fds {
+			if target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd.Name())); err == nil && target == p {
+				return true
+			}
+		}
+		return false
+	}
+	out, _ := exec.Command("/usr/sbin/lsof", "-a", "-p", fmt.Sprint(pid), "-Fn").Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimPrefix(line, "n") == p && strings.HasPrefix(line, "n") {
+			return true
+		}
+	}
+	return false
+}
 
 // withoutLock drops the lock file and the directories above it up to the
 // home from a snapshot ([裁] 2026-12-16 00:51 ②: the side lock is the one
@@ -1285,11 +1373,21 @@ func newFifoGate(t *testing.T, path string) *fifoGate {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	return newFifoAt(t, path, content)
+}
+
+// newFifoAt makes a named pipe at path (where nothing is) serving content,
+// removed again when the test ends.
+func newFifoAt(t *testing.T, path string, content []byte) *fifoGate {
+	t.Helper()
 	if err := syscall.Mkfifo(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	g := &fifoGate{path: path, content: content, stop: make(chan struct{})}
-	t.Cleanup(g.close)
+	t.Cleanup(func() {
+		g.close()
+		_ = os.Remove(path)
+	})
 	return g
 }
 

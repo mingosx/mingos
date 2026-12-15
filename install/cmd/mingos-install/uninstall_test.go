@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/mingosx/mingos/install/internal/receipt"
@@ -18,22 +20,23 @@ import (
 // kind, permissions, identity, and for files time and content — against the
 // one after `mingos uninstall` (through the installed root, as he will type
 // it, unattended, without --yes). The release sits in the fixed release
-// directory as on the real machine. Two homes: one with nothing below
-// .local, where every directory is the installer's own to remove; one
-// lived in, whose directories were there first.
+// directory as on the real machine. Three homes: one with nothing below
+// .local, where every directory is the installer's own to remove; one of
+// the real machine's shape (agy in .local/bin, another program in
+// .local/share, no mingos directory); and that one with another
+// component's manifest already in the components directory.
 //
 //mingos:tier 2
 func TestUninstallRemovesOnlyWhatItInstalled(t *testing.T) {
 	rel := built(t, "A")
-	for _, furnished := range []bool{false, true} {
-		name := "bare home"
-		if furnished {
-			name = "lived-in home"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, shape := range []string{"bare home", "the real machine's shape", "another component there first"} {
+		t.Run(shape, func(t *testing.T) {
 			w := newWorld(t)
-			if furnished {
+			if shape != "bare home" {
 				w.furnish()
+			}
+			if shape == "another component there first" {
+				w.otherComponent()
 			}
 			copyDir(t, rel.dir, w.fixedRelease())
 			s0 := w.snap()
@@ -78,6 +81,43 @@ func TestUninstallLeavesAndReportsAnInstalledFileThatWasChanged(t *testing.T) {
 	}
 }
 
+// Intent 测什么「卸掉只删它自己装的东西」; 怎么做「它建出的目录只在空时删，原本就有的不碰」.
+// Oracle: on the real machine's shape the installer creates
+// .local/share/mingos and everything below it; another component's
+// manifest put into its components directory, and a stranger's file into
+// its programs directory, after the install. Uninstall leaves both files
+// and the directories holding them, and removes what it installed. Wrong
+// ways this catches: removing a recorded directory with all it holds;
+// removing it without looking whether it is empty; taking the components
+// directory for its own whole.
+//
+//mingos:tier 2
+func TestUninstallRemovesADirectoryItCreatedOnlyWhenEmpty(t *testing.T) {
+	rel := built(t, "A")
+	w := newWorld(t)
+	w.furnish()
+	src := copyRelease(t, rel)
+	w.firstInstall(src)
+	if rc := w.readReceipt(); !slices.Contains(rc.Dirs, w.components()) || !slices.Contains(rc.Dirs, filepath.Dir(w.installerPath())) {
+		t.Fatalf("the install record does not list %s and %s among the directories it created: %q", w.components(), filepath.Dir(w.installerPath()), rc.Dirs)
+	}
+	other := filepath.Join(w.components(), "later.json")
+	stranger := filepath.Join(filepath.Dir(w.installerPath()), "someone-else")
+	w.writeFile(other, `{"min_reader_version": 1, "min_writer_version": 1, "program": "/bin/echo", "words": [{"name": "later", "description": "installed later"}]}`, 0o644)
+	w.writeFile(stranger, "not the installer's\n", 0o755)
+	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "uninstalled")
+	for _, p := range []string{other, stranger} {
+		if !exists(p) {
+			t.Errorf("%s, not the installer's, was removed with its directory", p)
+		}
+	}
+	for _, p := range []string{w.rootPath(), w.installerPath(), w.manifestPath(), w.receiptPath()} {
+		if exists(p) {
+			t.Errorf("%s is still there after uninstall", p)
+		}
+	}
+}
+
 // Intent 测什么「卸掉只删它自己装的东西」:「卸到一半被杀，用发布目录里的安装程序再卸收敛」; 怎么做「卸载：在
 // 锁里按安装记录，顺序是登记 → 根 → 安装程序 → 安装记录 → 它建出的空目录」. Preset states, the
 // test author's, not real kills (替身「加预置每一种提交前缀状态」): one, two, three files
@@ -105,6 +145,21 @@ func TestEveryPresetUninstallPrefixConvergesWithTheReleaseInstaller(t *testing.T
 			w.sameAs(w.withoutLock(s0), w.withoutLock(w.snap()), "an interrupted uninstall, run again, left the home different")
 		})
 	}
+	// [裁] 2026-12-16 ③: killed between removing the record and removing the
+	// directories it created is a known gap — the empty directories stay; a
+	// rerun only says it is done.
+	t.Run("all removed, the record too, the directories it created left", func(t *testing.T) {
+		w := newWorld(t)
+		w.furnish()
+		src := copyRelease(t, rel)
+		w.firstInstall(src)
+		for _, p := range append(slices.Collect(mapValues(w.installed())), w.receiptPath()) {
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
+	})
 }
 
 // Intent 测什么「卸掉只删它自己装的东西」:「什么都没了再卸 → 本已达成」. Oracle: on a home the

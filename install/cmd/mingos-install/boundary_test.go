@@ -25,7 +25,7 @@ func TestVersionNamesTheInstallerAndItsCommitAndTouchesNothing(t *testing.T) {
 	w := newWorld(t)
 	w.furnish()
 	src := copyRelease(t, rel)
-	before := w.snap()
+	before := w.snapStrict()
 	for name, env := range map[string][]string{
 		"with a home": w.env(),
 		"without one": {"PATH=/usr/bin:/bin", "TMPDIR=" + w.tmp},
@@ -38,7 +38,7 @@ func TestVersionNamesTheInstallerAndItsCommitAndTouchesNothing(t *testing.T) {
 			identity(t, r.one(t), rel.commit)
 		})
 	}
-	w.sameAs(before, w.snap(), "--version wrote")
+	w.sameAs(before, w.snapStrict(), "--version wrote")
 }
 
 // Intent 测什么「它守命令接口的那套规矩」:「两个词各过第三章的六类场景（…帮助的位置…），码表进帮助」;
@@ -55,7 +55,7 @@ func TestHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(t *testing.
 	rel := built(t, "A")
 	w := newWorld(t)
 	src := copyRelease(t, rel)
-	before := w.snap()
+	before := w.snapStrict()
 	for _, args := range [][]string{
 		{"--help"}, {"-h"}, {"install", "--help"}, {"install", "-h"}, {"uninstall", "--help"},
 		{"install", "--from", src, "--help"}, {"install", "--dry-run", "-h"},
@@ -69,7 +69,7 @@ func TestHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(t *testing.
 			t.Errorf("%q printed no help document (no exit_codes): %s", args, r.stdout)
 		}
 	}
-	w.sameAs(before, w.snap(), "asking for help wrote")
+	w.sameAs(before, w.snapStrict(), "asking for help wrote")
 
 	doc := installerHelp(t)
 	var words []string
@@ -133,7 +133,7 @@ func TestEachWordRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) {
 	w := newWorld(t)
 	w.furnish()
 	src := copyRelease(t, rel)
-	before := w.snap()
+	before := w.snapStrict()
 	for _, args := range [][]string{
 		{}, {"--bogus"}, {"frob"},
 		{"install", "--bogus", "--from", src}, {"uninstall", "--bogus"},
@@ -144,7 +144,7 @@ func TestEachWordRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) {
 	} {
 		w.run(installerIn(src), w.env(), args...).errorObject(t, "usage")
 	}
-	w.sameAs(before, w.snap(), "a usage error wrote")
+	w.sameAs(before, w.snapStrict(), "a usage error wrote")
 
 	// Help's spelling as the value of --from is a directory of that name,
 	// which is not there: a runtime error, not help, and nothing installed.

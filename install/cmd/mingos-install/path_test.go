@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,26 +17,35 @@ import (
 // other-case spelling is the same directory only where the disk folds case,
 // measured here. The control row (no such directory on PATH) is false and
 // carries a hint; the shell start-up files keep bytes, identity and time.
+// An empty entry and ".", with the installer run from the programs
+// directory, are not the programs directory (开发标准「2.5」).
 //
 //mingos:tier 2
 func TestOnPathIsJudgedByTheDirectoryItselfAndShellFilesAreLeftAlone(t *testing.T) {
 	rel := built(t, "A")
 	rows := []struct {
-		name string
-		path func(w *world) string
-		want func(w *world) bool
+		name   string
+		path   func(w *world) string
+		want   func(w *world) bool
+		cwdBin bool // the installer runs in the programs directory
 	}{
-		{"not on PATH", func(w *world) string { return "/usr/bin:/bin" }, func(*world) bool { return false }},
-		{"on PATH as it is", func(w *world) string { return "/usr/bin:" + w.bin() + ":/bin" }, func(*world) bool { return true }},
-		{"on PATH with a trailing slash", func(w *world) string { return w.bin() + "/:/usr/bin:/bin" }, func(*world) bool { return true }},
+		{"not on PATH", func(w *world) string { return "/usr/bin:/bin" }, func(*world) bool { return false }, false},
+		{"on PATH as it is", func(w *world) string { return "/usr/bin:" + w.bin() + ":/bin" }, func(*world) bool { return true }, false},
+		{"on PATH with a trailing slash", func(w *world) string { return w.bin() + "/:/usr/bin:/bin" }, func(*world) bool { return true }, false},
 		{"on PATH through a link", func(w *world) string {
 			link := filepath.Join(w.aux, "bin-link")
 			w.symlink(w.bin(), link)
 			return link + ":/usr/bin:/bin"
-		}, func(*world) bool { return true }},
+		}, func(*world) bool { return true }, false},
 		{"on PATH in other case", func(w *world) string {
 			return filepath.Join(w.home, ".local", "BIN") + ":/usr/bin:/bin"
-		}, func(w *world) bool { return caseInsensitive(w.t, w.bin()) }},
+		}, func(w *world) bool { return caseInsensitive(w.t, w.bin()) }, false},
+		// 开发标准「2.5」: an empty PATH entry and "." do not count, even run
+		// from the programs directory itself.
+		{"only an empty entry, run from the programs directory", func(w *world) string { return ":/usr/bin:/bin" },
+			func(*world) bool { return false }, true},
+		{"only ., run from the programs directory", func(w *world) string { return ".:/usr/bin:/bin" },
+			func(*world) bool { return false }, true},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -51,7 +61,14 @@ func TestOnPathIsJudgedByTheDirectoryItselfAndShellFilesAreLeftAlone(t *testing.
 				before[rc] = snapshot(rc)[rc]
 			}
 			src := copyRelease(t, rel)
-			obj := w.run(installerIn(src), w.withPath(path), "install", "--from", src).outcome(t, "installed")
+			o := runOpts{}
+			if r.cwdBin {
+				if err := os.MkdirAll(w.bin(), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				o.dir = w.bin()
+			}
+			obj := w.runWith(o, installerIn(src), w.withPath(path), "install", "--from", src).outcome(t, "installed")
 			want := r.want(w)
 			if got := flag(t, obj, "on_path"); got != want {
 				t.Errorf("PATH=%s: on_path %v; want %v", path, got, want)
