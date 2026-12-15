@@ -254,18 +254,50 @@ func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheFirstInstall(t 
 	src := copyRelease(t, rel)
 	before := w.snapStrict()
 	obj := w.run(installerIn(src), w.env(), "install").errorObject(t, "no_source")
-	// The command, its parts in order; quoting of the paths is left open.
-	h := str(t, obj, "hint")
+	if h := str(t, obj, "hint"); !holdsCommand(h, filepath.Join(w.fixedRelease(), relName(installerProg)), "install", "--from", w.fixedRelease()) {
+		t.Errorf("hint %q; want the first install command %s install --from %s", h, filepath.Join(w.fixedRelease(), relName(installerProg)), w.fixedRelease())
+	}
+	w.sameButLock(before, w.snapStrict(), "an install refused for want of a source wrote")
+}
+
+// holdsCommand reports whether s holds parts in this order; how the paths
+// are quoted is left open.
+func holdsCommand(s string, parts ...string) bool {
 	at := 0
-	for _, part := range []string{filepath.Join(w.fixedRelease(), relName(installerProg)), "install", "--from", w.fixedRelease()} {
-		i := strings.Index(h[at:], part)
+	for _, part := range parts {
+		i := strings.Index(s[at:], part)
 		if i < 0 {
-			t.Errorf("hint %q; want the first install command %s install --from %s", h, filepath.Join(w.fixedRelease(), relName(installerProg)), w.fixedRelease())
-			break
+			return false
 		}
 		at += i + len(part)
 	}
-	w.sameButLock(before, w.snapStrict(), "an install refused for want of a source wrote")
+	return true
+}
+
+// Code review r1 低3, 开发标准「3.4」(a hint holds runtime values, and runs where
+// it is read); 怎么做「不带 `--from` 时用安装记录里的来源」. Oracle: with the
+// recorded release directory deleted, `mingos install` without --from is
+// refused for want of a source, and the hint is a command with no template
+// left in it — it names a real directory: the recorded one or the fixed
+// release directory.
+//
+//mingos:tier 2
+func TestInstallWhoseRecordedSourceIsGoneHintsACommandThatRuns(t *testing.T) {
+	rel := built(t, "A")
+	w := newWorld(t)
+	src := copyRelease(t, rel)
+	w.firstInstall(src)
+	if err := os.RemoveAll(src); err != nil {
+		t.Fatal(err)
+	}
+	obj := w.rootRun(w.env(), "install").errorObject(t, "no_source")
+	h := str(t, obj, "hint")
+	if strings.ContainsAny(h, "<>") {
+		t.Errorf("hint %q holds a template to fill in", h)
+	}
+	if !strings.Contains(h, src) && !strings.Contains(h, w.fixedRelease()) {
+		t.Errorf("hint %q names neither the recorded release directory %s nor the fixed one %s", h, src, w.fixedRelease())
+	}
 }
 
 // Intent 测什么「同一版再装一次，什么都不动、报本已达成」:「退 0、四样文件的身份与修改时间都不变」; 怎么做
@@ -289,12 +321,20 @@ func TestInstallingTheSameVersionAgainTouchesNothing(t *testing.T) {
 			return w.run(installerIn(w.fixedRelease()), w.env(), "install", "--from", w.fixedRelease())
 		},
 		"installed root without --from": func() result { return w.rootRun(w.env(), "install") },
+		"dry run of the installed version": func() result {
+			return w.run(installerIn(w.fixedRelease()), w.env(), "install", "--dry-run", "--from", w.fixedRelease())
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := w.with(t)
 			before := w.snapStrict()
-			run().outcome(t, "already_installed")
+			obj := run().outcome(t, "already_installed")
 			w.sameButLock(before, w.snapStrict(), "installing the installed version again changed files")
+			// Code review r1 中2; 开发标准「3.8」「3.5」: writes is a list, empty
+			// when nothing would be written, never null or absent.
+			if raw := strings.TrimSpace(string(obj["writes"])); !strings.HasPrefix(raw, "[") {
+				t.Errorf("writes is %q; want a list (empty when nothing is written)", raw)
+			}
 		})
 	}
 }
