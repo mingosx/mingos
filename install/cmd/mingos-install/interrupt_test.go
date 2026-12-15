@@ -445,8 +445,9 @@ func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
 // failing that, still running five seconds on; only then is the first let
 // through. Both end installed, the second after the first, so every file is
 // C's. One that tries the lock once and gives up ends busy at once and is
-// caught here. What the second needs: a lock wait longer than the rest of
-// the first install, once it is let through.
+// caught here. What the second needs: a lock wait longer than the time it
+// is watched for (up to five seconds when its open lock file is not seen)
+// plus the rest of the first install once that is let through.
 //
 //mingos:tier 2
 func TestASecondInstallWaitsForTheLockAndThenInstallsAlone(t *testing.T) {
@@ -496,8 +497,9 @@ func TestASecondInstallReportsBusyPastItsBoundAndTheFirstFinishesAlone(t *testin
 	first := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", src)
 	gate.waitReader(t, first, time.Minute)
 
+	srcC := copyRelease(t, c)
 	before := w.snapStrict()
-	second := w.runWith(runOpts{timeout: 4 * time.Minute}, w.installerPath(), w.env(), "install", "--from", copyRelease(t, c))
+	second := w.runWith(runOpts{timeout: 4 * time.Minute}, w.installerPath(), w.env(), "install", "--from", srcC)
 	second.errorObject(t, "busy")
 	w.sameButLock(before, w.snapStrict(), "the install that found the lock taken wrote")
 

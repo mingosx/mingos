@@ -174,15 +174,15 @@ func TestUninstallWithNothingInstalledIsAlreadyDone(t *testing.T) {
 	w := newWorld(t)
 	w.furnish()
 	src := copyRelease(t, rel)
-	before := w.snap()
+	before := w.snapStrict()
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
-	w.sameButLock(before, w.snap(), "uninstalling nothing wrote")
+	w.sameButLock(before, w.snapStrict(), "uninstalling nothing wrote")
 
 	w.firstInstall(src)
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "uninstalled")
-	before = w.snap()
+	before = w.snapStrict()
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
-	w.sameButLock(before, w.snap(), "uninstalling twice wrote the second time")
+	w.sameButLock(before, w.snapStrict(), "uninstalling twice wrote the second time")
 }
 
 // Intent 测什么「卸掉只删它自己装的东西」:「来源已不在时输出写明复原要先重编」; 怎么做「能从发布目录重装复原，

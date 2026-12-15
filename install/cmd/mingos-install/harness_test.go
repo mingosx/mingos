@@ -653,21 +653,26 @@ func copyDir(t *testing.T, from, to string) {
 
 type world struct {
 	t    *testing.T
+	root string // the test's temporary root: every t.TempDir of this test, release copies included
 	base string // everything of this world lies below it
 	home string
 	tmp  string // TMPDIR of the programs under test
 	cwd  string
-	aux  string // the test's own files: release copies, probes
+	aux  string // the test's own files: links, probes
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	setup(t)
-	base := t.TempDir()
+	return newWorldIn(t, t.TempDir())
+}
+
+func newWorldIn(t *testing.T, base string) *world {
+	t.Helper()
 	if real, err := filepath.EvalSymlinks(base); err == nil {
 		base = real // compare real paths: on macOS the temporary area sits behind /var -> /private/var
 	}
-	w := &world{t: t, base: base, home: filepath.Join(base, "home"), tmp: filepath.Join(base, "tmp"),
+	w := &world{t: t, root: filepath.Dir(base), base: base, home: filepath.Join(base, "home"), tmp: filepath.Join(base, "tmp"),
 		cwd: filepath.Join(base, "cwd"), aux: filepath.Join(base, "aux")}
 	for _, d := range []string{w.home, w.tmp, w.cwd, w.aux} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -1055,7 +1060,9 @@ func installerHelp(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
 	rel := built(t, "A")
 	helped.once.Do(func() {
-		w := newWorld(t)
+		// Its world lies in the shared build directory, not in this test's
+		// temporary root, which a caller may be comparing around this call.
+		w := newWorldIn(t, filepath.Join(shared.dir, "help-world"))
 		r := w.run(installerIn(rel.dir), w.env(), "--help")
 		if r.code != 0 {
 			helped.err = fmt.Sprintf("mingos-install --help exited %d\n%s%s", r.code, r.stdout, r.stderr)
@@ -1269,13 +1276,14 @@ func snapshotWith(dirTimes bool, roots ...string) map[string]string {
 
 func (w *world) snap() map[string]string { return snapshot(w.home) }
 
-// snapAll covers every place a program under test can write to without a
-// path from the test: the home, its TMPDIR and its working directory.
-func (w *world) snapAll() map[string]string { return snapshot(w.home, w.tmp, w.cwd) }
+// snapAll covers every place a program under test is given a path to: the
+// test's whole temporary root — the home, TMPDIR, the working directory,
+// and the release copies (copyRelease puts them there too).
+func (w *world) snapAll() map[string]string { return snapshot(w.root) }
 
 // snapStrict is snapAll with directory times: for the calls that must write
 // nothing at all, not even a file they remove again.
-func (w *world) snapStrict() map[string]string { return snapshotWith(true, w.home, w.tmp, w.cwd) }
+func (w *world) snapStrict() map[string]string { return snapshotWith(true, w.root) }
 
 // without drops the given paths from a snapshot.
 func without(s map[string]string, paths ...string) map[string]string {
@@ -1403,8 +1411,6 @@ type fifoGate struct {
 	path    string
 	content []byte
 	w       *os.File
-	stop    chan struct{}
-	served  sync.WaitGroup
 }
 
 func newFifoGate(t *testing.T, path string) *fifoGate {
@@ -1426,7 +1432,7 @@ func newFifoAt(t *testing.T, path string, content []byte) *fifoGate {
 	if err := syscall.Mkfifo(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	g := &fifoGate{path: path, content: content, stop: make(chan struct{})}
+	g := &fifoGate{path: path, content: content}
 	t.Cleanup(func() {
 		g.close()
 		_ = os.Remove(path)
@@ -1471,46 +1477,30 @@ func (g *fifoGate) writePart(t *testing.T, n int) {
 	}
 }
 
-// release lets the waiting reader through with the whole content, and
-// serves the same content to every later open until the test ends.
+// release lets the waiting reader through with the whole content, then
+// puts a regular file with that content where the pipe was: the reader
+// that opened the pipe reads the content once and its end, and every later
+// open finds an ordinary file. The gate decides when, never what is read.
 func (g *fifoGate) release(t *testing.T) {
 	t.Helper()
+	tmp := g.path + ".gate-released"
+	if err := os.WriteFile(tmp, g.content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, g.path); err != nil {
+		t.Fatalf("replacing the gate %s by a regular file: %v", g.path, err)
+	}
 	if _, err := g.w.Write(g.content); err != nil {
 		t.Fatalf("writing into the gate: %v", err)
 	}
 	_ = g.w.Close()
 	g.w = nil
-	g.served.Add(1)
-	go func() {
-		defer g.served.Done()
-		for {
-			select {
-			case <-g.stop:
-				return
-			default:
-			}
-			fd, err := syscall.Open(g.path, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
-			if err != nil {
-				if !errors.Is(err, syscall.ENXIO) {
-					return // the pipe is gone or replaced: nothing more to serve
-				}
-				time.Sleep(10 * time.Millisecond) // no reader yet: polling for one
-				continue
-			}
-			_ = syscall.SetNonblock(fd, false)
-			f := os.NewFile(uintptr(fd), g.path)
-			_, _ = f.Write(g.content)
-			_ = f.Close()
-		}
-	}()
 }
 
 func (g *fifoGate) close() {
 	if g.w != nil {
 		_ = g.w.Close()
 	}
-	close(g.stop)
-	g.served.Wait()
 }
 
 // pidsIn reads the process ids a probe wrote, one per line.

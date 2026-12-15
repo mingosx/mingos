@@ -107,6 +107,17 @@ func TestAMingosEarlierOnPathIsReported(t *testing.T) {
 		func(w *world, early string) row {
 			return row{"later", w.bin() + ":" + early + ":/usr/bin:/bin", "", ""}
 		},
+		// The programs directory under another spelling first: the mingos found
+		// there is the installed one itself, shadowing nothing (怎么做「PATH 比对按
+		// 文件身份比」).
+		func(w *world, early string) row {
+			return row{"programs directory with a trailing slash first", w.bin() + "/:" + early + ":/usr/bin:/bin", "", ""}
+		},
+		func(w *world, early string) row {
+			link := filepath.Join(w.aux, "bin-link")
+			w.symlink(w.bin(), link)
+			return row{"programs directory through a link first", link + ":" + early + ":/usr/bin:/bin", "", ""}
+		},
 		// 开发标准「2.5」: "." and an empty entry are not the working directory,
 		// even when it holds a mingos.
 		func(w *world, early string) row { return row{". first", ".:" + w.bin() + ":/usr/bin:/bin", early, ""} },

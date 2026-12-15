@@ -252,7 +252,7 @@ func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheFirstInstall(t 
 	w := newWorld(t)
 	w.furnish()
 	src := copyRelease(t, rel)
-	before := w.snap()
+	before := w.snapStrict()
 	obj := w.run(installerIn(src), w.env(), "install").errorObject(t, "no_source")
 	// The command, its parts in order; quoting of the paths is left open.
 	h := str(t, obj, "hint")
@@ -265,7 +265,7 @@ func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheFirstInstall(t 
 		}
 		at += i + len(part)
 	}
-	w.sameButLock(before, w.snap(), "an install refused for want of a source wrote")
+	w.sameButLock(before, w.snapStrict(), "an install refused for want of a source wrote")
 }
 
 // Intent 测什么「同一版再装一次，什么都不动、报本已达成」:「退 0、四样文件的身份与修改时间都不变」; 怎么做
@@ -330,6 +330,8 @@ func TestDryRunListsThePathsItWouldWriteAndWritesNothing(t *testing.T) {
 		for _, p := range writes {
 			if !strings.HasPrefix(p, w.home+string(filepath.Separator)) {
 				t.Errorf("--dry-run lists %s, outside the home", p)
+			} else if _, was := before[p]; was {
+				t.Errorf("--dry-run lists %s, which was there before and is not the install's to write", p)
 			} else if !exists(p) && !temporary[p] {
 				t.Errorf("--dry-run listed %s, which the install did not write", p)
 			}
