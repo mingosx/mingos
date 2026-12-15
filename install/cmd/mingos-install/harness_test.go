@@ -1485,7 +1485,10 @@ func (g *fifoGate) waitReader(t *testing.T, p *proc, limit time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(limit)
 	for {
-		fd, err := syscall.Open(g.path, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
+		// O_CLOEXEC: a raw open is inherited by every process started after
+		// it, which would keep the pipe's write end open past release and the
+		// reader from ever seeing its end.
+		fd, err := syscall.Open(g.path, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 		if err == nil {
 			if err := syscall.SetNonblock(fd, false); err != nil {
 				t.Fatal(err)
