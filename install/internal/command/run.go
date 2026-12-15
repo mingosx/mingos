@@ -143,7 +143,7 @@ func (o output) emit(readOnly bool, exit int, v any) int {
 
 // Crash is the error object for a bug, written by the entry's crash
 // handler; it returns the code to exit with. It looks nothing up in
-// CodeTable: the bug may be a row missing there.
+// the code table: the bug may be a row missing there.
 func Crash(id program.Identity, w io.Writer, v any) int {
 	_ = cli.NewLines(w, false).Emit(errorOut{cli.NewError(string(program.CodeInternal), fmt.Sprintf("the installer crashed: %v", v), program.CrashHint, nil), id})
 	return ExitInternal

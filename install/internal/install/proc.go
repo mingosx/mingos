@@ -16,10 +16,12 @@ import (
 // line of a few hundred bytes.
 const maxVersion = 64 << 10
 
-// endGrace bounds the wait for a program once it has been ended: on a
-// system where ending it leaves its children (Windows), one of them may
-// keep the output open, and the installer, holding the lock, must not wait
-// on it for ever.
+// endGrace bounds the wait for a program once it has been ended. On Unix
+// closing the read end ends a pending read, so the grace bounds what is
+// left: the wait for the killed group. On Windows whether closing a
+// synchronous pipe ends a pending read is not checked — the close itself
+// may wait for it — so no bound is claimed there for a child left holding
+// the output.
 const endGrace = 5 * time.Second
 
 // AbortedError is a run the caller aborted by a signal while a program's
@@ -31,7 +33,8 @@ func (e *AbortedError) Error() string { return "aborted by " + e.Signal.String()
 // runVersion runs `path --version` with env and returns its stdout once it
 // exits 0. The whole run — start, output, exit — is bounded by limit. At
 // the limit, or when the caller aborts the installer, the program and its
-// process group are ended and waited for, that wait bounded by endGrace.
+// process group are ended and waited for, that wait bounded by endGrace
+// (on Unix; see endGrace for Windows).
 func runVersion(path string, env []string, limit time.Duration, after func(time.Duration) <-chan time.Time) ([]byte, error) {
 	pr, pw, err := os.Pipe()
 	if err != nil {

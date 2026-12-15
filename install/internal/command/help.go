@@ -63,7 +63,7 @@ func help(in Input) HelpDoc {
 		Options:     Options,
 		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), dry_run, source {path, from: option | receipt}, installed_commit, writes, on_path, path_hint, shadowed_by, still_running_old, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept, kept_dirs, source, source_present, restore. An error: type error, code, message, hint, details",
 		ExitCodes:   Codes,
-		ErrorCodes:  program.CodeTable,
+		ErrorCodes:  program.CodeTable(),
 		Formats: []formatOut{{Name: "receipt", Version: receipt.FormatVersion,
 			Description: "the install record (places.receipt): source, commit, files {role, path, sha256}, dirs it made, and the install in flight (pending); read and written by this installer only"}},
 		Release: "a release directory holds the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",

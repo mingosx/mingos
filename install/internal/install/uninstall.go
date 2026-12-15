@@ -91,7 +91,7 @@ func restore(c Config, dir string) (present bool, how string) {
 	if problem == "" {
 		return true, run
 	}
-	return false, "the release directory " + dir + " " + problem + ": " + run + " once it is back"
+	return false, "the release directory " + dir + " " + problem + ": build it again there (or make it readable), then " + run
 }
 
 // releaseProblem is what keeps the release directory dir from being
@@ -104,26 +104,30 @@ func releaseProblem(dir string) string {
 	case err == nil:
 		return "is not a directory"
 	case errors.Is(err, fs.ErrNotExist):
-		return "is gone, build it again"
+		return "is gone"
 	}
 	return "cannot be looked at (" + err.Error() + ")"
 }
 
-// reachable gives a failed uninstall a next step the caller can still
-// take. Once the manifest is gone the root forwards uninstall no more, so
-// running the same command through the root leads nowhere: the hint, in
-// place of the table's, names the installer in the release directory dir,
-// which still does it.
+// reachable fills in the command a failed uninstall's next step runs
+// again, when the one the caller typed no longer works: the root forwarded
+// this uninstall, and the manifest is gone, so the root forwards it no
+// more. Each code keeps its own next step; only the command changes — the
+// installer in the release directory dir, or else the installed one while
+// it is still there.
 func reachable(c Config, dir string, err error) error {
 	var e *program.Error
-	if err == nil || exists(c.Places.Manifest) || !errors.As(err, &e) {
+	if !c.Forwarded || exists(c.Places.Manifest) || !errors.As(err, &e) {
 		return err
 	}
-	e.Hint = "fix what details says, then run " +
-		quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall" +
-		" (the root no longer forwards uninstall)"
-	if problem := releaseProblem(dir); problem != "" {
-		e.Hint += " (the release directory " + problem + ")"
+	release := quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall"
+	switch problem := releaseProblem(dir); {
+	case problem == "":
+		e.Again = release
+	case exists(c.Places.Installer):
+		e.Again = quote(c.Places.Installer) + " uninstall"
+	default:
+		e.Again = release + " once the release directory, which " + problem + ", is built again"
 	}
 	return e
 }
