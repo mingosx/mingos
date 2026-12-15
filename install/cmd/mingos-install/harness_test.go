@@ -45,7 +45,8 @@ package main
 //   - --version: those four only are read
 //   - --help: words[{name,description}], options[], exit_codes[{code,name}],
 //     error_codes[{code,meaning,hint}], formats[{name,version}]
-//   - install: outcome "installed" | "already_installed";
+//   - install: outcome "installed" | "already_installed"; writes[] (as
+//     for --dry-run; [] when this version is installed already);
 //     source{path, from: "option" | "receipt"}; on_path (bool); path_hint
 //     (string, non-empty when on_path is false); shadowed_by (absolute path
 //     of a mingos earlier on PATH, absent or "" when none)
@@ -57,7 +58,9 @@ package main
 //     source_present (bool: the recorded release directory still exists)
 //   - errors: type "error", code, message, hint, details. Codes, grouped
 //     by what the caller does next ([裁] 2026-12-16 00:51 ④): usage;
-//     no_source (no record and no --from); release_damaged (SHA256SUMS does
+//     no_source (no record and no --from, or the release directory to take
+//     from is not there; the hint names the directory to build);
+//     release_damaged (SHA256SUMS does
 //     not vouch for a file: a byte changed, its line missing, cut short);
 //     release_unexpected (the build information is not what is expected,
 //     or this platform's program is missing); release_wont_start (a
@@ -65,7 +68,11 @@ package main
 //     target_not_ours (a path to take holds something it did not install);
 //     word_claimed (another manifest claims install or uninstall); busy
 //     (another install holds the lock past the bounded wait). Exit 2 for
-//     usage, a code from help's exit_codes in 3–125 for the others.
+//     usage, a code from help's exit_codes in 3–125 for the others. The
+//     installer defines more codes of its own; the tests read one of them:
+//     io_failed (a file it should write or remove could not be), whose
+//     hint, once the manifest is gone, is the release directory's
+//     installer with uninstall.
 //     target_not_ours carries details{path, kind: "file" | "symlink"}: the
 //     path in the way and what it is; word_claimed carries
 //     details{word, component}: the word and the component claiming it.

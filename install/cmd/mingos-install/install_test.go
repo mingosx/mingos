@@ -274,29 +274,42 @@ func holdsCommand(s string, parts ...string) bool {
 	return true
 }
 
-// Code review r1 低3, 开发标准「3.4」(a hint holds runtime values, and runs where
-// it is read); 怎么做「不带 `--from` 时用安装记录里的来源」. Oracle: with the
-// recorded release directory deleted, `mingos install` without --from is
-// refused for want of a source, and the hint is a command with no template
-// left in it — it names a real directory: the recorded one or the fixed
-// release directory.
+// Code review r1 低3, 开发标准「3.4」(a hint holds runtime values; following it ends
+// somewhere); 怎么做「不带 `--from` 时用安装记录里的来源」. Oracle: a release
+// directory that is not there — the recorded one, deleted, reached by
+// `mingos install` without --from; or one named by --from that never
+// existed — is refused for want of a source (no_source), and the hint holds
+// no template and names that very directory: it is what has to be built
+// again before an install can run. The fixed release directory does not
+// exist in this world, so a hint sending the caller only there would not
+// end.
 //
 //mingos:tier 2
-func TestInstallWhoseRecordedSourceIsGoneHintsACommandThatRuns(t *testing.T) {
+func TestInstallFromAReleaseDirectoryThatIsNotThereHintsBuildingIt(t *testing.T) {
 	rel := built(t, "A")
-	w := newWorld(t)
-	src := copyRelease(t, rel)
-	w.firstInstall(src)
-	if err := os.RemoveAll(src); err != nil {
-		t.Fatal(err)
-	}
-	obj := w.rootRun(w.env(), "install").errorObject(t, "no_source")
-	h := str(t, obj, "hint")
-	if strings.ContainsAny(h, "<>") {
-		t.Errorf("hint %q holds a template to fill in", h)
-	}
-	if !strings.Contains(h, src) && !strings.Contains(h, w.fixedRelease()) {
-		t.Errorf("hint %q names neither the recorded release directory %s nor the fixed one %s", h, src, w.fixedRelease())
+	for _, how := range []string{"the recorded source deleted", "--from a directory that never existed"} {
+		t.Run(how, func(t *testing.T) {
+			w := newWorld(t)
+			src := copyRelease(t, rel)
+			var r result
+			if how == "the recorded source deleted" {
+				w.firstInstall(src)
+				if err := os.RemoveAll(src); err != nil {
+					t.Fatal(err)
+				}
+				r = w.rootRun(w.env(), "install")
+			} else {
+				src = filepath.Join(w.aux, "no-such-release")
+				r = w.run(installerIn(copyRelease(t, rel)), w.env(), "install", "--from", src)
+			}
+			h := str(t, r.errorObject(t, "no_source"), "hint")
+			if strings.ContainsAny(h, "<>$") {
+				t.Errorf("hint %q holds a template to fill in", h)
+			}
+			if !strings.Contains(h, src) {
+				t.Errorf("hint %q does not name %s, the release directory to build again", h, src)
+			}
+		})
 	}
 }
 
@@ -330,10 +343,11 @@ func TestInstallingTheSameVersionAgainTouchesNothing(t *testing.T) {
 			before := w.snapStrict()
 			obj := run().outcome(t, "already_installed")
 			w.sameButLock(before, w.snapStrict(), "installing the installed version again changed files")
-			// Code review r1 中2; 开发标准「3.8」「3.5」: writes is a list, empty
-			// when nothing would be written, never null or absent.
-			if raw := strings.TrimSpace(string(obj["writes"])); !strings.HasPrefix(raw, "[") {
-				t.Errorf("writes is %q; want a list (empty when nothing is written)", raw)
+			// Code review r1 中2; 开发标准「3.8」「3.5」「3.3」: writes is a list, and
+			// with this version installed nothing is written: empty, never
+			// null or absent.
+			if raw := strings.TrimSpace(string(obj["writes"])); raw != "[]" {
+				t.Errorf("writes is %q; want [] — nothing is written", raw)
 			}
 		})
 	}
