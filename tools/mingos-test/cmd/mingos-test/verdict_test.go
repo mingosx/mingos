@@ -21,7 +21,7 @@ package main
 //     key, written (RFC 3339) and attempt;
 //   - the verdict's summary (type "summary") carries an object "verdict":
 //     commit, tree, reused, recorded, record_written, attempt, rerun_reason
-//     ("", "expired", "broken" or "newer_format"), records{path,source};
+//     ("", "expired", "broken" or "too_new"), records{path,source};
 //     its scope is full, tiers 1, 2 and 3;
 //   - help (JSON) carries commands[{name}] with "verdict" and
 //     formats[{name,version}] with the record format.
@@ -129,9 +129,83 @@ func verdictEnv(xdg, words string, more ...string) map[string]string {
 	return env
 }
 
+// verdictRun runs a verdict and checks what it did to the cache base
+// (verdictCheckCache).
 func verdictRun(t *testing.T, s *sample, env map[string]string, args ...string) *result {
 	t.Helper()
-	return runEntry(t, runSpec{dir: s.dir, args: append([]string{"verdict"}, args...), env: env})
+	xdg := env["XDG_CACHE_HOME"]
+	before := verdictSnapshot(t, xdg)
+	r := runEntry(t, runSpec{dir: s.dir, args: append([]string{"verdict"}, args...), env: env})
+	verdictCheckCache(t, xdg, before, r)
+	return r
+}
+
+// verdictSnapshot records the whole cache base, directories included; a
+// missing one is empty.
+func verdictSnapshot(t *testing.T, xdg string) map[string]string {
+	t.Helper()
+	if xdg == "" {
+		t.Fatal("a verdict here always gets XDG_CACHE_HOME")
+	}
+	return snapshotTree(t, xdg)
+}
+
+// verdictCheckCache: test standard 3.2「泄漏按单次运行的速率定罪」and 5.3「写入只限声明的
+// 产物」, on every way a verdict ends. A verdict that recorded nothing
+// (recorded false, or an error object: usage error, failure code) leaves
+// the cache base exactly as it was, directories included; one that
+// recorded changes nothing outside mingos/test (the record and the
+// directories mingos and mingos/test above it).
+func verdictCheckCache(t *testing.T, xdg string, before map[string]string, r *result) {
+	t.Helper()
+	after := snapshotTree(t, xdg)
+	recorded := false
+	if r.termType == "summary" {
+		var s struct {
+			Verdict *struct {
+				Recorded bool `json:"recorded"`
+			} `json:"verdict"`
+		}
+		if json.Unmarshal(r.terminal, &s) == nil && s.Verdict != nil {
+			recorded = s.Verdict.Recorded
+		}
+	}
+	records := verdictRecordsDir(xdg)
+	allowed := func(p string) bool {
+		return recorded && (p == filepath.Join(xdg, "mingos") || p == records || strings.HasPrefix(p, records+string(filepath.Separator)))
+	}
+	var diff []string
+	for p, v := range after {
+		if w, ok := before[p]; (!ok || w != v) && !allowed(p) {
+			diff = append(diff, "added or changed "+p)
+		}
+	}
+	for p := range before {
+		if _, ok := after[p]; !ok && !allowed(p) {
+			diff = append(diff, "removed "+p)
+		}
+	}
+	if len(diff) > 0 {
+		slices.Sort(diff)
+		t.Errorf("verdict (recorded %v, exit %d) changed the cache base %s outside what it may: %v", recorded, r.exitCode, xdg, diff)
+	}
+}
+
+// verdictSample copies the verdict/green sample (plus gen) into a new
+// repository and commits one more generated file holding the repository's
+// own real path, which its TestCopyIsNotTheOriginalRepository compares
+// against.
+func verdictSample(t *testing.T, gen map[string]string) *sample {
+	t.Helper()
+	s := newSample(t, "verdict/green", gen)
+	real, err := filepath.EvalSymlinks(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write(t, "v/zz_origin_test.go", genConst("v", "originRepo", real))
+	s.git(t, "add", "-A")
+	s.git(t, "commit", "-q", "-m", "where the original repository is")
+	return s
 }
 
 // verdictFiles lists the regular files below dir, relative to it; a missing
@@ -210,8 +284,12 @@ func verdictMustExit(t *testing.T, r *result, want int, what string) {
 // Oracle: the sample's commit is all green, so a verdict must exit 0; the
 // verdict object says it ran (not reused), recorded, first attempt, no rerun
 // reason; it names the commit and tree git itself reports; the scope is
-// full with tiers 1–3 and the tier-3 TestDeep passed; TestNoGitAbove passed,
-// so no .git sat in or above the directory the tests ran in; exactly one
+// full with tiers 1–3 and the tier-3 TestDeep passed;
+// TestCopyIsNotTheOriginalRepository passed (the tests ran outside the
+// original repository and git there leads nowhere into it) and
+// TestModuleRootListsItsCommittedFiles passed (git works in the copy and
+// knows the committed files, as the real repository's own tests need);
+// exactly one
 // record lies below <XDG>/mingos/test and nothing else below <XDG>; the
 // records directory and its source echo XDG_CACHE_HOME. Positive control
 // for the go shim used by the reuse test: this run's log holds a go test.
@@ -219,7 +297,7 @@ func verdictMustExit(t *testing.T, r *result, want int, what string) {
 //mingos:tier 2
 func TestVerdictOnACommittedGreenVersionRunsEverythingAndLeavesOneRecord(t *testing.T) {
 	t.Parallel()
-	s := newSample(t, "verdict/green", nil)
+	s := verdictSample(t, nil)
 	xdg := t.TempDir()
 	shim, log := verdictGoShim(t)
 	env := verdictEnv(xdg, verdictWords(t, "zqvfakeone", "zqvfaketwo"), "PATH", shim+":"+childPath())
@@ -248,7 +326,7 @@ func TestVerdictOnACommittedGreenVersionRunsEverythingAndLeavesOneRecord(t *test
 	if !sum.Scope.Full || !slices.Equal(sum.Scope.Tiers, []int{1, 2, 3}) {
 		t.Errorf("scope %+v; want full with tiers [1 2 3]", sum.Scope)
 	}
-	for _, name := range []string{"TestValue", "TestValueAgain", "TestDeep", "TestNoGitAbove"} {
+	for _, name := range []string{"TestValue", "TestValueAgain", "TestDeep", "TestCopyIsNotTheOriginalRepository", "TestModuleRootListsItsCommittedFiles"} {
 		sum.mustOutcomeIn(t, s.pkg("v"), name, "pass")
 	}
 	if recs := verdictRecords(t, xdg); len(recs) != 1 {
@@ -282,7 +360,7 @@ func TestVerdictOnACommittedGreenVersionRunsEverythingAndLeavesOneRecord(t *test
 //mingos:tier 2
 func TestVerdictOfTheSameContentIsRecognisedAndAChangedOneRunsAgain(t *testing.T) {
 	t.Parallel()
-	s := newSample(t, "verdict/green", nil)
+	s := verdictSample(t, nil)
 	xdg := t.TempDir()
 	shim, log := verdictGoShim(t)
 	words := verdictWords(t, "zqvfakeone")
@@ -297,6 +375,9 @@ func TestVerdictOfTheSameContentIsRecognisedAndAChangedOneRunsAgain(t *testing.T
 	firstWritten := fv.written(t, first.terminal)
 	firstSum := first.summary(t)
 	callsAfterFirst := verdictTestCalls(t, log)
+	if callsAfterFirst == 0 {
+		t.Fatalf("control: the go shim logged no go test call for the first verdict, which ran; the shim is not in use, so \"no test started\" below would prove nothing")
+	}
 
 	again := verdictEnv(xdg, words, "PATH", shim+":"+childPath(), "ZQV_UNRELATED", "zqvunrelatedvalue")
 	second := verdictRun(t, s, again, "HEAD")
@@ -360,13 +441,13 @@ func TestVerdictJudgesTheCommitNotTheWorkingTree(t *testing.T) {
 	t.Parallel()
 	words := verdictWords(t, "zqvfakeone")
 
-	green := newSample(t, "verdict/green", nil)
+	green := verdictSample(t, nil)
 	green.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
 	green.write(t, "v/zz_untracked_test.go", "package v\n\nimport \"testing\"\n\nfunc TestUntrackedAlwaysFails(t *testing.T) { t.Fatal(\"untracked\") }\n")
 	r := verdictRun(t, green, verdictEnv(t.TempDir(), words), "HEAD")
 	verdictMustExit(t, r, 0, "green commit, broken working tree")
 
-	broken := newSample(t, "verdict/green", nil)
+	broken := verdictSample(t, nil)
 	broken.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
 	broken.git(t, "commit", "-q", "-am", "break Value")
 	broken.write(t, "v/v.go", "package v\n\nfunc Value() int { return 1 }\n")
@@ -384,7 +465,7 @@ func TestVerdictJudgesTheCommitNotTheWorkingTree(t *testing.T) {
 //mingos:tier 2
 func TestVerdictOnABrokenCommitExitsOneAndRecordsNothing(t *testing.T) {
 	t.Parallel()
-	s := newSample(t, "verdict/green", nil)
+	s := verdictSample(t, nil)
 	s.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
 	s.git(t, "commit", "-q", "-am", "break Value")
 	xdg := t.TempDir()
@@ -411,6 +492,8 @@ func verdictRunRawEnv(t *testing.T, s *sample, env map[string]string, extra []st
 	home := t.TempDir()
 	cmd, full := startEntry(t, runSpec{dir: s.dir, args: append([]string{"verdict"}, args...), env: env}, home)
 	cmd.Env = append(cmd.Env, extra...)
+	xdg := env["XDG_CACHE_HOME"]
+	cacheBefore := verdictSnapshot(t, xdg)
 	before := snapshotTree(t, s.dir)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -431,6 +514,7 @@ func verdictRunRawEnv(t *testing.T, s *sample, env map[string]string, extra []st
 	r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
 	assertLeftNothing(t, full, home, s.dir, before)
 	checkMachine(t, r)
+	verdictCheckCache(t, xdg, cacheBefore, r)
 	return r
 }
 
@@ -438,14 +522,16 @@ func verdictRunRawEnv(t *testing.T, s *sample, env map[string]string, extra []st
 // 判决不退 0、不落记录」.
 // Oracle: the commit is all green, so only the word list differs between
 // the rows and the control. The variable unset, set empty (counts as not
-// given), or naming a file that does not exist: not exit 0, no record, and
-// the terminal line names the variable the caller has to give. Control:
+// given), or naming a file that does not exist: no test outcome can stand
+// for the verdict, so it is not processed — a registered failure code
+// (3–125, in the code table; not 0, 1 or 2) — with no record, and the
+// terminal line names the variable the caller has to give. Control:
 // the same commit with a word list exits 0 and leaves one record.
 //
 //mingos:tier 2
 func TestVerdictWithoutTheWordListIsNotAPass(t *testing.T) {
 	t.Parallel()
-	s := newSample(t, "verdict/green", nil)
+	s := verdictSample(t, nil)
 	rows := []struct {
 		name  string
 		env   map[string]string
@@ -462,9 +548,7 @@ func TestVerdictWithoutTheWordListIsNotAPass(t *testing.T) {
 			env[k] = v
 		}
 		r := verdictRunRawEnv(t, s, env, row.extra, "HEAD")
-		if r.signaled || r.exitCode == 0 {
-			t.Errorf("%s: exit %d (signaled %v); want a verdict that is not a pass\n%s", row.name, r.exitCode, r.signaled, r.terminal)
-		}
+		t.Run(row.name, func(t *testing.T) { assertRegisteredFailure(t, r) })
 		if recs := verdictRecords(t, xdg); len(recs) != 0 {
 			t.Errorf("%s: records %v; want none", row.name, recs)
 		}
@@ -493,7 +577,7 @@ func TestVerdictWithoutTheWordListIsNotAPass(t *testing.T) {
 //mingos:tier 2
 func TestVerdictKeyCoversTheWordListContentAndWhitelistedValuesInFingerprintsOnly(t *testing.T) {
 	t.Parallel()
-	s := newSample(t, "verdict/green", nil)
+	s := verdictSample(t, nil)
 	xdg := t.TempDir()
 	wordsA := []string{"zqvfakeone", "zqvfaketwo"}
 	wordsB := []string{"zqvfakethree"}
@@ -525,7 +609,13 @@ func TestVerdictKeyCoversTheWordListContentAndWhitelistedValuesInFingerprintsOnl
 	withPath := verdictEnv(xdg, list, "PATH", childPath()+":"+extra)
 	judge("one more directory at the end of PATH", withPath, false)
 
-	secrets := append(append([]string{list, "zqvextrapathdir", shared.cache}, wordsA...), wordsB...)
+	// [裁] 2026-12-15 12:58: the key holds every setting go takes effect
+	// with in this run (the whole of go env -json, fingerprinted).
+	withFlags := verdictEnv(xdg, list, "GOFLAGS", "-tags=zqvtag")
+	judge("GOFLAGS=-tags=zqvtag given", withFlags, false)
+	judge("GOFLAGS left out again: the default record is still there", env, true)
+
+	secrets := append(append([]string{list, "zqvextrapathdir", shared.cache, "zqvtag"}, wordsA...), wordsB...)
 	for _, f := range verdictFiles(t, xdg) {
 		data, err := os.ReadFile(filepath.Join(xdg, f))
 		if err != nil {
@@ -596,13 +686,13 @@ func verdictIdentity(t *testing.T, path string) verdictFileID {
 // the record it wrote instead. Written 8 days ago: run again, reason
 // "expired", attempt 2. Written 6 days ago: recognised. Written by a newer
 // format (writer version 99; reader and writer version 99): run again,
-// exit 0, reason "newer_format", and that file — its bytes, inode and
+// exit 0, reason "too_new", and that file — its bytes, inode and
 // modification time — is left exactly as it was.
 //
 //mingos:tier 2
 func TestVerdictDoesNotTrustARecordThatIsGoneBrokenExpiredOrNewer(t *testing.T) {
 	t.Parallel()
-	s := newSample(t, "verdict/green", nil)
+	s := verdictSample(t, nil)
 	words := verdictWords(t, "zqvfakeone")
 	seed := t.TempDir()
 	first := verdictRun(t, s, verdictEnv(seed, words), "HEAD")
@@ -631,8 +721,8 @@ func TestVerdictDoesNotTrustARecordThatIsGoneBrokenExpiredOrNewer(t *testing.T) 
 		{name: "record keyed to another key", data: verdictEditJSON(t, orig, "key", "zqv-not-this-key"), reason: "broken", recognised: true},
 		{name: "record written 8 days ago", data: verdictEditJSON(t, orig, "written", now.Add(-8*24*time.Hour).Format(time.RFC3339)), reason: "expired", attempt: 2},
 		{name: "record written 6 days ago", data: verdictEditJSON(t, orig, "written", now.Add(-6*24*time.Hour).Format(time.RFC3339)), reused: true},
-		{name: "record written by a newer writer version", data: verdictEditJSON(t, orig, "min_writer_version", 99), reason: "newer_format", untouched: true},
-		{name: "record needing a newer reader", data: verdictEditJSON(t, verdictEditJSON(t, orig, "min_writer_version", 99), "min_reader_version", 99), reason: "newer_format", untouched: true},
+		{name: "record written by a newer writer version", data: verdictEditJSON(t, orig, "min_writer_version", 99), reason: "too_new", untouched: true},
+		{name: "record needing a newer reader", data: verdictEditJSON(t, verdictEditJSON(t, orig, "min_writer_version", 99), "min_reader_version", 99), reason: "too_new", untouched: true},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -690,8 +780,9 @@ func TestVerdictDoesNotTrustARecordThatIsGoneBrokenExpiredOrNewer(t *testing.T) 
 // Intent 测什么「选中零条」:「候选里一条测试都没有时判决不退 0、不落记录」; 怎么做「判决全过才落记录，
 // 有失败、有没处理完、选中零条、开关关着的测试不为空的都不落、不算通过」.
 // Oracle: each row's commit has nothing failing, so only the named reason
-// keeps it from being a pass: no test at all, a test behind a switch whose
-// variable is not given, a test that skips itself. Each: not exit 0, no
+// keeps it from being a pass: no test at all (its terminal line carries the
+// code table's nothing_selected), a test behind a switch whose variable is
+// not given, a test that skips itself. Each: not exit 0, no
 // record, and when a verdict object is there, recorded false. Control: the
 // switch row with its variable given exits 0.
 //
@@ -702,12 +793,13 @@ func TestVerdictThatSelectedNothingOrLeftTestsOutRecordsNothing(t *testing.T) {
 	switchTest := "package v\n\nimport \"testing\"\n\n// TestBehindASwitch is off unless ZQV_SWITCH is given.\n//\n//mingos:switch ZQV_SWITCH\nfunc TestBehindASwitch(t *testing.T) {}\n"
 	skipTest := "package v\n\nimport \"testing\"\n\nfunc TestSkipsItself(t *testing.T) { t.Skip(\"this case skips itself\") }\n"
 	rows := []struct {
-		name   string
-		sample *sample
+		name     string
+		sample   *sample
+		wantCode string // the terminal line's code, when the row pins one
 	}{
-		{"commit without any test", newSample(t, "verdict/notests", nil)},
-		{"test behind a switch that is off", newSample(t, "verdict/green", map[string]string{"v/zz_switch_test.go": switchTest})},
-		{"test that skips itself", newSample(t, "verdict/green", map[string]string{"v/zz_skip_test.go": skipTest})},
+		{"commit without any test", newSample(t, "verdict/notests", nil), "nothing_selected"},
+		{"test behind a switch that is off", verdictSample(t, map[string]string{"v/zz_switch_test.go": switchTest}), ""},
+		{"test that skips itself", verdictSample(t, map[string]string{"v/zz_skip_test.go": skipTest}), ""},
 	}
 	for _, row := range rows {
 		xdg := t.TempDir()
@@ -720,6 +812,11 @@ func TestVerdictThatSelectedNothingOrLeftTestsOutRecordsNothing(t *testing.T) {
 		}
 		var top map[string]json.RawMessage
 		_ = json.Unmarshal(r.terminal, &top)
+		if row.wantCode != "" {
+			if got := rawString(top["code"]); got != row.wantCode {
+				t.Errorf("%s: terminal code %q; want %q (the code table's name for this failure)\n%s", row.name, got, row.wantCode, r.terminal)
+			}
+		}
 		if _, has := top["verdict"]; r.termType == "summary" && has {
 			if v := verdictOf(t, r); v.recorded() {
 				t.Errorf("%s: recorded true; want false", row.name)
@@ -745,7 +842,7 @@ func TestVerdictThatSelectedNothingOrLeftTestsOutRecordsNothing(t *testing.T) {
 //mingos:tier 2
 func TestVerdictCommandLineAndSelfDescription(t *testing.T) {
 	t.Parallel()
-	s := newSample(t, "verdict/green", nil)
+	s := verdictSample(t, nil)
 	words := verdictWords(t, "zqvfakeone")
 	for _, args := range [][]string{{}, {"HEAD", "HEAD"}, {"HEAD", "TestValue"}} {
 		r := verdictRun(t, s, verdictEnv(t.TempDir(), words), args...)
@@ -818,5 +915,64 @@ func TestRunStillWritesNoRecord(t *testing.T) {
 	verdictMustExit(t, r, 0, "a plain run")
 	if files := verdictFiles(t, xdg); len(files) != 0 {
 		t.Errorf("a plain run wrote %v below the cache base", files)
+	}
+}
+
+// Intent 怎么做「候选由调用方点名一个提交（主会话照旧先把主干并进意图分支，再点名并入后的那个提交），
+// 入口不自己并主干」「不取工作区的文件」; 读数「写明……哪个提交」(test standard 7.1). Real verdicts run
+// in a linked worktree, whose .git is a file.
+// Oracle: in a linked worktree of the sample, commit c1 (green), then c2
+// (Value broken), so HEAD is c2. Naming c1 by its full id judges c1's own
+// content: exit 0, and both the verdict object's commit and the summary's
+// top-level commit are c1. Naming HEAD judges c2: exit 1, commit c2. The
+// summary's fingerprint follows the candidate's content, not the working
+// tree: c1 judged with the worktree clean and again with it dirty gives the
+// same non-empty fingerprint; c2's differs. Each verdict gets its own cache
+// base, so each one runs.
+//
+//mingos:tier 2
+func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
+	t.Parallel()
+	s := verdictSample(t, nil)
+	dir := filepath.Join(t.TempDir(), "linked")
+	s.git(t, "worktree", "add", "-q", "-b", "linked", dir)
+	if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || fi.IsDir() {
+		t.Fatalf("precondition: %s/.git should be a file in a linked worktree (%v)", dir, err)
+	}
+	wt := &sample{dir: dir, module: s.module}
+	wt.write(t, "v/v.go", "// Package v is the code the verdict samples test.\npackage v\n\n// Value is what the tests check, in the linked worktree.\nfunc Value() int { return 1 }\n")
+	wt.git(t, "commit", "-q", "-am", "green, in the linked worktree")
+	c1 := wt.git(t, "rev-parse", "HEAD")
+	wt.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
+	wt.git(t, "commit", "-q", "-am", "break Value, in the linked worktree")
+	c2 := wt.git(t, "rev-parse", "HEAD")
+	words := verdictWords(t, "zqvfakeone")
+
+	judge := func(what, name string, wantExit int, wantCommit string) string {
+		t.Helper()
+		r := verdictRun(t, wt, verdictEnv(t.TempDir(), words), name)
+		verdictMustExit(t, r, wantExit, what)
+		if v := verdictOf(t, r); v.Commit != wantCommit {
+			t.Errorf("%s: verdict commit %q; want %q", what, v.Commit, wantCommit)
+		}
+		sum := r.summary(t)
+		if sum.Commit != wantCommit {
+			t.Errorf("%s: summary commit %q; want %q, the judged commit", what, sum.Commit, wantCommit)
+		}
+		if sum.Fingerprint == "" {
+			t.Errorf("%s: summary has no fingerprint:\n%s", what, r.terminal)
+		}
+		return sum.Fingerprint
+	}
+	clean := judge("c1 named by its id, worktree clean", c1, 0, c1)
+	judge("HEAD (c2)", "HEAD", 1, c2)
+	other := judge("c2 named by its id", c2, 1, c2)
+	wt.write(t, "v/v.go", "package v\n\nfunc Value() int { return 3 }\n")
+	dirty := judge("c1 named by its id, worktree dirty", c1, 0, c1)
+	if dirty != clean {
+		t.Errorf("fingerprint of c1 with the worktree dirty %q differs from clean %q; it must follow the commit", dirty, clean)
+	}
+	if other == clean {
+		t.Errorf("c1 and c2 differ in content but share the fingerprint %q", clean)
 	}
 }
