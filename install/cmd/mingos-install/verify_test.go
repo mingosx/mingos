@@ -53,11 +53,11 @@ func refused(t *testing.T, installed release, src, code string, limit time.Durat
 	for _, p := range w.installed() {
 		targets[p] = ident(t, p) + " " + sha(w.read(p))
 	}
-	strictBefore, before, relBefore := w.snapStrict(), w.snapAll(), snapshot(src)
+	strictBefore, before, relBefore := w.snapStrict(), w.snapAll(), snapshotWith(true, src)
 	r := w.runWith(runOpts{timeout: limit}, w.installerPath(), w.env(), "install", "--from", src)
 	r.errorObject(t, code)
 	if strict {
-		w.sameAs(w.withoutLock(strictBefore), w.withoutLock(w.snapStrict()), "a release refused before anything is written changed something")
+		w.sameButLock(strictBefore, w.snapStrict(), "a release refused before anything is written changed something")
 	} else {
 		for p, was := range targets {
 			if now := ident(t, p) + " " + sha(w.read(p)); now != was {
@@ -68,9 +68,9 @@ func refused(t *testing.T, installed release, src, code string, limit time.Durat
 		if a, b := mustJSON(rc0), mustJSON(rc); a != b {
 			t.Errorf("the install record's content is not back to what it was:\nbefore %s\nafter  %s", a, b)
 		}
-		w.sameAs(without(w.withoutLock(before), w.receiptPath()), without(w.withoutLock(w.snapAll()), w.receiptPath()), "a refused release changed the home")
+		w.sameButLock(without(before, w.receiptPath()), without(w.snapAll(), w.receiptPath()), "a refused release changed the home")
 	}
-	w.sameAs(relBefore, snapshot(src), "a refused install wrote into the release directory")
+	w.sameAs(relBefore, snapshotWith(true, src), "a refused install wrote into the release directory")
 	w.noTempFiles()
 	if c := w.rootVersion(); c != installed.commit {
 		t.Errorf("after the refusal mingos --version reports %q; want the old %q", c, installed.commit)

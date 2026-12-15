@@ -66,6 +66,15 @@ package main
 //     word_claimed (another manifest claims install or uninstall); busy
 //     (another install holds the lock past the bounded wait). Exit 2 for
 //     usage, a code from help's exit_codes in 3–125 for the others.
+//     target_not_ours carries details{path, kind: "file" | "symlink"}: the
+//     path in the way and what it is; word_claimed carries
+//     details{word, component}: the word and the component claiming it.
+//
+// Assumptions the gates rest on, besides the intent's order ([裁] 2026-12-16
+// ①②: the release is read inside the lock, read-only, before anything is
+// written): SHA256SUMS is opened and read to its end of file (not judged by
+// its size or file type first); a process waiting for the lock holds the
+// lock file open while it waits.
 //
 // The install record is read and, for the preset interrupted states,
 // written through the stub type receipt.Receipt (intent 替身:「预置状态是写测试的
@@ -705,16 +714,24 @@ func (w *world) furnish() {
 	w.t.Helper()
 	w.writeFile(filepath.Join(w.bin(), "agy"), "#!/bin/sh\necho agy\n", 0o755)
 	w.symlink("/bin/echo", filepath.Join(w.bin(), "echo-link"))
-	// Another program's file that happens to carry the installer's temporary
-	// name for that program (intent 弃了的「按前缀清临时文件（会误删 `~/.local/bin` 里别人恰好
-	// 同前缀的文件）」): it is not a temporary file of the installer's targets.
-	if tmp := layout.TempName(filepath.Join(w.bin(), "agy")); tmp != "" {
-		w.writeFile(tmp, "not the installer's\n", 0o644)
+	// Another program's file whose name starts with the installer's
+	// temporary name for the root (intent 弃了的「按前缀清临时文件（会误删 `~/.local/bin`
+	// 里别人恰好同前缀的文件）」): a prefix match takes it, the one fixed name does not.
+	if b := w.bystander(); b != "" {
+		w.writeFile(b, "not the installer's\n", 0o644)
 	}
 	for _, rc := range []string{".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile"} {
 		w.writeFile(filepath.Join(w.home, rc), "export PATH=\"$HOME/bin:$PATH\"\n", 0o644)
 	}
 	w.writeFile(filepath.Join(w.share(), "otherapp", "data.txt"), "another program's data\n", 0o644)
+}
+
+// bystander is that file's path; "" while TempName gives nothing.
+func (w *world) bystander() string {
+	if tmp := layout.TempName(w.rootPath()); tmp != "" {
+		return tmp + ".agy"
+	}
+	return ""
 }
 
 // otherComponent puts another component's manifest into the components
@@ -818,6 +835,9 @@ func (w *world) start(o runOpts, bin string, env []string, args ...string) *proc
 	}
 	p.cmd.Stdin = o.stdin
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A child the program under test leaves behind may hold its output
+	// pipes; Wait returns this long after the program itself has ended.
+	p.cmd.WaitDelay = 5 * time.Second
 	if o.stdout != nil {
 		p.cmd.Stdout = o.stdout
 	} else {
@@ -873,10 +893,16 @@ func (p *proc) wait(t *testing.T, limit time.Duration) result {
 	return r
 }
 
-// kill ends p with SIGKILL (the process alone, as a crash would) and waits.
-func (p *proc) kill() {
+// kill ends p with SIGKILL (the process alone, as a crash would: what it
+// started is left running) and waits for it, bounded.
+func (p *proc) kill(t *testing.T) {
+	t.Helper()
 	_ = p.cmd.Process.Signal(syscall.SIGKILL)
-	<-p.done
+	select {
+	case <-p.done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%q did not end within 30 s of SIGKILL", p.args)
+	}
 }
 
 func (w *world) runWith(o runOpts, bin string, env []string, args ...string) result {
@@ -901,7 +927,9 @@ func installerIn(dir string) string { return filepath.Join(dir, relName(installe
 // requires it to succeed.
 func (w *world) firstInstall(dir string) result {
 	w.t.Helper()
+	outside := snapshotWith(true, w.tmp, w.cwd)
 	r := w.run(installerIn(dir), w.env(), "install", "--from", dir)
+	w.sameAs(outside, snapshotWith(true, w.tmp, w.cwd), "the install wrote into its TMPDIR or working directory")
 	r.outcome(w.t, "installed")
 	return r
 }
@@ -1311,6 +1339,21 @@ func (w *world) withoutLock(s map[string]string) map[string]string {
 	return out
 }
 
+// sameButLock compares two snapshots taken around a run, leaving out the
+// side lock file and those of its directories this run made for it ([裁]
+// 2026-12-16 00:51 ②); directories above the lock that were there before
+// are compared like everything else.
+func (w *world) sameButLock(before, after map[string]string, what string) {
+	w.t.Helper()
+	b, a := without(before, w.lockPath()), without(after, w.lockPath())
+	for d := filepath.Dir(w.lockPath()); d != w.home && len(d) > len(w.home); d = filepath.Dir(d) {
+		if _, was := before[d]; !was {
+			delete(a, d)
+		}
+	}
+	w.sameAs(b, a, what)
+}
+
 // diff lists what differs between two snapshots, one line each.
 func diff(before, after map[string]string) []string {
 	var out []string
@@ -1441,18 +1484,21 @@ func (g *fifoGate) release(t *testing.T) {
 	go func() {
 		defer g.served.Done()
 		for {
-			f, err := os.OpenFile(g.path, os.O_WRONLY, 0)
 			select {
 			case <-g.stop:
-				if err == nil {
-					_ = f.Close()
-				}
 				return
 			default:
 			}
+			fd, err := syscall.Open(g.path, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
 			if err != nil {
-				return
+				if !errors.Is(err, syscall.ENXIO) {
+					return // the pipe is gone or replaced: nothing more to serve
+				}
+				time.Sleep(10 * time.Millisecond) // no reader yet: polling for one
+				continue
 			}
+			_ = syscall.SetNonblock(fd, false)
+			f := os.NewFile(uintptr(fd), g.path)
 			_, _ = f.Write(g.content)
 			_ = f.Close()
 		}
@@ -1464,10 +1510,6 @@ func (g *fifoGate) close() {
 		_ = g.w.Close()
 	}
 	close(g.stop)
-	// unblock a server waiting in open: open the read end ourselves
-	if fd, err := syscall.Open(g.path, syscall.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
-		defer syscall.Close(fd)
-	}
 	g.served.Wait()
 }
 

@@ -193,14 +193,7 @@ func (w *world) converged(r result, rel release, bystander string, s0 map[string
 		return
 	}
 	w.run(installerIn(rel.dir), w.env(), "uninstall").outcome(w.t, "uninstalled")
-	w.sameAs(w.withoutLock(s0), w.withoutLock(w.snap()), "install interrupted, rerun, uninstalled: the home is not as it was")
-}
-
-func (w *world) bystander() string {
-	if tmp := layout.TempName(filepath.Join(w.bin(), "agy")); tmp != "" {
-		return tmp
-	}
-	return ""
+	w.sameButLock(s0, w.snap(), "install interrupted, rerun, uninstalled: the home is not as it was")
 }
 
 // Intent 测什么「换到一半被打断……再跑一次就装成」:「预置每一种提交前缀状态——含首装被打断、根已放上而安装记
@@ -240,7 +233,7 @@ func TestEveryPresetFirstInstallPrefixConvergesOnRerun(t *testing.T) {
 					t.Fatalf("undoing the install: the directory %s it recorded as created: %v", d, err)
 				}
 			}
-			w.sameAs(w.withoutLock(s0), w.withoutLock(w.snap()), "undoing the install by hand along its record")
+			w.sameButLock(s0, w.snap(), "undoing the install by hand along its record")
 
 			slices.Reverse(dirs)
 			for _, d := range dirs {
@@ -328,7 +321,7 @@ func TestKilledWhileReadingTheReleaseTheOldRootStillWorksAndARerunConverges(t *t
 	p := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", src)
 	gate.waitReader(t, p, time.Minute)
 	gate.writePart(t, len(gate.content)/2)
-	p.kill()
+	p.kill(t)
 
 	w.inState(a.dir, a.commit)
 	good := copyRelease(t, b)
@@ -435,7 +428,7 @@ func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
 	w.furnish()
 	w.firstInstall(copyRelease(t, a))
 	holder, _, _ := w.pauseAtVersion(t, w.installerPath())
-	holder.kill()
+	holder.kill(t)
 	if v := w.rootVersion(); v != a.commit {
 		t.Errorf("after the holder was killed mingos --version reports %q; want the old %q", v, a.commit)
 	}
@@ -444,30 +437,38 @@ func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
 	w.noTempFiles()
 }
 
-// Intent 测什么「两个会话同时装，不会装成新旧混搭」:「两个同时跑…最终四样出自同一版」; 怎么做「抢不到有界等待」.
-// Oracle: the first install held inside the lock at the new root's
-// --version; a second install (of C) is seen holding the lock file open —
-// waiting for the lock, not yet ended — and only then is the first let
-// through: both end installed, the second after the first, so every file
-// is C's. One that tries the lock once and gives up ends busy here.
+// Intent 测什么「两个会话同时装，不会装成新旧混搭」:「两个同时跑…最终四样出自同一版」; 怎么做「抢不到有界等待」;
+// [裁] 2026-12-16 ② (the release is read inside the lock).
+// Oracle: the first install (of B) held inside the lock by a named pipe in
+// place of B's SHA256SUMS — no clock of the installer runs while it reads;
+// a second install (of C) is seen waiting: holding the lock file open, or,
+// failing that, still running five seconds on; only then is the first let
+// through. Both end installed, the second after the first, so every file is
+// C's. One that tries the lock once and gives up ends busy at once and is
+// caught here. What the second needs: a lock wait longer than the rest of
+// the first install, once it is let through.
 //
 //mingos:tier 2
 func TestASecondInstallWaitsForTheLockAndThenInstallsAlone(t *testing.T) {
-	a, c := built(t, "A"), built(t, "C")
+	a, b, c := built(t, "A"), built(t, "B"), built(t, "C")
 	w := newWorld(t)
 	w.firstInstall(copyRelease(t, a))
-	first, gate, _ := w.pauseAtVersion(t, w.installerPath())
+	src := copyRelease(t, b)
+	gate := newFifoGate(t, filepath.Join(src, sumsName))
+	first := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", src)
+	gate.waitReader(t, first, time.Minute)
 	second := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", copyRelease(t, c))
-	deadline := time.Now().Add(time.Minute)
-	for !hasOpen(t, second.cmd.Process.Pid, w.lockPath()) {
+	started := time.Now()
+	for !hasOpen(t, second.cmd.Process.Pid, w.lockPath()) && time.Since(started) < 5*time.Second {
 		if second.exited() {
 			r := second.wait(t, time.Second)
 			t.Fatalf("the second install ended (exit %d) while the first held the lock, instead of waiting\n%s", r.code, r.stdout)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the second install never opened the lock file %s within a minute", w.lockPath())
-		}
-		time.Sleep(20 * time.Millisecond) // polling for an event, not waiting for time
+		time.Sleep(20 * time.Millisecond) // polling for an event, bounded
+	}
+	if second.exited() {
+		r := second.wait(t, time.Second)
+		t.Fatalf("the second install ended (exit %d) while the first held the lock, instead of waiting\n%s", r.code, r.stdout)
 	}
 	gate.release(t)
 	first.wait(t, time.Minute).outcome(t, "installed")
@@ -498,7 +499,7 @@ func TestASecondInstallReportsBusyPastItsBoundAndTheFirstFinishesAlone(t *testin
 	before := w.snapStrict()
 	second := w.runWith(runOpts{timeout: 4 * time.Minute}, w.installerPath(), w.env(), "install", "--from", copyRelease(t, c))
 	second.errorObject(t, "busy")
-	w.sameAs(w.withoutLock(before), w.withoutLock(w.snapStrict()), "the install that found the lock taken wrote")
+	w.sameButLock(before, w.snapStrict(), "the install that found the lock taken wrote")
 
 	gate.release(t)
 	first.wait(t, 2*time.Minute).outcome(t, "installed")

@@ -41,8 +41,10 @@ func TestUninstallRemovesOnlyWhatItInstalled(t *testing.T) {
 			copyDir(t, rel.dir, w.fixedRelease())
 			s0 := w.snap()
 			w.firstInstall(w.fixedRelease())
+			outside := snapshotWith(true, w.tmp, w.cwd)
 			w.rootRun(w.env(), "uninstall").outcome(t, "uninstalled")
-			w.sameAs(w.withoutLock(s0), w.withoutLock(w.snap()), "after uninstall the home differs from before the install")
+			w.sameAs(outside, snapshotWith(true, w.tmp, w.cwd), "the uninstall wrote into its TMPDIR or working directory")
+			w.sameButLock(s0, w.snap(), "after uninstall the home differs from before the install")
 		})
 	}
 }
@@ -92,7 +94,7 @@ func TestUninstallLeavesAndReportsAnInstalledFileThatWasChanged(t *testing.T) {
 // directory for its own whole.
 //
 //mingos:tier 2
-func TestUninstallRemovesADirectoryItCreatedOnlyWhenEmpty(t *testing.T) {
+func TestUninstallKeepsADirectoryItCreatedWhenSomethingElseIsInIt(t *testing.T) {
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
@@ -142,7 +144,7 @@ func TestEveryPresetUninstallPrefixConvergesWithTheReleaseInstaller(t *testing.T
 				}
 			}
 			w.run(installerIn(src), w.env(), "uninstall").outcome(t, "uninstalled")
-			w.sameAs(w.withoutLock(s0), w.withoutLock(w.snap()), "an interrupted uninstall, run again, left the home different")
+			w.sameButLock(s0, w.snap(), "an interrupted uninstall, run again, left the home different")
 		})
 	}
 	// [裁] 2026-12-16 ③: killed between removing the record and removing the
@@ -174,13 +176,13 @@ func TestUninstallWithNothingInstalledIsAlreadyDone(t *testing.T) {
 	src := copyRelease(t, rel)
 	before := w.snap()
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
-	w.sameAs(w.withoutLock(before), w.withoutLock(w.snap()), "uninstalling nothing wrote")
+	w.sameButLock(before, w.snap(), "uninstalling nothing wrote")
 
 	w.firstInstall(src)
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "uninstalled")
 	before = w.snap()
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
-	w.sameAs(w.withoutLock(before), w.withoutLock(w.snap()), "uninstalling twice wrote the second time")
+	w.sameButLock(before, w.snap(), "uninstalling twice wrote the second time")
 }
 
 // Intent 测什么「卸掉只删它自己装的东西」:「来源已不在时输出写明复原要先重编」; 怎么做「能从发布目录重装复原，

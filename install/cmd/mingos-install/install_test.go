@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/receipt"
 	"github.com/mingosx/mingos/root/contract"
 )
@@ -253,11 +254,18 @@ func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheFirstInstall(t 
 	src := copyRelease(t, rel)
 	before := w.snap()
 	obj := w.run(installerIn(src), w.env(), "install").errorObject(t, "no_source")
-	want := filepath.Join(w.fixedRelease(), relName(installerProg)) + " install --from " + w.fixedRelease()
-	if h := str(t, obj, "hint"); !strings.Contains(h, want) {
-		t.Errorf("hint %q; want it to hold the first install command %q", h, want)
+	// The command, its parts in order; quoting of the paths is left open.
+	h := str(t, obj, "hint")
+	at := 0
+	for _, part := range []string{filepath.Join(w.fixedRelease(), relName(installerProg)), "install", "--from", w.fixedRelease()} {
+		i := strings.Index(h[at:], part)
+		if i < 0 {
+			t.Errorf("hint %q; want the first install command %s install --from %s", h, filepath.Join(w.fixedRelease(), relName(installerProg)), w.fixedRelease())
+			break
+		}
+		at += i + len(part)
 	}
-	w.sameAs(w.withoutLock(before), w.withoutLock(w.snap()), "an install refused for want of a source wrote")
+	w.sameButLock(before, w.snap(), "an install refused for want of a source wrote")
 }
 
 // Intent 测什么「同一版再装一次，什么都不动、报本已达成」:「退 0、四样文件的身份与修改时间都不变」; 怎么做
@@ -265,7 +273,8 @@ func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheFirstInstall(t 
 // Oracle: the outcome already_installed, and the whole home — the four
 // files with it — with TMPDIR and the working directory unchanged in
 // identity, time and content, directory times included, so a file written
-// and removed again shows (the lock file is the one entry left out). Both ways in: the release's installer with
+// and removed again shows (the lock file, and directories made for it by
+// this run, are left out). Both ways in: the release's installer with
 // --from, and the installed root without it.
 //
 //mingos:tier 2
@@ -285,7 +294,7 @@ func TestInstallingTheSameVersionAgainTouchesNothing(t *testing.T) {
 			w := w.with(t)
 			before := w.snapStrict()
 			run().outcome(t, "already_installed")
-			w.sameAs(w.withoutLock(before), w.withoutLock(w.snapStrict()), "installing the installed version again changed files")
+			w.sameButLock(before, w.snapStrict(), "installing the installed version again changed files")
 		})
 	}
 }
@@ -314,10 +323,14 @@ func TestDryRunListsThePathsItWouldWriteAndWritesNothing(t *testing.T) {
 		w.sameAs(strict, w.snapStrict(), "install --dry-run wrote")
 		writes := field[[]string](t, obj, "writes")
 		w.firstInstall(src)
+		temporary := map[string]bool{layout.TempName(w.receiptPath()): true}
+		for _, p := range w.installed() {
+			temporary[layout.TempName(p)] = true
+		}
 		for _, p := range writes {
 			if !strings.HasPrefix(p, w.home+string(filepath.Separator)) {
 				t.Errorf("--dry-run lists %s, outside the home", p)
-			} else if !exists(p) {
+			} else if !exists(p) && !temporary[p] {
 				t.Errorf("--dry-run listed %s, which the install did not write", p)
 			}
 		}
@@ -363,10 +376,10 @@ func TestAReadOnlyReleaseDirectoryInstallsAndIsLeftUnwritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(src, 0o755) })
-	before := snapshot(src)
+	before := snapshotWith(true, src)
 	w.firstInstall(src)
 	w.hasVersion(rel)
-	w.sameAs(before, snapshot(src), "the install wrote into the release directory")
+	w.sameAs(before, snapshotWith(true, src), "the install wrote into the release directory")
 }
 
 // Intent 测什么「它守命令接口的那套规矩」:「经根转交时转交层数与约定版本两个变量被读出并不传给它起的子进程，直

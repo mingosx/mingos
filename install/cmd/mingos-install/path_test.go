@@ -88,28 +88,42 @@ func TestOnPathIsJudgedByTheDirectoryItselfAndShellFilesAreLeftAlone(t *testing.
 // Intent 测什么「PATH 更前面有别的 `mingos` 抢在前头时如实报出」:「报出那一个的路径，退 0」.
 // Oracle: an executable mingos in a directory placed before the programs
 // directory on PATH; shadowed_by is its path. Control in the same test: the
-// same directory after the programs directory shadows nothing.
+// same directory after the programs directory shadows nothing; nor does
+// it as the working directory behind a "." or an empty PATH entry
+// (开发标准「2.5」).
 //
 //mingos:tier 2
 func TestAMingosEarlierOnPathIsReported(t *testing.T) {
 	rel := built(t, "A")
-	for _, before := range []bool{true, false} {
+	type row struct {
+		name, path string
+		dir        string // working directory; "" for the world's
+		want       string
+	}
+	for _, mk := range []func(w *world, early string) row{
+		func(w *world, early string) row {
+			return row{"earlier", early + ":" + w.bin() + ":/usr/bin:/bin", "", filepath.Join(early, "mingos")}
+		},
+		func(w *world, early string) row {
+			return row{"later", w.bin() + ":" + early + ":/usr/bin:/bin", "", ""}
+		},
+		// 开发标准「2.5」: "." and an empty entry are not the working directory,
+		// even when it holds a mingos.
+		func(w *world, early string) row { return row{". first", ".:" + w.bin() + ":/usr/bin:/bin", early, ""} },
+		func(w *world, early string) row {
+			return row{"empty entry first", ":" + w.bin() + ":/usr/bin:/bin", early, ""}
+		},
+	} {
 		w := newWorld(t)
 		early := filepath.Join(w.aux, "early")
 		w.writeFile(filepath.Join(early, "mingos"), "#!/bin/sh\necho an earlier mingos\n", 0o755)
-		path := early + ":" + w.bin() + ":/usr/bin:/bin"
-		if !before {
-			path = w.bin() + ":" + early + ":/usr/bin:/bin"
-		}
+		r := mk(w, early)
+		path, want := r.path, r.want
 		src := copyRelease(t, rel)
-		obj := w.run(installerIn(src), w.withPath(path), "install", "--from", src).outcome(t, "installed")
+		obj := w.runWith(runOpts{dir: r.dir}, installerIn(src), w.withPath(path), "install", "--from", src).outcome(t, "installed")
 		var got string
 		if raw, ok := obj["shadowed_by"]; ok && string(raw) != "null" {
 			got = str(t, obj, "shadowed_by")
-		}
-		want := ""
-		if before {
-			want = filepath.Join(early, "mingos")
 		}
 		if got != want {
 			t.Errorf("PATH=%s: shadowed_by %q; want %q", path, got, want)
