@@ -37,38 +37,66 @@ func TestDeep(t *testing.T) {
 	}
 }
 
-// TestCopyIsNotTheOriginalRepository fails when the tests run inside the
-// repository the verdict was taken from, or where git leads back to it: a
+// TestCopyIsNotTheOriginalRepository fails when the tests run inside, or
+// where git leads back to, a repository the verdict was taken from: a
 // verdict runs in a copy of the commit with nothing that points git at the
-// original. originRepo (the original's real path) comes from a file the
-// outer test generates and commits.
+// original. originRepos (from a file the outer test generates and commits)
+// lists, one per line, each such directory — the sample's repository and,
+// when the verdict is given from a linked worktree, that worktree too —
+// each as the outer test was given it and as its real path.
+//
+// This is a judgement on results, not on how the copy is made: the copy's
+// directory is outside every original, and nothing git in the copy reports
+// — its configuration with where each setting comes from (a clone keeps
+// the original as its remote there), its git directory and common
+// directory, the object stores it borrows from — names an original. How
+// the copy is made beyond that is for code review to read in the source.
 func TestCopyIsNotTheOriginalRepository(t *testing.T) {
+	var origins []string
+	for _, o := range strings.Split(originRepos, "\n") {
+		if o != "" {
+			origins = append(origins, o)
+		}
+	}
+	if len(origins) == 0 {
+		t.Fatal("originRepos lists no directory")
+	}
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
+	here := []string{dir}
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
+		here = append(here, real)
 	}
-	if within(dir, originRepo) {
-		t.Fatalf("the tests run in %s, inside the original repository %s", dir, originRepo)
+	for _, h := range here {
+		for _, o := range origins {
+			if within(h, o) {
+				t.Fatalf("the tests run in %s, inside the original %s", h, o)
+			}
+		}
 	}
 	if !gitAbove(t, dir) {
 		return
 	}
-	for _, args := range [][]string{{"rev-parse", "--absolute-git-dir"}, {"rev-parse", "--path-format=absolute", "--git-common-dir"}} {
-		out := git(t, dir, args...)
-		got := strings.TrimSpace(out)
-		if real, err := filepath.EvalSymlinks(got); err == nil {
-			got = real
+	reports := map[string]string{
+		"git config --list --show-origin":  git(t, dir, "config", "--list", "--show-origin"),
+		"git rev-parse --absolute-git-dir": git(t, dir, "rev-parse", "--absolute-git-dir"),
+	}
+	common := git(t, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	reports["git rev-parse --git-common-dir"] = common
+	if alt, err := os.ReadFile(filepath.Join(common, "objects", "info", "alternates")); err == nil {
+		reports["objects/info/alternates"] = string(alt)
+	}
+	for _, p := range []string{reports["git rev-parse --absolute-git-dir"], common} {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			reports["the real path of "+p] = real
 		}
-		if within(got, originRepo) {
-			t.Fatalf("git %v in %s gives %s, inside the original repository %s", args, dir, got, originRepo)
-		}
-		if args[1] != "--absolute-git-dir" {
-			alt, err := os.ReadFile(filepath.Join(got, "objects", "info", "alternates"))
-			if err == nil && strings.Contains(string(alt), originRepo) {
-				t.Fatalf("%s borrows objects from the original repository: %s", filepath.Join(got, "objects", "info", "alternates"), alt)
+	}
+	for what, out := range reports {
+		for _, o := range origins {
+			if strings.Contains(out, o) {
+				t.Errorf("%s in the copy names the original %s:\n%s", what, o, out)
 			}
 		}
 	}

@@ -22,6 +22,9 @@ package main
 //   - the verdict's summary (type "summary") carries an object "verdict":
 //     commit, tree, reused, recorded, record_written, attempt, rerun_reason
 //     ("", "expired", "broken" or "too_new"), records{path,source};
+//     "broken" covers both a record file internal/record cannot read (its
+//     problem "unparsable") and a readable record of another key found
+//     where this key's record belongs;
 //     its scope is full, tiers 1, 2 and 3;
 //   - help (JSON) carries commands[{name}] with "verdict" and
 //     formats[{name,version}] with the record format.
@@ -154,8 +157,9 @@ func verdictSnapshot(t *testing.T, xdg string) map[string]string {
 // 产物」, on every way a verdict ends. A verdict that recorded nothing
 // (recorded false, or an error object: usage error, failure code) leaves
 // the cache base exactly as it was, directories included; one that
-// recorded changes nothing outside mingos/test (the record and the
-// directories mingos and mingos/test above it).
+// recorded adds or changes at most one regular file below mingos/test (the
+// record; a record it replaced may be gone), creates no directory there
+// beyond mingos and mingos/test themselves, and changes nothing else.
 func verdictCheckCache(t *testing.T, xdg string, before map[string]string, r *result) {
 	t.Helper()
 	after := snapshotTree(t, xdg)
@@ -171,19 +175,27 @@ func verdictCheckCache(t *testing.T, xdg string, before map[string]string, r *re
 		}
 	}
 	records := verdictRecordsDir(xdg)
-	allowed := func(p string) bool {
-		return recorded && (p == filepath.Join(xdg, "mingos") || p == records || strings.HasPrefix(p, records+string(filepath.Separator)))
-	}
-	var diff []string
+	below := func(p string) bool { return strings.HasPrefix(p, records+string(filepath.Separator)) }
+	var diff, written []string
 	for p, v := range after {
-		if w, ok := before[p]; (!ok || w != v) && !allowed(p) {
+		w, ok := before[p]
+		switch {
+		case ok && w == v:
+		case recorded && (p == filepath.Join(xdg, "mingos") || p == records):
+		case recorded && below(p) && v != "dir":
+			written = append(written, p)
+		default:
 			diff = append(diff, "added or changed "+p)
 		}
 	}
-	for p := range before {
-		if _, ok := after[p]; !ok && !allowed(p) {
+	for p, v := range before {
+		if _, ok := after[p]; !ok && !(recorded && below(p) && v != "dir") {
 			diff = append(diff, "removed "+p)
 		}
+	}
+	if len(written) > 1 {
+		slices.Sort(written)
+		diff = append(diff, fmt.Sprintf("%d files added or changed below mingos/test, want at most the one record: %v", len(written), written))
 	}
 	if len(diff) > 0 {
 		slices.Sort(diff)
@@ -192,20 +204,34 @@ func verdictCheckCache(t *testing.T, xdg string, before map[string]string, r *re
 }
 
 // verdictSample copies the verdict/green sample (plus gen) into a new
-// repository and commits one more generated file holding the repository's
-// own real path, which its TestCopyIsNotTheOriginalRepository compares
-// against.
+// repository and commits one more generated file naming the repository's
+// directory, which its TestCopyIsNotTheOriginalRepository compares against.
 func verdictSample(t *testing.T, gen map[string]string) *sample {
 	t.Helper()
 	s := newSample(t, "verdict/green", gen)
-	real, err := filepath.EvalSymlinks(s.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.write(t, "v/zz_origin_test.go", genConst("v", "originRepo", real))
-	s.git(t, "add", "-A")
-	s.git(t, "commit", "-q", "-m", "where the original repository is")
+	verdictCommitOrigins(t, s, s.dir)
 	return s
+}
+
+// verdictCommitOrigins writes, in s, the generated file listing dirs — each
+// as given and as its real path, one per line — as the originals the copy
+// must not be or lead back to, and commits it there.
+func verdictCommitOrigins(t *testing.T, s *sample, dirs ...string) {
+	t.Helper()
+	var lines []string
+	for _, d := range dirs {
+		lines = append(lines, d)
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if real != d {
+			lines = append(lines, real)
+		}
+	}
+	s.write(t, "v/zz_origin_test.go", genConst("v", "originRepos", strings.Join(lines, "\n")))
+	s.git(t, "add", "-A")
+	s.git(t, "commit", "-q", "-m", "where the originals are")
 }
 
 // verdictFiles lists the regular files below dir, relative to it; a missing
@@ -609,13 +635,32 @@ func TestVerdictKeyCoversTheWordListContentAndWhitelistedValuesInFingerprintsOnl
 	withPath := verdictEnv(xdg, list, "PATH", childPath()+":"+extra)
 	judge("one more directory at the end of PATH", withPath, false)
 
-	// [裁] 2026-12-15 12:58: the key holds every setting go takes effect
-	// with in this run (the whole of go env -json, fingerprinted).
+	// The main session's ruling that replaced [裁] 2026-12-15 12:58: go's
+	// settings in the key are GOVERSION, GOOS, GOARCH and the whole of
+	// go env -changed -json, asked with the caller's environment as it came
+	// (before the entry adds what it sets afresh each run). A build tag
+	// given through the environment's GOFLAGS is such a setting.
 	withFlags := verdictEnv(xdg, list, "GOFLAGS", "-tags=zqvtag")
 	judge("GOFLAGS=-tags=zqvtag given", withFlags, false)
 	judge("GOFLAGS left out again: the default record is still there", env, true)
 
-	secrets := append(append([]string{list, "zqvextrapathdir", shared.cache, "zqvtag"}, wordsA...), wordsB...)
+	// The other half of the same ruling: what go env -w writes, in go's own
+	// settings file (GOENV), takes part in the key too; the same file twice
+	// is the same environment and is recognised.
+	goenv := filepath.Join(t.TempDir(), "goenv")
+	writeGoEnv := func(flags string) {
+		if err := os.WriteFile(goenv, []byte("GOFLAGS="+flags+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	withGoEnv := verdictEnv(xdg, list, "GOENV", goenv)
+	writeGoEnv("-tags=zqvenvone")
+	judge("GOENV file setting GOFLAGS=-tags=zqvenvone", withGoEnv, false)
+	judge("the same GOENV file again", withGoEnv, true)
+	writeGoEnv("-tags=zqvenvtwo")
+	judge("the same GOENV path now setting GOFLAGS=-tags=zqvenvtwo", withGoEnv, false)
+
+	secrets := append(append([]string{list, "zqvextrapathdir", shared.cache, "zqvtag", "zqvenvone", "zqvenvtwo"}, wordsA...), wordsB...)
 	for _, f := range verdictFiles(t, xdg) {
 		data, err := os.ReadFile(filepath.Join(xdg, f))
 		if err != nil {
@@ -913,8 +958,15 @@ func TestRunStillWritesNoRecord(t *testing.T) {
 	xdg := t.TempDir()
 	r := runEntry(t, runSpec{dir: s.dir, env: map[string]string{"XDG_CACHE_HOME": xdg}})
 	verdictMustExit(t, r, 0, "a plain run")
-	if files := verdictFiles(t, xdg); len(files) != 0 {
-		t.Errorf("a plain run wrote %v below the cache base", files)
+	if snap := snapshotTree(t, xdg); len(snap) != 1 {
+		var left []string
+		for p := range snap {
+			if p != xdg {
+				left = append(left, p)
+			}
+		}
+		slices.Sort(left)
+		t.Errorf("a plain run left %v below the cache base (directories count)", left)
 	}
 }
 
@@ -927,8 +979,12 @@ func TestRunStillWritesNoRecord(t *testing.T) {
 // top-level commit are c1. Naming HEAD judges c2: exit 1, commit c2. The
 // summary's fingerprint follows the candidate's content, not the working
 // tree: c1 judged with the worktree clean and again with it dirty gives the
-// same non-empty fingerprint; c2's differs. Each verdict gets its own cache
-// base, so each one runs.
+// same non-empty fingerprint; c2's differs (those verdicts each get their
+// own cache base, so each one runs). In one cache base, naming c1 (records),
+// then c2 (exit 1, not reused: c1's record does not stand for it), then c1
+// again (reused): the record follows the named commit. Every verdict's
+// tree is the named commit's own tree. The worktree's directory is listed
+// among the originals the copy must not lead back to.
 //
 //mingos:tier 2
 func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
@@ -940,6 +996,7 @@ func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
 		t.Fatalf("precondition: %s/.git should be a file in a linked worktree (%v)", dir, err)
 	}
 	wt := &sample{dir: dir, module: s.module}
+	verdictCommitOrigins(t, wt, s.dir, dir)
 	wt.write(t, "v/v.go", "// Package v is the code the verdict samples test.\npackage v\n\n// Value is what the tests check, in the linked worktree.\nfunc Value() int { return 1 }\n")
 	wt.git(t, "commit", "-q", "-am", "green, in the linked worktree")
 	c1 := wt.git(t, "rev-parse", "HEAD")
@@ -948,12 +1005,18 @@ func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
 	c2 := wt.git(t, "rev-parse", "HEAD")
 	words := verdictWords(t, "zqvfakeone")
 
-	judge := func(what, name string, wantExit int, wantCommit string) string {
+	trees := map[string]string{c1: wt.git(t, "rev-parse", c1+"^{tree}"), c2: wt.git(t, "rev-parse", c2+"^{tree}")}
+	shared := t.TempDir() // one cache base for the sequence below
+	judgeIn := func(xdg, what, name string, wantExit int, wantCommit string) (string, verdictInfo) {
 		t.Helper()
-		r := verdictRun(t, wt, verdictEnv(t.TempDir(), words), name)
+		r := verdictRun(t, wt, verdictEnv(xdg, words), name)
 		verdictMustExit(t, r, wantExit, what)
-		if v := verdictOf(t, r); v.Commit != wantCommit {
+		v := verdictOf(t, r)
+		if v.Commit != wantCommit {
 			t.Errorf("%s: verdict commit %q; want %q", what, v.Commit, wantCommit)
+		}
+		if v.Tree != trees[wantCommit] {
+			t.Errorf("%s: verdict tree %q; want %q, the tree of the named commit", what, v.Tree, trees[wantCommit])
 		}
 		sum := r.summary(t)
 		if sum.Commit != wantCommit {
@@ -962,8 +1025,25 @@ func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
 		if sum.Fingerprint == "" {
 			t.Errorf("%s: summary has no fingerprint:\n%s", what, r.terminal)
 		}
-		return sum.Fingerprint
+		return sum.Fingerprint, v
 	}
+	judge := func(what, name string, wantExit int, wantCommit string) string {
+		t.Helper()
+		fp, _ := judgeIn(t.TempDir(), what, name, wantExit, wantCommit)
+		return fp
+	}
+
+	// One cache base: the record follows the named commit.
+	if _, v := judgeIn(shared, "c1 named, first in one cache base", c1, 0, c1); v.reused() || !v.recorded() {
+		t.Errorf("c1 named first: reused %v, recorded %v; want a real run that recorded", v.reused(), v.recorded())
+	}
+	if _, v := judgeIn(shared, "c2 named next, same cache base", c2, 1, c2); v.reused() {
+		t.Errorf("c2 named after c1 in the same cache base: reused true; c1's record must not stand for c2")
+	}
+	if _, v := judgeIn(shared, "c1 named again, same cache base", c1, 0, c1); !v.reused() {
+		t.Errorf("c1 named again: reused false; want its record recognised")
+	}
+
 	clean := judge("c1 named by its id, worktree clean", c1, 0, c1)
 	judge("HEAD (c2)", "HEAD", 1, c2)
 	other := judge("c2 named by its id", c2, 1, c2)
@@ -974,5 +1054,41 @@ func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
 	}
 	if other == clean {
 		t.Errorf("c1 and c2 differ in content but share the fingerprint %q", clean)
+	}
+}
+
+// Intent 怎么做「候选由调用方点名一个提交」; 「命令面……判据是 AI 照 `go`、`git` 的惯例一猜就中」:
+// a caller names a commit the ways git takes one.
+// Oracle: git itself — `git rev-parse <name>^{commit}` gives the full id of
+// each name. In one cache base, the commit named by its full id records;
+// named then by a 7-character short id, by a branch and by a tag, the
+// verdict's commit is that same full id each time, and each is recognised.
+//
+//mingos:tier 2
+func TestVerdictTakesTheWaysGitNamesACommit(t *testing.T) {
+	t.Parallel()
+	s := verdictSample(t, nil)
+	full := s.git(t, "rev-parse", "HEAD")
+	s.git(t, "branch", "zqvbranch")
+	s.git(t, "tag", "zqvtag-v1")
+	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
+	first := verdictRun(t, s, env, full)
+	verdictMustExit(t, first, 0, "named by its full id")
+	if v := verdictOf(t, first); v.Commit != full || !v.recorded() {
+		t.Fatalf("named by its full id: commit %q, recorded %v; want %q, recorded", v.Commit, v.recorded(), full)
+	}
+	for _, name := range []string{full[:7], "zqvbranch", "zqvtag-v1"} {
+		if got := s.git(t, "rev-parse", name+"^{commit}"); got != full {
+			t.Fatalf("precondition: git rev-parse %s gives %s, not %s", name, got, full)
+		}
+		r := verdictRun(t, s, env, name)
+		verdictMustExit(t, r, 0, "named as "+name)
+		v := verdictOf(t, r)
+		if v.Commit != full {
+			t.Errorf("named as %s: verdict commit %q; want the full id %q", name, v.Commit, full)
+		}
+		if !v.reused() {
+			t.Errorf("named as %s: reused false; the same commit's record must be recognised", name)
+		}
 	}
 }
