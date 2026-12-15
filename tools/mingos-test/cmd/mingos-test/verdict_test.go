@@ -487,7 +487,9 @@ func verdictMustRefuse(t *testing.T, r *result, xdg, want, what string) {
 // commit whose working tree fixes it is refused the same way. An ignored
 // file in the working tree — a test that always fails, kept out by the
 // committed .gitignore — leaves the tree clean: the verdict runs on the
-// commit alone and exits 0.
+// commit alone and exits 0. And the other way round: a commit whose test
+// reads a fixture the commit lacks, with that fixture (ignored) in the
+// working tree, exits 1 and records nothing (review r5 L4).
 //
 //mingos:tier 2
 func TestVerdictRefusesAWorkingTreeThatIsNotClean(t *testing.T) {
@@ -522,6 +524,24 @@ func TestVerdictRefusesAWorkingTreeThatIsNotClean(t *testing.T) {
 		}
 		xdg := t.TempDir()
 		verdictMustRefuse(t, verdictRun(t, s, verdictEnv(xdg, words), "HEAD"), xdg, "dirty_worktree", row.name)
+	}
+
+	// The other direction: the commit fails by itself (its test reads a
+	// fixture the commit lacks); the fixture, kept out by .gitignore, lies
+	// in the working tree, which still counts as clean. Only the commit
+	// counts: exit 1, no record.
+	fixtureTest := "package v\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n// TestReadsItsFixture needs fixture.txt next to it.\nfunc TestReadsItsFixture(t *testing.T) {\n\tif _, err := os.ReadFile(\"fixture.txt\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+	fx := verdictSample(t, map[string]string{".gitignore": "v/fixture.txt\n", "v/zz_fixture_test.go": fixtureTest})
+	fx.write(t, "v/fixture.txt", "only in the working tree\n")
+	if out := fx.git(t, "status", "--porcelain"); out != "" {
+		t.Fatalf("precondition: the ignored fixture should leave git status --porcelain empty; got %q", out)
+	}
+	fxCache := t.TempDir()
+	fr := verdictRun(t, fx, verdictEnv(fxCache, words), "HEAD")
+	verdictMustExit(t, fr, 1, "the commit lacks the fixture an ignored file in the working tree supplies")
+	fr.summary(t).mustOutcomeIn(t, fx.pkg("v"), "TestReadsItsFixture", "fail")
+	if recs := verdictRecords(t, fxCache); len(recs) != 0 {
+		t.Errorf("ignored fixture: records %v; want none", recs)
 	}
 
 	s := verdictSample(t, map[string]string{".gitignore": "v/zz_ignored_test.go\n"})
@@ -1311,16 +1331,17 @@ func TestVerdictDoesNotJudgeACopyThatGitArchiveChanged(t *testing.T) {
 	}
 }
 
-// Added after code review r1 (mutation M10 left green). Intent 他要什么「过了就落一张
-// 通过记录」; dev standard 3.2「失败绝不退 0」, 1.3 (a failure is seen).
-// Oracle: XDG_CACHE_HOME names a regular file, so <cache base>/mingos/test
-// cannot be made and no record can be written. The commit is all green;
-// a verdict that could not leave its record has not done what it promises:
-// not exit 0, and recorded is not true. The file is left as it was (the
-// cache-base comparison of verdictRun).
+// Added after code review r1. Intent 他要什么「过了就落一张通过记录」; dev standard
+// 3.2「失败绝不退 0」, 1.4 (a probe that fails is loud, not "no record").
+// Oracle: XDG_CACHE_HOME names a regular file, so the records directory
+// cannot even be looked into: the look-up fails before any test runs (this
+// is what it covers — a record that cannot be written after a green run,
+// and reading it back, are left to code review, as the tester ruled). The
+// commit is all green; such a verdict is not exit 0, recorded is not true,
+// and the file is left as it was (the cache-base comparison of verdictRun).
 //
 //mingos:tier 2
-func TestVerdictThatCannotWriteItsRecordIsNotAPass(t *testing.T) {
+func TestVerdictWhoseRecordsCannotBeLookedUpIsNotAPass(t *testing.T) {
 	t.Parallel()
 	s := verdictSample(t, nil)
 	xdg := filepath.Join(t.TempDir(), "a-file")
@@ -1346,19 +1367,25 @@ func TestVerdictThatCannotWriteItsRecordIsNotAPass(t *testing.T) {
 // written; a broken pipe stays the exception).
 // Oracle: the verdict is reused (a first verdict recorded), so all it has to
 // do is write its readings; with stdout opened read-only every write fails
-// with EBADF, and the verdict must end with a registered failure code (3–125,
-// in the code table), not 0. Control: the same reuse to a writable file
+// with EBADF — the first line already — and the verdict must end with a
+// registered failure code (3–125, in the code table), not 0. What this
+// covers is "no write gets through"; a summary that alone fails to be
+// written after the first line went out is left to code review. Each run
+// is checked like every other: the fake home, the sample tree and TMPDIR
+// are left as they were. Control: the same reuse to a writable file
 // exits 0.
 //
 //mingos:tier 2
-func TestReusedVerdictThatCannotWriteItsReadingsDoesNotExitZero(t *testing.T) {
+func TestReusedVerdictThatCannotWriteAnyOutputDoesNotExitZero(t *testing.T) {
 	t.Parallel()
 	s := verdictSample(t, nil)
 	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
 	verdictMustExit(t, verdictRun(t, s, env, "HEAD"), 0, "the verdict that records")
 	runTo := func(f *os.File) int {
 		t.Helper()
-		cmd, _ := startEntry(t, runSpec{dir: s.dir, args: []string{"verdict", "HEAD"}, env: env}, t.TempDir())
+		home := t.TempDir()
+		cmd, full := startEntry(t, runSpec{dir: s.dir, args: []string{"verdict", "HEAD"}, env: env}, home)
+		before := snapshotTree(t, s.dir)
 		cmd.Stdout = f
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
@@ -1379,6 +1406,7 @@ func TestReusedVerdictThatCannotWriteItsReadingsDoesNotExitZero(t *testing.T) {
 		if signaled {
 			t.Fatalf("verdict was killed by %v", sig)
 		}
+		assertLeftNothing(t, full, home, s.dir, before)
 		return code
 	}
 	p := filepath.Join(t.TempDir(), "out")
@@ -1403,52 +1431,143 @@ func TestReusedVerdictThatCannotWriteItsReadingsDoesNotExitZero(t *testing.T) {
 	}
 }
 
-// The main session's ruling: the entry's identity takes part in the key — the
-// program that judges is read by its content (code review r1 高-2: an entry
-// built from other code judged a commit and its record was reused by the
-// usual entry). Test standard 5.2「键盖住……命令、环境与工具链」.
-// Oracle: the harness's entry A judges a green commit and records. Entry B,
-// built from the same source with another build id (so its bytes differ),
-// judges the same commit in the same cache base: not reused. A again: its
-// own record is recognised.
+// verdictCopySource copies what building the entry needs from this module —
+// go.mod, shared/ and tools/, without any .git (file or directory) and
+// without testdata — into a new directory and returns it.
+func verdictCopySource(t *testing.T) string {
+	t.Helper()
+	src := projectRoot(t)
+	dst := filepath.Join(t.TempDir(), "src")
+	copyFile := func(from, to string) {
+		data, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile(filepath.Join(src, "go.mod"), filepath.Join(dst, "go.mod"))
+	for _, top := range []string{"shared", "tools"} {
+		err := filepath.WalkDir(filepath.Join(src, top), func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.Name() == ".git" || (d.IsDir() && d.Name() == "testdata") {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Type().IsRegular() {
+				rel, _ := filepath.Rel(src, p)
+				copyFile(p, filepath.Join(dst, rel))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("copying %s: %v", top, err)
+		}
+	}
+	return dst
+}
+
+// verdictBuildEntry builds the entry from src to out, with the same
+// settings every time.
+func verdictBuildEntry(t *testing.T, src, out string) []byte {
+	t.Helper()
+	cmd := exec.Command(goBin(), "build", "-trimpath", "-buildvcs=false", "-ldflags=-s", "-o", out, "./tools/mingos-test/cmd/mingos-test")
+	cmd.Dir = src
+	cmd.Env = []string{"PATH=" + childPath(), "GOCACHE=" + shared.cache, "GOTOOLCHAIN=local", "GOPROXY=off", "TMPDIR=" + t.TempDir()}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building the entry from %s: %v\n%s", src, err, out)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// verdictBuildInfo is what go version -m reports about a program.
+func verdictBuildInfo(t *testing.T, bin string) string {
+	t.Helper()
+	cmd := exec.Command(goBin(), "version", "-m", bin)
+	cmd.Env = []string{"PATH=" + childPath(), "GOCACHE=" + shared.cache, "GOTOOLCHAIN=local", "HOME=" + t.TempDir()}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go version -m %s: %v", bin, err)
+	}
+	return string(out)
+}
+
+// The main session's ruling [裁] 14:15: the entry's identity takes part in the
+// key, read from its content (code review r1 高-2: an entry built from other
+// code judged a commit and the usual entry reused its record; review r5 M1:
+// a key holding the entry's path or its build information cannot tell two
+// such entries apart). Test standard 5.2「键盖住……命令、环境与工具链」.
+// Oracle: two copies of this module's source (go.mod, shared/, tools/; no
+// .git), B differing from A in one string the program uses at run time
+// (help's summary); both built with the same settings (-trimpath
+// -buildvcs=false, the same ldflags) to the same path. The test first
+// checks the two programs differ in bytes and go version -m reports the
+// same build information for both. A at that path judges a green commit and
+// records; B rebuilt over the same path judges the same commit in the same
+// cache base: not reused. A rebuilt over it again (the same bytes as
+// before): its record is recognised.
 //
 //mingos:tier 2
 func TestVerdictKeyCoversTheEntryProgramItself(t *testing.T) {
 	t.Parallel()
-	a := entryBin(t)
-	b := filepath.Join(t.TempDir(), "mingos-test-b")
-	cmd := exec.Command(goBin(), "build", "-buildvcs=false", "-ldflags=-buildid=zqventry", "-o", b, "./tools/mingos-test/cmd/mingos-test")
-	cmd.Dir = projectRoot(t)
-	cmd.Env = []string{"PATH=" + childPath(), "GOCACHE=" + shared.cache, "GOTOOLCHAIN=local", "GOPROXY=off", "TMPDIR=" + t.TempDir()}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building entry B: %v\n%s", err, out)
-	}
-	da, err := os.ReadFile(a)
+	entryBin(t) // sets up the shared build cache the builds below use
+	srcA := verdictCopySource(t)
+	srcB := verdictCopySource(t)
+	help := filepath.Join(srcB, "tools", "mingos-test", "internal", "command", "help.go")
+	data, err := os.ReadFile(help)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := os.ReadFile(b)
-	if err != nil {
+	const from = `Summary: "Runs the Go tests`
+	if !strings.Contains(string(data), from) {
+		t.Fatalf("precondition: %s holds no %q to change", help, from)
+	}
+	if err := os.WriteFile(help, []byte(strings.Replace(string(data), from, `Summary: "Runs (zqv) the Go tests`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if string(da) == string(db) {
-		t.Fatalf("precondition: entries A and B have the same bytes")
-	}
+	bin := filepath.Join(t.TempDir(), "bin", "mingos-test")
+	bytesA := verdictBuildEntry(t, srcA, bin)
+	infoA := verdictBuildInfo(t, bin)
+
 	s := verdictSample(t, nil)
 	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
-	first := verdictRunWith(t, "", s, env, nil, "HEAD")
+	first := verdictRunWith(t, bin, s, env, nil, "HEAD")
 	verdictMustExit(t, first, 0, "entry A")
 	if v := verdictOf(t, first); v.reused() || !v.recorded() {
 		t.Fatalf("entry A: reused %v, recorded %v; want a real run that recorded", v.reused(), v.recorded())
 	}
-	other := verdictRunWith(t, b, s, env, nil, "HEAD")
-	verdictMustExit(t, other, 0, "entry B")
-	if v := verdictOf(t, other); v.reused() {
-		t.Errorf("entry B reused the record entry A wrote; the program that judges must take part in the key")
+
+	bytesB := verdictBuildEntry(t, srcB, bin)
+	if string(bytesA) == string(bytesB) {
+		t.Fatalf("precondition: entries A and B have the same bytes")
 	}
-	again := verdictRunWith(t, "", s, env, nil, "HEAD")
-	verdictMustExit(t, again, 0, "entry A again")
-	if v := verdictOf(t, again); !v.reused() {
+	if infoB := verdictBuildInfo(t, bin); infoB != infoA {
+		t.Fatalf("precondition: go version -m differs between A and B, so they differ in more than their bytes:\nA:\n%s\nB:\n%s", infoA, infoB)
+	}
+	other := verdictRunWith(t, bin, s, env, nil, "HEAD")
+	verdictMustExit(t, other, 0, "entry B at the same path")
+	if v := verdictOf(t, other); v.reused() {
+		t.Errorf("entry B, at A's path with A's build settings, reused the record entry A wrote; the program that judges must take part in the key by its content")
+	}
+
+	if again := verdictBuildEntry(t, srcA, bin); string(again) != string(bytesA) {
+		t.Fatalf("precondition: rebuilding A did not give the same bytes")
+	}
+	back := verdictRunWith(t, bin, s, env, nil, "HEAD")
+	verdictMustExit(t, back, 0, "entry A again")
+	if v := verdictOf(t, back); !v.reused() {
 		t.Errorf("entry A again: reused false; want its own record recognised")
 	}
 }
