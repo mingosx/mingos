@@ -10,7 +10,13 @@ import (
 // Data returns the per-user data base directory: %LOCALAPPDATA%, and only
 // that — Windows takes no XDG variable. It must be an absolute path with a
 // drive or a UNC share; a drive-relative value such as C:rel is not.
-func Data(env Env) (Dir, error) {
+func Data(env Env) (Dir, error) { return localAppData(env) }
+
+// Cache returns the per-user cache base directory: %LOCALAPPDATA% too,
+// under the same rule.
+func Cache(env Env) (Dir, error) { return localAppData(env) }
+
+func localAppData(env Env) (Dir, error) {
 	switch {
 	case env.LocalAppData == "":
 		return Dir{}, fmt.Errorf("%w: %s", ErrUnset, VarLocalAppData)
@@ -18,12 +24,4 @@ func Data(env Env) (Dir, error) {
 		return Dir{}, fmt.Errorf("%w: %s=%q", ErrNotAbsolute, VarLocalAppData, env.LocalAppData)
 	}
 	return Dir{Path: filepath.Clean(env.LocalAppData), Source: VarLocalAppData}, nil
-}
-
-// Cache returns the per-user cache base directory: %LOCALAPPDATA%, and
-// only that; missing or not absolute is an error.
-//
-// Stub left by the tester: no logic yet.
-func Cache(env Env) (Dir, error) {
-	return Dir{}, nil
 }

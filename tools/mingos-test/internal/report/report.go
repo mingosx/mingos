@@ -76,6 +76,39 @@ type Summary struct {
 	SwitchedOff      []run.SwitchedOff `json:"switched_off"` // behind a switch whose variable was not given: not selected, not counted
 	Stopped          bool              `json:"stopped"`
 	RunnerOutput     string            `json:"runner_output,omitempty"`
+	// Verdict is there on a verdict's summary only.
+	Verdict *Verdict `json:"verdict,omitempty"`
+}
+
+// Verdict is what a verdict adds to the summary: which commit it judged
+// and what it did with the pass record.
+type Verdict struct {
+	Commit string `json:"commit"` // the named commit's full id
+	Tree   string `json:"tree"`   // its tree, which keys the record
+	// Reused: a record was recognised and no test ran. Recorded: this
+	// verdict wrote a record.
+	Reused   bool `json:"reused"`
+	Recorded bool `json:"recorded"`
+	// RecordWritten is when the record reused or written was written
+	// (RFC 3339); "" when there is none.
+	RecordWritten string `json:"record_written"`
+	// Attempt is which real run of this content this is (of the record
+	// reused, when reused): 1, or one more than an expired record's.
+	Attempt int `json:"attempt"`
+	// RerunReason says why a record of this key was not recognised: "",
+	// "expired", "broken" or "too_new".
+	RerunReason string `json:"rerun_reason"`
+	// RecordError says why the record of a passing verdict could not be
+	// written; "" otherwise.
+	RecordError string     `json:"record_error,omitempty"`
+	Records     RecordsDir `json:"records"`
+}
+
+// RecordsDir is where the records are and where that came from.
+type RecordsDir struct {
+	Path    string `json:"path"`
+	Source  string `json:"source"`            // the variable the cache base came from
+	Ignored string `json:"ignored,omitempty"` // a variable set but not used (a relative XDG_CACHE_HOME)
 }
 
 // Count fills Counts from Outcomes and returns the exit code the outcomes
@@ -114,8 +147,10 @@ func (s *Summary) Count() int {
 
 // Output is where results go: the machine form or the human rendering.
 type Output interface {
-	Help(command.HelpDoc)
-	Version(string)
+	// Help and Version return an error when stdout did not take the
+	// output; a reader gone away is not one (the command just ends).
+	Help(command.HelpDoc) error
+	Version(string) error
 	// Start and Progress return an error once nobody reads the output any more.
 	Start(Start) error
 	Progress(Progress) error

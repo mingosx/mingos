@@ -23,9 +23,11 @@ type versionLine struct {
 	Version string `json:"version"`
 }
 
-func (m *Machine) Help(h command.HelpDoc) { _ = m.read.Emit(h) }
-func (m *Machine) Version(v string)       { _ = m.read.Emit(versionLine{Type: "version", Version: v}) }
-func (m *Machine) Start(s Start) error    { return m.run.Emit(s) }
+func (m *Machine) Help(h command.HelpDoc) error { return m.read.Emit(h) }
+func (m *Machine) Version(v string) error {
+	return m.read.Emit(versionLine{Type: "version", Version: v})
+}
+func (m *Machine) Start(s Start) error { return m.run.Emit(s) }
 func (m *Machine) Progress(p Progress) error {
 	return m.run.Emit(p)
 }

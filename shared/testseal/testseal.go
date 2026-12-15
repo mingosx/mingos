@@ -43,7 +43,11 @@ type Runner interface{ Run() int }
 //   - MINGOS_FORBIDDEN_WORDS_FILE: the path of the word list the repository
 //     scan reads; its test stands behind a switch on this variable, and the
 //     list lives outside the public repository.
-var passThrough = []string{"PATH", "GOCACHE", "TMPDIR", "GOCOVERDIR", "MINGOS_FORBIDDEN_WORDS_FILE"}
+var passThrough = []string{"PATH", "GOCACHE", "TMPDIR", "GOCOVERDIR", WordsVar}
+
+// WordsVar names the variable holding the path of the private word list
+// (see passThrough).
+const WordsVar = "MINGOS_FORBIDDEN_WORDS_FILE"
 
 // Zone is the time zone every test process runs in.
 const Zone = "UTC"

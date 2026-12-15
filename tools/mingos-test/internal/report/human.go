@@ -61,9 +61,15 @@ func width(s string) int {
 	return n
 }
 
-func (h *Human) Help(d command.HelpDoc) { fmt.Fprint(h.Out, d.Text()) }
+func (h *Human) Help(d command.HelpDoc) error {
+	_, err := fmt.Fprint(h.Out, d.Text())
+	return err
+}
 
-func (h *Human) Version(v string) { fmt.Fprintf(h.Out, "%s %s\n", command.Name, v) }
+func (h *Human) Version(v string) error {
+	_, err := fmt.Fprintf(h.Out, "%s %s\n", command.Name, v)
+	return err
+}
 
 func (h *Human) Start(s Start) error {
 	h.total, h.seed = s.Selected, s.Seed
@@ -93,6 +99,9 @@ func (h *Human) Summary(s Summary) {
 		h.block(s)
 	}
 	fmt.Fprintf(h.Out, "范围        %s%s\n", scopeText(s.Scope), asides(s))
+	if s.Verdict != nil {
+		fmt.Fprintf(h.Out, "判决        %s\n", verdictText(*s.Verdict))
+	}
 	listed, shown := 0, ""
 	for _, o := range s.Outcomes {
 		if o.Outcome == run.Pass {
@@ -160,11 +169,40 @@ func (h *Human) Error(e *cli.Error) {
 	}
 }
 
+// verdictText says which commit was judged and what became of its record.
+func verdictText(v Verdict) string {
+	text := "提交 " + v.Commit
+	switch {
+	case v.Reused:
+		text += " · 认了 " + v.RecordWritten + " 写下的通过记录，没跑测试"
+	case v.Recorded:
+		text += fmt.Sprintf(" · 真跑第 %d 趟 · 已落通过记录", v.Attempt)
+	default:
+		text += fmt.Sprintf(" · 真跑第 %d 趟 · 没落记录", v.Attempt)
+	}
+	if why, ok := rerunReasons[v.RerunReason]; ok {
+		text += " · " + why
+	}
+	if v.RecordError != "" {
+		text += " · 记录写不进：" + v.RecordError
+	}
+	return text + " · 记录目录 " + v.Records.Path + "（取自 " + v.Records.Source + "）"
+}
+
+var rerunReasons = map[string]string{
+	"expired": "旧记录过了 7 天",
+	"broken":  "旧记录坏了，已丢弃",
+	"too_new": "旧记录是更新的格式写的，原样留着",
+}
+
 // replayArgs are the arguments that run this run again in the same order:
 // its seed, its scope and its time limit.
 func replayArgs(s Summary) []string {
 	args := []string{"--seed", strconv.FormatInt(s.Seed, 10)}
-	if s.Scope.Full {
+	if s.Verdict != nil {
+		args = append([]string{command.CommandVerdict}, args...)
+	}
+	if s.Scope.Full && s.Verdict == nil {
 		args = append(args, "--full")
 	}
 	if s.Timeout.Source == "--timeout" {
@@ -172,6 +210,9 @@ func replayArgs(s Summary) []string {
 	}
 	if len(s.Scope.Named) > 0 {
 		args = append(append(args, "--"), s.Scope.Named...)
+	}
+	if s.Verdict != nil {
+		args = append(args, "--", s.Verdict.Commit)
 	}
 	return args
 }
@@ -181,7 +222,7 @@ func scopeText(s run.Scope) string {
 	case len(s.Named) > 0:
 		return "点名 " + strings.Join(s.Named, " ")
 	case s.Full:
-		return "全部三档（--full）"
+		return "全部三档"
 	}
 	return "一、二档（默认）"
 }

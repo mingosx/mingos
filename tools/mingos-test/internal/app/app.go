@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/tools/mingos-test/internal/command"
 	"github.com/mingosx/mingos/tools/mingos-test/internal/discover"
@@ -40,6 +41,7 @@ type App struct {
 	Parallelism int
 	Now         func() time.Time
 	Out         report.Output
+	Cache       basedir.Env // the variables the cache base is derived from
 }
 
 // Error codes of a run that cannot start.
@@ -54,9 +56,9 @@ const (
 	codeRun         = "run_failed"
 )
 
-// Run performs the run and returns its exit code. ctx is cancelled when
-// the caller aborts; the run then stops at a safe point and Run still
-// reports and cleans up before returning.
+// Run performs the run, or the verdict, and returns its exit code. ctx is
+// cancelled when the caller aborts; the run then stops at a safe point and
+// Run still reports and cleans up before returning.
 func (a *App) Run(ctx context.Context) int {
 	start := a.Now()
 	tmp, err := os.MkdirTemp(a.TmpRoot, "mingos-test-")
@@ -64,25 +66,45 @@ func (a *App) Run(ctx context.Context) int {
 		return a.fail(ctx, cli.NewError(codeTmp, err.Error(), "", nil))
 	}
 	defer removeAll(tmp)
-
-	pre, err := a.prepare(ctx, tmp)
+	if a.Request.Verdict {
+		return a.verdict(ctx, tmp, start)
+	}
+	sum, code, err := a.test(ctx, tmp, start, trial{dir: a.Dir, scope: a.scope(),
+		read: func(ctx context.Context, root string) readings.Readings {
+			return readings.Read(ctx, readings.Git{Path: a.GitPath, Env: append(slices.Clone(a.Env), "GIT_OPTIONAL_LOCKS=0"), Dir: root})
+		}})
 	if err != nil {
 		return a.fail(ctx, err)
 	}
-	scope := a.scope()
-	sel := run.Select(pre.packages, scope, func(variable string) bool {
+	a.Out.Summary(sum)
+	return code
+}
+
+// trial is one pass over the tests of a module: the directory go is asked
+// about the module in, the scope, and how the readings are taken at the
+// module root.
+type trial struct {
+	dir   string
+	scope run.Scope
+	read  func(ctx context.Context, root string) readings.Readings
+}
+
+// test runs a trial: it writes the start line and the progress, and
+// returns the summary, not yet written, with the exit code its outcomes
+// call for. An error means no test could start.
+func (a *App) test(ctx context.Context, tmp string, start time.Time, t trial) (report.Summary, int, error) {
+	pre, err := a.prepare(ctx, tmp, t.dir)
+	if err != nil {
+		return report.Summary{}, 0, err
+	}
+	sel := run.Select(pre.packages, t.scope, func(variable string) bool {
 		v, _ := lookup(a.Env, variable) // an empty value counts as not given
 		return v != ""
 	})
-	reads := readings.Read(ctx, readings.Git{Path: a.GitPath, Env: append(slices.Clone(a.Env), "GIT_OPTIONAL_LOCKS=0"), Dir: pre.root})
-	// A replay (--seed given) runs serially, so the order it reproduces is
-	// not disturbed by tests running side by side.
-	seed, seedSource, parallelism := a.Seed, "random", a.Parallelism
-	if a.Request.SeedGiven {
-		seed, seedSource, parallelism = a.Request.Seed, "--seed", 1
-	}
+	reads := t.read(ctx, pre.root)
+	seed, seedSource, parallelism := a.seed()
 	startErr := a.Out.Start(report.Start{Type: "start", Version: command.Version, RunID: a.RunID, Command: a.Command,
-		Scope: scope, Seed: seed, SeedSource: seedSource, Parallelism: parallelism, Selected: len(sel.Runnable) + len(sel.Decided)})
+		Scope: t.scope, Seed: seed, SeedSource: seedSource, Parallelism: parallelism, Selected: len(sel.Runnable) + len(sel.Decided)})
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	if startErr != nil {
@@ -92,20 +114,28 @@ func (a *App) Run(ctx context.Context) int {
 		Progress: func(p run.Progress) error { return a.Out.Progress(report.Progress{Type: "progress", Progress: p}) }}
 	res, err := r.Run(runCtx, pre.packages, sel)
 	if err != nil {
-		return a.fail(ctx, cli.NewError(codeRun, err.Error(), "", nil))
+		return report.Summary{}, 0, cli.NewError(codeRun, err.Error(), "", nil)
 	}
 	run.SortTests(sel.OutOfScope)
 	run.SortTests(sel.PlatformExcluded)
 	run.SortSwitchedOff(sel.SwitchedOff)
-	sum := report.Summary{Type: "summary", Version: command.Version, RunID: a.RunID, Scope: scope, Command: a.Command,
+	sum := report.Summary{Type: "summary", Version: command.Version, RunID: a.RunID, Scope: t.scope, Command: a.Command,
 		ModuleRoot: pre.root, Readings: reads, Seed: seed, SeedSource: seedSource, Parallelism: parallelism,
 		Timeout: a.timeout(), DurationMS: a.Now().Sub(start).Milliseconds(), GoCache: pre.cache,
 		Outcomes: nonNil(res.Outcomes), PlatformExcluded: nonNil(sel.PlatformExcluded), OutOfScope: nonNil(sel.OutOfScope),
 		SwitchedOff: nonNil(sel.SwitchedOff),
 		Stopped:     res.Stopped, RunnerOutput: res.RunnerOutput}
-	code := sum.Count()
-	a.Out.Summary(sum)
-	return code
+	return sum, sum.Count(), nil
+}
+
+// seed is the seed of the shuffled order and the parallelism. A replay
+// (--seed given) runs serially, so the order it reproduces is not
+// disturbed by tests running side by side.
+func (a *App) seed() (int64, string, int) {
+	if a.Request.SeedGiven {
+		return a.Request.Seed, "--seed", 1
+	}
+	return a.Seed, "random", a.Parallelism
 }
 
 func nonNil[T any](s []T) []T {
@@ -157,7 +187,7 @@ type prepared struct {
 
 // prepare finds the module and its build cache, discovers the tests and
 // checks every test package goes through the sealing module.
-func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
+func (a *App) prepare(ctx context.Context, tmp, dir string) (prepared, error) {
 	var p prepared
 	if a.GoPath == "" {
 		return p, cli.NewError(codeNoGo, "go is not on PATH", "put the directory holding the go binary on PATH", nil)
@@ -177,7 +207,7 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 	// directory. The test processes never see this home: the -exec layer
 	// gives them the sealed one.
 	goEnv := append(slices.Clone(a.Env), "GOTOOLCHAIN=local", "TMPDIR="+goTmp)
-	asked := gocmd.Go{Path: a.GoPath, Env: goEnv, Dir: a.Dir}
+	asked := gocmd.Go{Path: a.GoPath, Env: goEnv, Dir: dir}
 	out, err := asked.Output(ctx, "env", "-json", "GOCACHE", "GOMOD", "GOMODCACHE")
 	if err != nil {
 		return p, cli.NewError(codeGoEnv, err.Error(), "", nil)
@@ -187,17 +217,14 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 		return p, cli.NewError(codeGoEnv, fmt.Sprintf("go env output: %v", err), "", nil)
 	}
 	if goenv.GOMOD == "" || goenv.GOMOD == os.DevNull {
-		return p, cli.NewError(codeNotInModule, a.Dir+" is not inside a Go module", "run it inside the module whose tests you want", nil)
+		return p, cli.NewError(codeNotInModule, dir+" is not inside a Go module", "run it inside the module whose tests you want", nil)
 	}
 	if goenv.GOCACHE == "" || goenv.GOCACHE == "off" {
 		return p, cli.NewError(codeNoCache, "Go has no build cache here (GOCACHE "+fmt.Sprintf("%q", goenv.GOCACHE)+"); without a home directory Go needs GOCACHE",
 			"GOCACHE=/path/to/a/cache/directory "+command.Rerun(a.Command[1:]), nil)
 	}
 	p.root = filepath.Dir(goenv.GOMOD)
-	p.cache = report.GoCache{Path: goenv.GOCACHE, Source: "go env"}
-	if v, ok := lookup(a.Env, "GOCACHE"); ok && v != "" {
-		p.cache.Source = "GOCACHE"
-	}
+	p.cache = a.goCache(goenv.GOCACHE)
 	if goenv.GOMODCACHE == "" {
 		// No home and no GOPATH: without a module cache Go takes every
 		// directory for the immutable module cache and serves stale
@@ -223,6 +250,14 @@ func (a *App) prepare(ctx context.Context, tmp string) (prepared, error) {
 			"add to each: func TestMain(m *testing.M) { testseal.Main(m) }", unsealed)
 	}
 	return p, nil
+}
+
+// goCache is the build cache go reported and where it came from.
+func (a *App) goCache(path string) report.GoCache {
+	if v, ok := lookup(a.Env, "GOCACHE"); ok && v != "" {
+		return report.GoCache{Path: path, Source: "GOCACHE"}
+	}
+	return report.GoCache{Path: path, Source: "go env"}
 }
 
 // removeAll removes the run's directory, module cache included: Go makes

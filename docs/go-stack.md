@@ -34,6 +34,15 @@ again before trusting a line. `go tool mingos-test` is the entry; see
 - The root's dependency closure, counted as the lines of `go list -deps ./root/cmd/mingos` with GOOS and GOARCH set (the root itself included; standard-library packages only, with `-f '{{if .Standard}}…{{end}}'`, in brackets): darwin/arm64 83 (76), linux/amd64 and linux/arm64 85 (78), windows/amd64 90 (83); the budget test allows 100 and no `net` (Go 1.27.4, measured 2026-12-15 on this tree).
 - `net` alone closes over 64 packages and `net/http` over 187 (lines of `go list -deps net`, `go list -deps net/http` on darwin/arm64); how much of that the root already holds was not measured (Go 1.27.4, measured 2026-12-15).
 
+- `go env -changed -json` lists only the settings that differ from Go's defaults: those given in the environment (`GOCACHE`, `GOFLAGS`, `GOPROXY`, `GOTOOLCHAIN`, `GOMODCACHE`…) and those written in the settings file, which also brings `GOENV` itself when the file was given by that variable; `TMPDIR` never shows, nor `GOVERSION`, `GOOS`, `GOARCH` at their defaults; with names after it, it lists only those of them that changed; a home or no home makes no difference when `GOCACHE` is given; a `go.work` found from the working directory does not show (Go 1.27.4, measured 2026-12-15).
+- `go env` makes its work directory in `TMPDIR` and removes it; with `TMPDIR` pointing at nothing it fails (`go: creating work dir`) (Go 1.27.4, measured 2026-12-15).
+
+## Git / git
+
+- `git archive --format=tar <commit>` works the same in a linked worktree (whose `.git` is a file), only reads, and starts the stream with a pax global header (`pax_global_header`, the commit id); it keeps only the executable bit of a file's mode, gives symbolic links as links, and drops what an `export-ignore` attribute names (git 2.56.1, read by mingos-test built with Go 1.27.4; measured 2026-12-15).
+- `git rev-parse --show-toplevel --path-format=absolute --git-common-dir --show-prefix` answers all three in one call, one line each in that order, real paths (`/private/tmp`, not `/tmp`, on macOS); the prefix line is empty at the top of the working tree and ends in `/` below it; in a linked worktree the common directory is the main repository's `.git` (git 2.56.1, read by mingos-test built with Go 1.27.4; measured 2026-12-15).
+- `git rev-parse --verify --end-of-options <name>^{commit}` takes a full or short id, a branch or a tag and gives the full commit id, an annotated tag peeled to its commit; an unknown name fails with `fatal: Needed a single revision` (git 2.56.1, read by mingos-test built with Go 1.27.4; measured 2026-12-15).
+
 ## Processes and the system / 进程与系统
 
 - `os.Environ` drops duplicate keys, keeping the first; the environment the kernel hands a process keeps every copy (`ps -E` on macOS, /proc/self/environ on Linux), so a program that hands on an environment removes stale copies itself (Go 1.27.4, measured 2026-12-15).

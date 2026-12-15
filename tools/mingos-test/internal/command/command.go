@@ -5,6 +5,7 @@ package command
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ const (
 	ExitNothingSelected = 4 // the default scope holds no test at all
 	ExitCannotRun       = 5 // the project or the environment stops the run before it starts
 	ExitInternal        = 6 // a bug in mingos-test
+	ExitOutputFailed    = 7 // stdout did not take the output
 )
 
 // Codes is the exit-code table.
@@ -32,9 +34,26 @@ var Codes = cli.Table{
 	{Code: cli.ExitAttention, Name: "attention", Meaning: "some test failed, or only part of the selected tests got processed"},
 	{Code: cli.ExitUsage, Name: "usage", Meaning: "the command line is wrong; see --help"},
 	{Code: ExitNoneProcessed, Name: "none_processed", Meaning: "tests were selected (or named) but none of them got processed; the summary says why for each"},
-	{Code: ExitNothingSelected, Name: "nothing_selected", Meaning: "the default scope holds no test in this module"},
+	{Code: ExitNothingSelected, Name: "nothing_selected", Meaning: "the scope holds no test in this module"},
 	{Code: ExitCannotRun, Name: "cannot_run", Meaning: "the project or the environment stops the run before any test starts; the error object says what"},
 	{Code: ExitInternal, Name: "internal", Meaning: "a bug in mingos-test"},
+	{Code: ExitOutputFailed, Name: "output_failed", Meaning: "stdout refused the output (a write failed, not a reader gone away): nothing on stdout to read"},
+}
+
+// The commands. Run has no word: it is what the program does when the
+// first argument is not a command's word.
+const (
+	CommandRun     = "run"
+	CommandVerdict = "verdict"
+)
+
+// VerdictMeanings is what each exit code means for a verdict, where it says
+// more than the table.
+var VerdictMeanings = map[int]string{
+	cli.ExitOK:          "the commit passed: every test of every tier passed, now (and the pass is recorded) or in the recorded run recognised",
+	cli.ExitAttention:   "not a pass: a test failed, or only part of the tests got processed, or tests behind a switch were off, or the pass record could not be written",
+	ExitNothingSelected: "the commit holds no test at all: not a pass",
+	ExitCannotRun:       "nothing was judged: no word list, a commit git does not know, not inside a git repository, no cache base, a records file that cannot be read, or the copy could not be made; the error object says what",
 }
 
 // Exit codes of the -exec layer that wraps each test program. Go reads
@@ -68,22 +87,25 @@ var (
 
 // Option is one option of the command line.
 type Option struct {
-	Name        string `json:"name"`
-	Short       string `json:"short,omitempty"`
-	Value       string `json:"value,omitempty"` // placeholder; empty for a switch
-	Type        string `json:"type"`
-	Default     string `json:"default,omitempty"`
-	Description string `json:"description"`
+	Name        string   `json:"name"`
+	Short       string   `json:"short,omitempty"`
+	Value       string   `json:"value,omitempty"` // placeholder; empty for a switch
+	Type        string   `json:"type"`
+	Default     string   `json:"default,omitempty"`
+	Description string   `json:"description"`
+	Commands    []string `json:"commands"` // the commands that take it
 }
+
+var both = []string{CommandRun, CommandVerdict}
 
 // Options lists every option. Switches take no value (there is no way to
 // turn one off: leave it out).
 var Options = []Option{
-	{Name: "--full", Type: "bool", Description: "run every tier, tier 3 included; without it only tiers 1 and 2 run (tests named on the command line run whatever their tier)"},
-	{Name: "--seed", Value: "N", Type: "integer", Default: "random", Description: "seed for the shuffled test order; give a run's reported seed to replay its order"},
-	{Name: "--timeout", Value: "DURATION", Type: "duration", Default: "per tier: 10s, 2m, 10m for each selected test of tier 1, 2, 3, summed per package", Description: "time limit for each test package (Go duration such as 90s or 5m); at the limit the package's whole process group is killed and its running test fails with reason \"timeout\""},
-	{Name: "--help", Short: "-h", Type: "bool", Description: "print this description and exit 0; JSON when stdout is not a terminal"},
-	{Name: "--version", Type: "bool", Description: "print the program version and exit 0"},
+	{Name: "--full", Type: "bool", Commands: []string{CommandRun}, Description: "run every tier, tier 3 included; without it only tiers 1 and 2 run (tests named on the command line run whatever their tier); a verdict always runs every tier and takes no --full"},
+	{Name: "--seed", Value: "N", Type: "integer", Default: "random", Commands: both, Description: "seed for the shuffled test order; give a run's reported seed to replay its order (the tests then run one at a time)"},
+	{Name: "--timeout", Value: "DURATION", Type: "duration", Default: "per tier: 10s, 2m, 10m for each selected test of tier 1, 2, 3, summed per package", Commands: both, Description: "time limit for each test package (Go duration such as 90s or 5m); at the limit the package's whole process group is killed and its running test fails with reason \"timeout\""},
+	{Name: "--help", Short: "-h", Type: "bool", Commands: both, Description: "print this description and exit 0; JSON when stdout is not a terminal"},
+	{Name: "--version", Type: "bool", Commands: both, Description: "print the program version and exit 0"},
 }
 
 // Request is a parsed command line.
@@ -95,6 +117,10 @@ type Request struct {
 	Timeout       time.Duration
 	TimeoutGiven  bool
 	Names         []string // tests named on the command line, in order, once each
+	// Verdict says the command is verdict; Commit is the commit it names,
+	// as the caller wrote it.
+	Verdict bool
+	Commit  string
 }
 
 // UsageError is a command line that the definition alone rejects.
@@ -104,7 +130,10 @@ func (e *UsageError) Error() string { return e.Message }
 
 // Parse reads the arguments after the program name. --help/-h and then
 // --version win over everything else on the line (outside option values
-// and after "--"); otherwise every option is checked.
+// and after "--"); otherwise every option is checked. The first argument
+// that is not an option, when it comes before "--" and is a command's
+// word, picks that command, wherever the options stand; every other
+// argument is the command's.
 func Parse(args []string) (Request, error) {
 	switch {
 	case present(args, "--help", "-h"):
@@ -113,15 +142,22 @@ func Parse(args []string) (Request, error) {
 		return Request{Version: true}, nil
 	}
 	var r Request
-	seen := map[string]bool{}
+	var given []*Option
+	var positional []string
+	wordAllowed := true // the next positional may still be a command's word
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			r.addNames(args[i+1:])
+			positional = append(positional, args[i+1:]...)
 			break
 		}
 		if !looksLikeOption(a) {
-			r.addNames([]string{a})
+			if wordAllowed && a == CommandVerdict {
+				r.Verdict = true
+			} else {
+				positional = append(positional, a)
+			}
+			wordAllowed = false
 			continue
 		}
 		name, val, hasVal := strings.Cut(a, "=")
@@ -129,10 +165,10 @@ func Parse(args []string) (Request, error) {
 		if o == nil {
 			return Request{}, &UsageError{fmt.Sprintf("unknown option %s; the options are %s", name, optionList())}
 		}
-		if seen[o.Name] {
+		if slices.Contains(given, o) {
 			return Request{}, &UsageError{fmt.Sprintf("option %s given twice", o.Name)}
 		}
-		seen[o.Name] = true
+		given = append(given, o)
 		switch {
 		case o.Value == "" && hasVal:
 			return Request{}, &UsageError{fmt.Sprintf("option %s is a switch and takes no value", o.Name)}
@@ -146,7 +182,39 @@ func Parse(args []string) (Request, error) {
 			return Request{}, &UsageError{fmt.Sprintf("option %s: %v", o.Name, err)}
 		}
 	}
+	cmd := CommandRun
+	if r.Verdict {
+		cmd = CommandVerdict
+	}
+	for _, o := range given {
+		if !slices.Contains(o.Commands, cmd) {
+			return Request{}, &UsageError{fmt.Sprintf("option %s is not an option of %s; %s takes %s", o.Name, cmd, cmd, optionsOf(cmd))}
+		}
+	}
+	if !r.Verdict {
+		r.addNames(positional)
+		return r, nil
+	}
+	switch {
+	case len(positional) == 0:
+		return Request{}, &UsageError{"verdict needs the commit to judge: a commit id, a branch or a tag"}
+	case len(positional) > 1:
+		return Request{}, &UsageError{fmt.Sprintf("verdict takes exactly one commit, got %d arguments (%s); it runs every test, so it takes no test names",
+			len(positional), strings.Join(positional, " "))}
+	}
+	r.Commit = positional[0]
 	return r, nil
+}
+
+// optionsOf lists the options a command takes.
+func optionsOf(cmd string) string {
+	var names []string
+	for _, o := range Options {
+		if slices.Contains(o.Commands, cmd) {
+			names = append(names, o.Name)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 func (r *Request) set(name, val string) error {

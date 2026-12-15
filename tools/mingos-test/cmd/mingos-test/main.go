@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 	"github.com/mingosx/mingos/tools/mingos-test/internal/app"
@@ -79,11 +80,9 @@ func entry(out report.Output) int {
 		out.Error(cli.NewError("usage", usage.Message, command.HelpHint, nil))
 		return cli.ExitUsage
 	case req.Help:
-		out.Help(command.Help())
-		return cli.ExitOK
+		return printed(out.Help(command.Help()))
 	case req.Version:
-		out.Version(command.Version)
-		return cli.ExitOK
+		return printed(out.Version(command.Version))
 	}
 
 	signals := make(chan os.Signal, 2)
@@ -122,12 +121,27 @@ func entry(out report.Output) int {
 		Parallelism: runtime.GOMAXPROCS(0),
 		Now:         time.Now,
 		Out:         out,
+		Cache: basedir.Env{
+			Home:         os.Getenv(basedir.VarHome),
+			XDGCacheHome: os.Getenv(basedir.VarXDGCacheHome),
+			LocalAppData: os.Getenv(basedir.VarLocalAppData),
+		},
 	}
 	code := a.Run(ctx)
 	if ctx.Err() != nil {
 		cli.ExitBySignal(aborted)
 	}
 	return code
+}
+
+// printed is the exit code of a read-only answer (help, version): 0, or
+// the output failure code when stdout did not take it. Nothing can be
+// reported: stdout is where a report would go, and stderr stays silent.
+func printed(err error) int {
+	if err != nil {
+		return command.ExitOutputFailed
+	}
+	return cli.ExitOK
 }
 
 // lookPath finds a tool on PATH. exec.LookPath refuses a hit through a

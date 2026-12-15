@@ -1,5 +1,5 @@
 // Package readings reads the commit and the content fingerprint of the
-// module a run tests. It only reads: no git command it runs writes the
+// module a run tests, or of the copy a verdict tests. It only reads: no git command it runs writes the
 // index or anything else in the repository.
 package readings
 
@@ -55,6 +55,20 @@ func Read(ctx context.Context, g Git) Readings {
 		c := strings.TrimSpace(string(out))
 		r.Commit = &c
 	}
+	if fp, err := fingerprint(ctx, g); err != nil {
+		r.Unavailable["fingerprint"] = err.Error()
+	} else {
+		r.Fingerprint = &fp
+	}
+	return r
+}
+
+// Committed takes the readings of a verdict: the commit is the one named,
+// and the fingerprint is taken in g, the copy of that commit — so it
+// follows the commit's content, whatever the working tree it was named in
+// holds.
+func Committed(ctx context.Context, g Git, commit string) Readings {
+	r := Readings{Commit: &commit, Unavailable: map[string]string{}}
 	if fp, err := fingerprint(ctx, g); err != nil {
 		r.Unavailable["fingerprint"] = err.Error()
 	} else {

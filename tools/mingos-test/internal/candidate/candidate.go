@@ -1,0 +1,296 @@
+// Package candidate is the commit a verdict judges: it resolves the name
+// the caller gave in the repository and takes the commit's content out into
+// a copy with a git repository of its own.
+//
+// The original repository is only read: every git command run in it is
+// read-only and passes --no-optional-locks, so its index is not refreshed.
+// The copy's repository is made from nothing (init, add, commit): no
+// setting, alternate object store or remote of it names the original, and
+// every git command run for the copy names its directories explicitly
+// (GIT_DIR, GIT_WORK_TREE) with the caller's own git configuration left
+// out, so git can never find its way from the copy to anything else.
+package candidate
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mingosx/mingos/shared/cli"
+)
+
+// Error codes.
+const (
+	CodeNotInRepository = "not_in_repository"
+	CodeCommitNotFound  = "commit_not_found"
+	CodeCopyInside      = "copy_inside_repository"
+	CodeCopyFailed      = "copy_failed"
+)
+
+// Bounds of the git commands: a quick question, and the ones that carry the
+// whole content (archive, add).
+const (
+	askLimit  = 30 * time.Second
+	copyLimit = 5 * time.Minute
+)
+
+// Git is the git binary and the caller's environment.
+type Git struct {
+	Path string
+	Env  []string
+}
+
+// Candidate is a resolved commit and where it was asked from.
+type Candidate struct {
+	Commit    string // full commit id
+	Tree      string // its tree object id
+	Top       string // the top of the working tree the verdict was asked in
+	CommonDir string // the repository's git directory, shared by its worktrees
+	Prefix    string // the caller's directory relative to Top, slash-separated, "" at the top
+}
+
+// Resolve names the commit, the way git takes a name: a full or short id,
+// a branch, a tag (an annotated tag is peeled to its commit). dir is the
+// caller's directory.
+func Resolve(ctx context.Context, g Git, dir, name string) (Candidate, error) {
+	out, err := g.ask(ctx, dir, "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--show-prefix")
+	if err != nil {
+		return Candidate{}, cli.NewError(CodeNotInRepository, dir+" is not inside a git working tree: "+err.Error(),
+			"run it inside the repository whose commit you want judged", nil)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != 3 {
+		return Candidate{}, fmt.Errorf("git rev-parse gave %q, not three lines", out)
+	}
+	c := Candidate{Top: lines[0], CommonDir: lines[1], Prefix: strings.TrimSuffix(lines[2], "/")}
+	commit, err := g.ask(ctx, dir, "rev-parse", "--verify", "--end-of-options", name+"^{commit}")
+	if err != nil {
+		return Candidate{}, cli.NewError(CodeCommitNotFound, fmt.Sprintf("git knows no commit %q here: %v", name, err),
+			"name a commit of this repository: a commit id, a branch or a tag", nil)
+	}
+	c.Commit = strings.TrimSpace(string(commit))
+	tree, err := g.ask(ctx, dir, "rev-parse", "--verify", "--end-of-options", c.Commit+"^{tree}")
+	if err != nil {
+		return Candidate{}, err
+	}
+	c.Tree = strings.TrimSpace(string(tree))
+	return c, nil
+}
+
+// ask runs a read-only git command in dir.
+func (g Git) ask(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, askLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, g.Path, append([]string{"--no-optional-locks"}, args...)...)
+	cmd.Dir, cmd.Env = dir, g.Env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+// Copy takes the candidate's content out into dst, a directory that must
+// not exist yet and must lie outside the repository, and makes dst a git
+// repository of its own whose one commit holds that content. It then
+// checks the copy's tree is the candidate's tree: what git archive left out
+// or changed (export-ignore, export-subst, a submodule) cannot pass.
+func Copy(ctx context.Context, g Git, c Candidate, dst string) error {
+	if err := outside(dst, c.Top, c.CommonDir); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		return cli.NewError(CodeCopyFailed, err.Error(), "", nil)
+	}
+	if err := extract(ctx, g, c, dst); err != nil {
+		return cli.NewError(CodeCopyFailed, "taking "+c.Commit+" out of the repository: "+err.Error(), "", nil)
+	}
+	if err := initRepository(ctx, g, c, dst); err != nil {
+		return cli.NewError(CodeCopyFailed, "making the copy's repository: "+err.Error(), "", nil)
+	}
+	return nil
+}
+
+// outside refuses a copy inside the working tree or the git directory the
+// verdict was asked from.
+func outside(dst string, roots ...string) error {
+	real, err := filepath.EvalSymlinks(filepath.Dir(dst))
+	if err != nil {
+		return cli.NewError(CodeCopyFailed, err.Error(), "", nil)
+	}
+	for _, root := range roots {
+		r, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return cli.NewError(CodeCopyFailed, err.Error(), "", nil)
+		}
+		if rel, err := filepath.Rel(r, real); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return cli.NewError(CodeCopyInside, fmt.Sprintf("the copy would lie in %s, inside %s", real, r),
+				"point TMPDIR at a directory outside the repository", nil)
+		}
+	}
+	return nil
+}
+
+// extract streams git archive of the commit into dst.
+func extract(ctx context.Context, g Git, c Candidate, dst string) error {
+	ctx, cancel := context.WithTimeout(ctx, copyLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, g.Path, "--no-optional-locks", "archive", "--format=tar", c.Commit)
+	cmd.Dir, cmd.Env = c.Top, g.Env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	untarErr := untar(tar.NewReader(stdout), dst)
+	if untarErr != nil {
+		cancel() // stop git; what it still writes goes nowhere
+		_, _ = io.Copy(io.Discard, stdout)
+	}
+	waitErr := cmd.Wait()
+	switch {
+	case untarErr != nil:
+		return untarErr
+	case waitErr != nil:
+		return fmt.Errorf("git archive: %v: %s", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// untar writes every entry of r below dst: directories, files (executable
+// or not, the one mode git keeps) and symbolic links. A path that leaves
+// dst or names a .git is refused: a copy holds no repository but its own.
+func untar(r *tar.Reader, dst string) error {
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag == tar.TypeXGlobalHeader {
+			continue // the commit id git puts first
+		}
+		rel := filepath.FromSlash(strings.TrimSuffix(h.Name, "/"))
+		if !filepath.IsLocal(rel) || namesGit(rel) {
+			return fmt.Errorf("archive entry %q is not a path inside the copy", h.Name)
+		}
+		p := filepath.Join(dst, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := place(r, h, p); err != nil {
+			return err
+		}
+	}
+}
+
+func place(r io.Reader, h *tar.Header, p string) error {
+	switch h.Typeflag {
+	case tar.TypeDir:
+		return os.MkdirAll(p, 0o755)
+	case tar.TypeSymlink:
+		return os.Symlink(h.Linkname, p)
+	case tar.TypeReg:
+		mode := fs.FileMode(0o644)
+		if h.Mode&0o111 != 0 {
+			mode = 0o755
+		}
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(f, r)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}
+	return fmt.Errorf("archive entry %q of type %q", h.Name, h.Typeflag)
+}
+
+// namesGit reports whether a path element is .git, in any case (a
+// case-insensitive file system takes .GIT for it).
+func namesGit(rel string) bool {
+	for _, el := range strings.Split(rel, string(filepath.Separator)) {
+		if strings.EqualFold(el, ".git") {
+			return true
+		}
+	}
+	return false
+}
+
+// initRepository makes dst a repository whose one commit holds what is in
+// dst, and checks that commit's tree is the candidate's.
+func initRepository(ctx context.Context, g Git, c Candidate, dst string) error {
+	if _, err := os.Lstat(filepath.Join(dst, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s already holds a .git (%v)", dst, err)
+	}
+	env := CopyEnv(g.Env, dst)
+	run := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, copyLimit)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, g.Path, args...)
+		cmd.Dir, cmd.Env = dst, env
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	steps := [][]string{
+		{"init", "-q"},
+		{"add", "--all", "--force"},
+		{"commit", "-q", "--no-verify", "--allow-empty", "-m", "copy of " + c.Commit + " for a verdict"},
+	}
+	for _, s := range steps {
+		if _, err := run(s...); err != nil {
+			return err
+		}
+	}
+	tree, err := run("rev-parse", "--verify", "HEAD^{tree}")
+	if err != nil {
+		return err
+	}
+	if tree != c.Tree {
+		return fmt.Errorf("the copy's tree %s is not the commit's tree %s: git archive left out or changed part of it "+
+			"(an export-ignore or export-subst attribute, a submodule)", tree, c.Tree)
+	}
+	return nil
+}
+
+// CopyEnv is the environment of every git command run for the copy in dir:
+// the caller's without any GIT_ variable, then the copy's directories named
+// explicitly, no system or user configuration, and a fixed identity for
+// its one commit.
+func CopyEnv(env []string, dir string) []string {
+	var out []string
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "GIT_") {
+			out = append(out, kv)
+		}
+	}
+	return append(out,
+		"GIT_DIR="+filepath.Join(dir, ".git"), "GIT_WORK_TREE="+dir,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_AUTHOR_NAME=mingos-test", "GIT_AUTHOR_EMAIL=mingos-test@verdict.invalid",
+		"GIT_COMMITTER_NAME=mingos-test", "GIT_COMMITTER_EMAIL=mingos-test@verdict.invalid")
+}
