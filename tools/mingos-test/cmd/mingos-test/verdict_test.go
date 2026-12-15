@@ -660,7 +660,10 @@ func TestVerdictKeyCoversTheWordListContentAndWhitelistedValuesInFingerprintsOnl
 	writeGoEnv("-tags=zqvenvtwo")
 	judge("the same GOENV path now setting GOFLAGS=-tags=zqvenvtwo", withGoEnv, false)
 
-	secrets := append(append([]string{list, "zqvextrapathdir", shared.cache, "zqvtag", "zqvenvone", "zqvenvtwo"}, wordsA...), wordsB...)
+	secrets := append(append([]string{list, "zqvextrapathdir", shared.cache, "zqvtag", "zqvenvone", "zqvenvtwo", goenv}, wordsA...), wordsB...)
+	if real, err := filepath.EvalSymlinks(goenv); err == nil && real != goenv {
+		secrets = append(secrets, real) // the GOENV file's path, as given and as its real path
+	}
 	for _, f := range verdictFiles(t, xdg) {
 		data, err := os.ReadFile(filepath.Join(xdg, f))
 		if err != nil {
