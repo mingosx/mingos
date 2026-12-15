@@ -130,8 +130,12 @@ func module(ctx context.Context, g Git, dir string, c Candidate) (string, error)
 // checkout, so only then are its rules the candidate's.
 func AtCandidate(ctx context.Context, g Git, c Candidate) error {
 	head, err := g.ask(ctx, c.Top, "rev-parse", "--verify", "HEAD")
-	if err != nil || strings.TrimSpace(string(head)) != c.Commit {
-		return cli.NewError(CodeNotAtCandidate, fmt.Sprintf("the checkout %s is at %s, not at the commit named, %s (%v)", c.Top, strings.TrimSpace(string(head)), c.Commit, err),
+	at := strings.TrimSpace(string(head))
+	if err != nil {
+		at = "no commit git can name (" + err.Error() + ")"
+	}
+	if at != c.Commit {
+		return cli.NewError(CodeNotAtCandidate, fmt.Sprintf("the checkout %s is at %s, not at the commit named, %s", c.Top, at, c.Commit),
 			"judge a commit in a clean checkout of it: check it out there first, or run the verdict in a worktree at that commit", nil)
 	}
 	status, err := g.ask(ctx, c.Top, "status", "--porcelain")
@@ -141,6 +145,58 @@ func AtCandidate(ctx context.Context, g Git, c Candidate) error {
 	if len(bytes.TrimSpace(status)) > 0 {
 		return cli.NewError(CodeDirtyWorktree, "the checkout "+c.Top+" has changes git status shows; the entry judging would be built from them: "+
 			firstLines(string(status), 5), "commit or remove the changes, then judge the commit", nil)
+	}
+	return nil
+}
+
+// SameAsCommit checks that each file, an absolute path in the checkout,
+// is in the candidate's tree with the same content, byte for byte — the
+// check that holds whatever git status shows or hides (an ignored or
+// excluded file, untracked files not shown, a skip-worktree or
+// assume-unchanged entry). A file missing from the tree or differing from
+// it is a dirty checkout.
+func SameAsCommit(ctx context.Context, g Git, c Candidate, files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	rels := make([]string, len(files))
+	for i, f := range files {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(f)) // the checkout's top is a real path
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(c.Top, filepath.Join(dir, filepath.Base(f)))
+		if err != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("%s, a file this program is built from, is not inside the checkout %s", f, c.Top)
+		}
+		rels[i] = filepath.ToSlash(rel)
+	}
+	listed, err := g.ask(ctx, c.Top, append([]string{"--literal-pathspecs", "ls-tree", "-z", "--full-tree", c.Commit, "--"}, rels...)...)
+	if err != nil {
+		return err
+	}
+	inTree := map[string]string{} // path → blob id
+	for _, entry := range strings.Split(strings.TrimSuffix(string(listed), "\x00"), "\x00") {
+		meta, p, ok := strings.Cut(entry, "\t")
+		if fields := strings.Fields(meta); ok && len(fields) == 3 && fields[1] == "blob" {
+			inTree[p] = fields[2]
+		}
+	}
+	hashed, err := g.askWithInput(ctx, c.Top, strings.Join(files, "\n")+"\n", "hash-object", "--no-filters", "--stdin-paths")
+	if err != nil {
+		return err
+	}
+	ids := strings.Fields(string(hashed))
+	var differ []string
+	for i, rel := range rels {
+		if i >= len(ids) || inTree[rel] != ids[i] {
+			differ = append(differ, rel)
+		}
+	}
+	if len(differ) > 0 {
+		return cli.NewError(CodeDirtyWorktree, fmt.Sprintf("the checkout %s holds files this program is built from that are not the commit's, "+
+			"whatever git status shows (ignored, untracked, or hidden by an index flag): %s", c.Top, firstLines(strings.Join(differ, "\n"), 5)),
+			"remove or commit them, rebuild by running go tool mingos-test again, then judge the commit", differ)
 	}
 	return nil
 }
@@ -155,10 +211,16 @@ func firstLines(s string, n int) string {
 
 // ask runs a read-only git command in dir.
 func (g Git) ask(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return g.askWithInput(ctx, dir, "", args...)
+}
+
+// askWithInput is ask with input on the command's stdin.
+func (g Git) askWithInput(ctx context.Context, dir, input string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, askLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, g.Path, append([]string{"--no-optional-locks"}, args...)...)
 	cmd.Dir, cmd.Env = dir, g.Env
+	cmd.Stdin = strings.NewReader(input)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

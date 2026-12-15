@@ -42,6 +42,9 @@ type App struct {
 	Now         func() time.Time
 	Out         report.Output
 	Cache       basedir.Env // the variables the cache base is derived from
+	// EntryModule and EntryPackage are this program's main module and main
+	// package as its build information records them; "" when it has none.
+	EntryModule, EntryPackage string
 }
 
 // Error codes of a run that cannot start.

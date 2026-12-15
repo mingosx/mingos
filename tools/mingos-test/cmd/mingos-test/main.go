@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"time"
 
 	"github.com/mingosx/mingos/shared/basedir"
@@ -103,23 +104,29 @@ func entry(out report.Output) int {
 		out.Error(cli.NewError("no_executable_path", err.Error(), "", nil))
 		return command.ExitCannotRun
 	}
+	build, ok := debug.ReadBuildInfo()
+	if !ok {
+		build = &debug.BuildInfo{}
+	}
 	var random [16]byte
 	_, _ = rand.Read(random[:]) // crypto/rand.Read never fails
 	a := &app.App{
-		Request:     req,
-		Command:     append([]string{filepath.Base(os.Args[0])}, os.Args[1:]...),
-		Env:         os.Environ(),
-		Dir:         dir,
-		TmpRoot:     os.TempDir(),
-		GoPath:      lookPath("go"),
-		GitPath:     lookPath("git"),
-		Self:        self,
-		SealPath:    reflect.TypeFor[testseal.Runner]().PkgPath(),
-		Seed:        int64(binary.BigEndian.Uint32(random[:4]) >> 1), // short enough to read out and retype
-		RunID:       hex.EncodeToString(random[8:]),
-		Parallelism: runtime.GOMAXPROCS(0),
-		Now:         time.Now,
-		Out:         out,
+		Request:      req,
+		Command:      append([]string{filepath.Base(os.Args[0])}, os.Args[1:]...),
+		Env:          os.Environ(),
+		Dir:          dir,
+		TmpRoot:      os.TempDir(),
+		GoPath:       lookPath("go"),
+		GitPath:      lookPath("git"),
+		Self:         self,
+		SealPath:     reflect.TypeFor[testseal.Runner]().PkgPath(),
+		Seed:         int64(binary.BigEndian.Uint32(random[:4]) >> 1), // short enough to read out and retype
+		RunID:        hex.EncodeToString(random[8:]),
+		Parallelism:  runtime.GOMAXPROCS(0),
+		Now:          time.Now,
+		Out:          out,
+		EntryModule:  build.Main.Path,
+		EntryPackage: build.Path,
 		Cache: basedir.Env{
 			Home:         os.Getenv(basedir.VarHome),
 			XDGCacheHome: os.Getenv(basedir.VarXDGCacheHome),

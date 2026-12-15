@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -133,6 +134,13 @@ func (a *App) judgement(ctx context.Context, tmp string) (judgement, error) {
 	if err := candidate.AtCandidate(ctx, j.git, j.candidate); err != nil {
 		return j, err
 	}
+	sources, err := a.entrySources(ctx, tmp, j.candidate)
+	if err != nil {
+		return j, err
+	}
+	if err := candidate.SameAsCommit(ctx, j.git, j.candidate, sources); err != nil {
+		return j, err
+	}
 	entry, err := fileSum(a.Self)
 	if err != nil {
 		return j, cli.NewError(codeNoExecutable, "reading this program to fingerprint it: "+err.Error(), "", nil)
@@ -220,6 +228,69 @@ func (a *App) reuse(start time.Time, v *report.Verdict, rec record.Record, j jud
 	code := sum.Count()
 	return report.Delivered(code, a.Out.Summary(sum))
 }
+
+// entrySources lists the files go built into this program from the
+// judged module's checkout: when the program's main module is the judged
+// module, every file go builds of each package of that module in the
+// program's dependencies, and the module's go.mod and go.sum. When it is
+// another module (or the program carries no build information), its rules
+// come from elsewhere and nothing here can tell them apart: nil.
+func (a *App) entrySources(ctx context.Context, tmp string, c candidate.Candidate) ([]string, error) {
+	if a.EntryModule == "" || a.EntryPackage == "" {
+		return nil, nil
+	}
+	dir := filepath.Join(c.Top, filepath.FromSlash(c.Module))
+	g := gocmd.Go{Path: a.GoPath, Env: append(slices.Clone(a.Env), "GOTOOLCHAIN=local"), Dir: dir}
+	out, err := g.Output(ctx, "mod", "edit", "-json")
+	if err != nil {
+		return nil, cli.NewError(codeGoEnv, err.Error(), "", nil)
+	}
+	var mod struct{ Module struct{ Path string } }
+	if err := json.Unmarshal(out, &mod); err != nil {
+		return nil, cli.NewError(codeGoEnv, fmt.Sprintf("go mod edit -json output: %v", err), "", nil)
+	}
+	if mod.Module.Path != a.EntryModule {
+		return nil, nil
+	}
+	out, err = g.Output(ctx, "list", gocmd.NoVCSStamp, "-deps", "-json="+strings.Join(builtFileLists, ",")+",Dir,Module", a.EntryPackage)
+	if err != nil {
+		return nil, cli.NewError(codeGoEnv, err.Error(), "", nil)
+	}
+	files := []string{filepath.Join(dir, "go.mod")}
+	if _, err := os.Lstat(filepath.Join(dir, "go.sum")); err == nil {
+		files = append(files, filepath.Join(dir, "go.sum"))
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var p map[string]json.RawMessage
+		if err := dec.Decode(&p); err != nil {
+			return nil, cli.NewError(codeGoEnv, fmt.Sprintf("go list output: %v", err), "", nil)
+		}
+		var pkgDir string
+		var m struct {
+			Path string
+			Main bool
+		}
+		_ = json.Unmarshal(p["Dir"], &pkgDir)
+		_ = json.Unmarshal(p["Module"], &m)
+		if !m.Main || m.Path != a.EntryModule {
+			continue
+		}
+		for _, list := range builtFileLists {
+			var names []string
+			_ = json.Unmarshal(p[list], &names)
+			for _, n := range names {
+				files = append(files, filepath.Join(pkgDir, n))
+			}
+		}
+	}
+	return files, nil
+}
+
+// builtFileLists are the fields of go list naming the files go builds
+// into a package, relative to its directory.
+var builtFileLists = []string{"GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles",
+	"SwigFiles", "SwigCXXFiles", "SysoFiles", "EmbedFiles"}
 
 // seedFromRecord is the seed source of a reused verdict: the seed of the
 // run its record stands for.

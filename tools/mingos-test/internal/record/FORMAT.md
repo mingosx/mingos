@@ -105,14 +105,17 @@ the tier limits and takes no `--timeout`.
 In this order; the first that applies decides.
 
 1. `unparsable`: the file is not JSON (empty, cut short, a syntax error),
-   or not an object, or either version field is missing, `null` or not an
+   or not an object.
+2. `unparsable`: any key appears twice in one object — at the top, in
+   `run`, in a test, whichever key, the version fields included (readers
+   differ in which copy they keep, so neither is trusted; a version field
+   held twice has no one value to judge by). A writer of any version never
+   repeats a key.
+3. `unparsable`: either version field is missing, `null` or not an
    integer.
-2. `too_new`: `min_reader_version` above 1 — the versions decide before
-   anything else does.
-3. `unparsable`: any key appears twice in one object — at the top, in
-   `run`, in a test, whichever key (readers differ in which copy they
-   keep, so neither is trusted). A writer never repeats a key.
-4. `unparsable`: in a record whose `min_writer_version` is not above 1, a
+4. `too_new`: `min_reader_version` above 1 — the versions decide before
+   any other field is looked at.
+5. `unparsable`: in a record whose `min_writer_version` is not above 1, a
    field not listed above, at any level; any listed field missing, `null`
    where a list or object belongs, or of the wrong type; `written` not
    RFC 3339 with a zone; `key` not `sha256:` and 64 lower-case hex digits;

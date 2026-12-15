@@ -126,6 +126,16 @@ const (
 	Newer                 // written in a newer format: left alone, run again
 )
 
+// statusNames are the statuses as messages name them.
+var statusNames = [...]string{Missing: "missing", Hit: "hit", Expired: "expired", Broken: "broken", Newer: "newer"}
+
+func (s Status) String() string {
+	if int(s) < len(statusNames) {
+		return statusNames[s]
+	}
+	return fmt.Sprintf("status %d", int(s))
+}
+
 // Found is the result of Find.
 type Found struct {
 	Status Status
@@ -313,8 +323,8 @@ func Decode(data []byte) (Record, error) {
 	return f.record(), nil
 }
 
-// decode judges a record file in the order FORMAT.md gives: the versions
-// first, then every field. Fields a newer writer added are ignored; in a
+// decode judges a record file in the order FORMAT.md gives: a key held
+// twice first, then the versions, then every field. Fields a newer writer added are ignored; in a
 // file of this version they make it unparsable.
 func decode(data []byte) (file, error) {
 	refuse := func(p Problem, format string, args ...any) (file, error) {
@@ -327,14 +337,16 @@ func decode(data []byte) (file, error) {
 	if err := json.Unmarshal(data, &v); err != nil {
 		return refuse(ProblemUnparsable, "%v", err)
 	}
+	// Before the versions are read: a version field held twice has no
+	// one value to judge by.
+	if err := keysOnce(data); err != nil {
+		return refuse(ProblemUnparsable, "%v", err)
+	}
 	switch {
 	case v.Reader == nil || v.Writer == nil:
 		return refuse(ProblemUnparsable, "min_reader_version and min_writer_version must both be present")
 	case *v.Reader > FormatVersion:
 		return refuse(ProblemTooNew, "min_reader_version %d is above %d, the version this reader knows", *v.Reader, FormatVersion)
-	}
-	if err := keysOnce(data); err != nil {
-		return refuse(ProblemUnparsable, "%v", err)
 	}
 	var f file
 	if err := json.Unmarshal(data, &f); err != nil {

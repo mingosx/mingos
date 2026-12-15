@@ -119,7 +119,8 @@ func verdictDoc() CommandDoc {
 		Name:  CommandVerdict,
 		Usage: verdictUsage,
 		Summary: "Judges one committed version, asked in a clean checkout of it — the working tree's HEAD is the commit and git status shows nothing " +
-			"(else error not_at_candidate or dirty_worktree, exit 5), since this program, which judges, is built from that checkout. " +
+			"and, when this program's main module is the judged module, every file go built into it from that module is the commit's, byte for byte, " +
+			"ignored, untracked or hidden by an index flag as it may be (else error not_at_candidate or dirty_worktree, exit 5): this program, which judges, is built from that checkout. " +
 			"Takes the commit's content out of the repository (read only: git archive) into a copy of its own " +
 			"with a git repository that leads nowhere back, and runs every test of every tier there; the working tree is not looked at. " +
 			"When every test passed it writes a pass record, and a later verdict of the same content under the same settings recognises it " +
