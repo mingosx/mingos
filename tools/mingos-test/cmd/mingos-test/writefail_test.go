@@ -119,18 +119,22 @@ func TestHelpAndVersionExitByWhetherStdoutTookTheirOutput(t *testing.T) {
 
 // Review r1 of the code, 中-1: the same rule for the run's own result.
 // Oracle: dev standard 3.1「结果完整交割之后才退出」and 3.2「失败绝不退 0」— when
-// stdout cannot take the summary (a read-only descriptor: EBADF), the caller
-// got no result, so the run does not exit 0, whatever its tests did; a
-// broken pipe stays the stop-at-a-safe-point case of 3.1 and is witnessed
-// elsewhere. Control: the same green sample with a writable stdout exits 0.
+// stdout takes no write at all (a read-only descriptor: EBADF on every
+// line), the caller got no result, so the run does not exit 0, whatever its
+// tests did; a broken pipe stays the stop-at-a-safe-point case of 3.1 and is
+// witnessed elsewhere. Control: the same green sample with a writable stdout
+// exits 0. Scope (test review r5 L1): this fails the very first line; a
+// summary that alone fails to be written, after the earlier lines got out,
+// is not produced here — that half is for code review.
 //
 //mingos:tier 2
-func TestRunExitsByWhetherStdoutTookItsResult(t *testing.T) {
+func TestRunWhoseStdoutTakesNoWriteDoesNotExitZero(t *testing.T) {
 	t.Parallel()
 	s := newSample(t, "green", nil)
 	run := func(f *os.File) (int, bool, []byte) {
 		home := t.TempDir()
-		cmd, _ := startEntry(t, runSpec{dir: s.dir}, home)
+		cmd, env := startEntry(t, runSpec{dir: s.dir}, home)
+		before := snapshotTree(t, s.dir)
 		var errBuf bytes.Buffer
 		cmd.Stdout, cmd.Stderr = f, &errBuf
 		if err := cmd.Start(); err != nil {
@@ -138,6 +142,9 @@ func TestRunExitsByWhetherStdoutTookItsResult(t *testing.T) {
 		}
 		err := waitBounded(t, cmd)
 		c, sig, _ := waitStatus(err, cmd)
+		// The failing write is the path most likely to skip clean-up
+		// (test standard 3.2; test review r5 L5).
+		assertLeftNothing(t, env, home, s.dir, before)
 		return c, sig, errBuf.Bytes()
 	}
 	p := filepath.Join(t.TempDir(), "out")
