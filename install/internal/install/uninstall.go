@@ -120,12 +120,12 @@ func reachable(c Config, dir string, err error) error {
 	if !c.Forwarded || exists(c.Places.Manifest) || !errors.As(err, &e) {
 		return err
 	}
-	release := quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall"
+	release := Quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall"
 	switch problem := releaseProblem(dir); {
 	case problem == "":
 		e.Again = release
 	case exists(c.Places.Installer):
-		e.Again = quote(c.Places.Installer) + " uninstall"
+		e.Again = Quote(c.Places.Installer) + " uninstall"
 	default:
 		e.Again = release + " once the release directory, which " + problem + ", is built again"
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -21,6 +22,7 @@ type Input struct {
 	PathList  string      // PATH
 	Child     []string    // the environment, the root's two variables taken out, for the programs it starts
 	Forwarded bool        // the root started this process
+	Self      string      // this program's absolute path; "" when it could not be read
 	Identity  program.Identity
 	Module    string // the module this program was built from
 	GOOS      string
@@ -37,7 +39,11 @@ func Run(in Input) int {
 	var usage *UsageError
 	switch {
 	case errors.As(err, &usage):
-		return o.fail(program.Fail(program.CodeUsage, map[string]any{"words": wordNames(), "options": optionNames()}, "%s", usage.Message))
+		e := program.Fail(program.CodeUsage, map[string]any{"words": wordNames(), "options": optionNames()}, "%s", usage.Message)
+		if help := helpCommand(in, req.Word); help != "" {
+			e.Hint = help + " lists the words and their options"
+		}
+		return o.fail(e)
 	case req.Help:
 		return o.read(help(in))
 	case req.Version:
@@ -71,6 +77,25 @@ type installOut struct {
 type uninstallOut struct {
 	program.Identity
 	install.UninstallResult
+}
+
+// helpCommand is the help command that runs where the caller typed this
+// one: through the root when the root forwarded it — the installer is not
+// on PATH — else this program by its own path; "" when neither is known.
+func helpCommand(in Input, word string) string {
+	switch {
+	case !slices.Contains(wordNames(), word):
+		word = "" // no word, or one this program does not have: its whole help
+	default:
+		word = " " + word
+	}
+	switch {
+	case in.Forwarded && word != "":
+		return install.RootName + word + " --help"
+	case in.Self != "":
+		return install.Quote(in.Self) + word + " --help"
+	}
+	return ""
 }
 
 // sourceDir is --from as an absolute path; "" when it was not given.

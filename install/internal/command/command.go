@@ -111,7 +111,8 @@ func (e *UsageError) Error() string { return e.Message }
 
 // Parse reads the arguments after the program name. Options stand before
 // or after the word, until --; --help anywhere there wins over everything
-// else on the line, then the first wrong thing, then --version.
+// else on the line, then the first wrong thing, then --version. With a
+// usage error the request still holds the word, when one was given.
 func Parse(args []string) (Request, error) {
 	p := parser{args: args}
 	for p.i < len(p.args) {
@@ -121,7 +122,7 @@ func Parse(args []string) (Request, error) {
 	case p.r.Help:
 		return Request{Help: true}, nil
 	case p.bad != nil:
-		return Request{}, p.bad
+		return Request{Word: p.r.Word}, p.bad
 	case p.r.Version:
 		return Request{Version: true}, nil
 	case p.r.Word == "":

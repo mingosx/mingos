@@ -48,10 +48,10 @@ func isolate(*exec.Cmd) {}
 
 func killTree(cmd *exec.Cmd) { _ = cmd.Process.Kill() } // a process already gone has nothing left to end
 
-// quote spells p for cmd.exe and PowerShell: in double quotes when it holds
+// Quote spells p for cmd.exe and PowerShell: in double quotes when it holds
 // a space or a character either reads specially. A Windows path holds no
 // double quote.
-func quote(p string) string {
+func Quote(p string) string {
 	if p != "" && !strings.ContainsAny(p, " \t&()[]{}^=;!'+,`~$@%") {
 		return p
 	}

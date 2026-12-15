@@ -17,9 +17,6 @@ import (
 // the start of its file name in a release directory.
 const Name = "mingos-install"
 
-// HelpCommand prints the whole self-description.
-const HelpCommand = Name + " --help"
-
 // Identity is what every output of the installer says about the installer
 // itself; --version prints it alone.
 type Identity struct {
@@ -105,7 +102,7 @@ type row struct {
 // codeTable is the one table of the error codes: every Code has its row.
 var codeTable = []row{
 	{CodeUsage, "the command line is wrong (exit 2)",
-		HelpCommand + " lists the words and their options", false},
+		"--help lists the words and their options; the error's own hint names the command where it was typed", false},
 	{CodeBaseDirUnknown, "a base directory cannot be found: " + basedir.VarHome + " is unset or not an absolute path (" + basedir.VarLocalAppData + " on Windows); nothing was written",
 		"set " + basedir.VarHome + " to an absolute path (" + basedir.VarLocalAppData + " on Windows)", true},
 	{CodeNoSource, "no release directory to install from: --from was not given and the install record names none, or the one given or recorded is not a directory; nothing was written but the lock",

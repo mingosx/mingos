@@ -327,7 +327,7 @@ func withSourceHint(c Config, dir string, err error) error {
 // back from any state.
 func FirstInstall(c Config, dir string) string {
 	prog := filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))
-	return quote(prog) + " install --from " + quote(dir)
+	return Quote(prog) + " install --from " + Quote(dir)
 }
 
 // result is what the run reports, decided before it writes; where PATH

@@ -30,9 +30,9 @@ func isolate(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: tr
 // killTree ends cmd's process group.
 func killTree(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // a group already gone has nothing left to end
 
-// quote spells p for a POSIX shell: as it is when it holds only
+// Quote spells p for a POSIX shell: as it is when it holds only
 // characters the shell reads as themselves, else in single quotes.
-func quote(p string) string {
+func Quote(p string) string {
 	plain := func(r rune) bool {
 		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+,:@%=", r)
 	}

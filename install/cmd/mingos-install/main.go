@@ -36,6 +36,10 @@ func main() {
 	if err != nil {
 		cwd = "" // a relative --from is then refused, saying why
 	}
+	self, err := os.Executable()
+	if err != nil {
+		self = "" // a usage error's hint then names no command
+	}
 	cli.Main(func(v any) int { return command.Crash(id, os.Stdout, v) }, func() int {
 		return command.Run(command.Input{
 			Args: os.Args[1:],
@@ -49,6 +53,7 @@ func main() {
 			PathList:  os.Getenv("PATH"),
 			Child:     env,
 			Forwarded: dispatch.Present,
+			Self:      self,
 			Identity:  id,
 			Module:    module,
 			GOOS:      runtime.GOOS,
