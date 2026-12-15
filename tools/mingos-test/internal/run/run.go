@@ -194,18 +194,19 @@ func (r *Runner) goTest(ctx context.Context, p plan, j *Judge) (Result, error) {
 		}
 		j.Event(line)
 	})
-	// go has closed its output: it is done, or ending. -exec wrappers can
-	// outlive it (a stop reaches them as it reaches go) and remove their
-	// records while they end; the records are read only once none is left.
-	// go is not reaped yet, so its group is still surely its own.
-	_ = proc.Kill(cmd.Process.Pid)
 	waitErr := cmd.Wait()
 	close(finished)
 	<-watched
 	if stopping.Load() {
 		j.Stop()
 	}
-	awaitGroupGone(cmd.Process.Pid)
+	// -exec wrappers can outlive go (a stop reaches them as it reaches go):
+	// each collects its test program's group and removes its start record
+	// as it ends. The records are read once they all have, so no wrapper
+	// writes while they are read and none is cut off between starting its
+	// test program and recording it. On a normal ending they are gone
+	// before go exits.
+	wrappersGone := awaitGroupGone(cmd.Process.Pid)
 
 	recs, err := wrap.ReadRecords(p.config.Records)
 	for _, g := range recs.Running {
@@ -219,21 +220,29 @@ func (r *Runner) goTest(ctx context.Context, p plan, j *Judge) (Result, error) {
 	if res.RunnerOutput == "" && waitErr != nil && !j.Reported() {
 		res.RunnerOutput = waitErr.Error()
 	}
+	if !wrappersGone {
+		res.RunnerOutput = strings.TrimSpace(res.RunnerOutput + "\n" + fmt.Sprintf(
+			"mingos-test: some -exec wrapper had not ended %v after go did; their records were read as they stood", groupGrace))
+	}
 	return res, nil
 }
 
-// groupGrace bounds the wait for go's killed group to be gone; past it the
-// records are read anyway (a wrapper's record that vanishes while read
-// counts as collected).
+// groupGrace bounds the wait for the wrappers left in go's group to end;
+// past it the records are read anyway (a record that vanishes while read
+// counts as collected) and the summary says so.
 const groupGrace = 5 * time.Second
 
 // awaitGroupGone waits, bounded, until no process is left in the group led
-// by pid.
-func awaitGroupGone(pid int) {
+// by pid, and reports whether that happened. It only looks, never signals.
+func awaitGroupGone(pid int) bool {
 	deadline := time.Now().Add(groupGrace)
-	for !proc.GroupGone(pid) && time.Now().Before(deadline) {
+	for !proc.GroupGone(pid) {
+		if time.Now().After(deadline) {
+			return false
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	return true
 }
 
 // pump reads go test -json to its end, one line at a time. It reads whole
