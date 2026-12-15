@@ -33,16 +33,16 @@ type recordClock struct{ now time.Time }
 
 func (c *recordClock) Now() time.Time { return c.now }
 
-// recordGoEnv is an excerpt of `go env -json` as Go 1.27.4 prints it on a
-// Mac (the key takes the whole output, [裁] 2026-12-15 12:58).
-const recordGoEnv = `{
-	"CGO_ENABLED": "1",
-	"GOARCH": "arm64",
+// recordGoEnv stands for go's settings as the key takes them (the [裁] that
+// replaced 12:58): GOVERSION, GOOS and GOARCH, then the whole of
+// `go env -changed -json` as Go 1.27.4 prints it on a Mac when the caller
+// gave GOCACHE (with GOTOOLCHAIN as the entry pins it). How the verdict
+// lays the four out is its own business; the store takes the bytes.
+const recordGoEnv = `go1.27.4 darwin arm64
+{
 	"GOCACHE": "/tmp/cache",
-	"GOEXPERIMENT": "",
 	"GOFLAGS": "",
-	"GOOS": "darwin",
-	"GOVERSION": "go1.27.4"
+	"GOTOOLCHAIN": "local"
 }
 `
 
@@ -143,9 +143,9 @@ func TestRecordIsRecognisedForSevenDaysByTheClockPassedIn(t *testing.T) {
 }
 
 // Intent 怎么做「通过记录的键：候选提交的树对象号……、Go 版本与目标系统、环境白名单里各值的
-// 指纹……、私有词表内容的指纹（没给词表记为没给）……；种子不进键」, with [裁] 2026-12-15
-// 12:58 (「Go 版本与目标系统」is every setting go runs with: the whole output
-// of go env -json); 他要什么「通过记录的键要含私有词表的内容」.
+// 指纹……、私有词表内容的指纹（没给词表记为没给）……；种子不进键」, with the [裁] that
+// replaced 12:58 (go's settings: GOVERSION, GOOS, GOARCH and the whole of
+// go env -changed -json); 他要什么「通过记录的键要含私有词表的内容」.
 // Oracle: test standard 5.2「键盖住测试真读的全部输入」— a key that differs in
 // any one input finds no record of the base key; the same inputs find it.
 // The pairs that a naive encoding confuses are here on purpose (test
@@ -173,7 +173,7 @@ func TestRecordKeyCoversEveryInputAndKeepsKeysApart(t *testing.T) {
 			k.GoEnv = []byte(strings.Replace(recordGoEnv, "go1.27.4", "go1.27.5", 1))
 		}},
 		{"another system", func(k *record.Key) {
-			k.GoEnv = []byte(strings.Replace(recordGoEnv, `"GOOS": "darwin"`, `"GOOS": "linux"`, 1))
+			k.GoEnv = []byte(strings.Replace(recordGoEnv, "darwin", "linux", 1))
 		}},
 		{"a build tag in GOFLAGS", func(k *record.Key) {
 			k.GoEnv = []byte(strings.Replace(recordGoEnv, `"GOFLAGS": ""`, `"GOFLAGS": "-tags=zqtag"`, 1))
@@ -191,7 +191,7 @@ func TestRecordKeyCoversEveryInputAndKeepsKeysApart(t *testing.T) {
 		{"the word list content changed", func(k *record.Key) { k.Words = []byte("zqfakeone\nzqfakethree\n") }},
 		{"no word list given", func(k *record.Key) { k.WordsGiven, k.Words = false, nil }},
 		{"tree and go settings run together differently", func(k *record.Key) {
-			k.Tree, k.GoEnv = base.Tree+"{", []byte(recordGoEnv[1:])
+			k.Tree, k.GoEnv = base.Tree+recordGoEnv[:1], []byte(recordGoEnv[1:])
 		}},
 	}
 	for _, r := range rows {
@@ -222,8 +222,8 @@ func TestRecordKeyCoversEveryInputAndKeepsKeysApart(t *testing.T) {
 }
 
 // Intent 怎么做「环境白名单里各值的指纹（不落明文）」and the private word list,
-// which never goes into the public repository; [裁] 2026-12-15 12:58 「go env
-// -json 整份输出的指纹……不落明文」. Oracle: the bytes the store leaves under its
+// which never goes into the public repository; the [裁] on go's settings
+// 「不落明文」. Oracle: the bytes the store leaves under its
 // directory hold none of the values the key was built from — not the
 // whitelisted values, not the go settings, not one word of the list.
 func TestRecordOnDiskHoldsNoPlainValueOfItsKey(t *testing.T) {

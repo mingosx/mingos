@@ -24,7 +24,7 @@ const MaxAge = 7 * 24 * time.Hour
 // in the key; nothing else does.
 type Key struct {
 	Tree  string            // tree object id of the candidate commit
-	GoEnv []byte            // every setting go runs with this time: the output of go env -json (version, target, GOFLAGS, go env -w settings…)
+	GoEnv []byte            // go's settings: GOVERSION, GOOS, GOARCH and the whole of go env -changed -json, asked with the caller's own environment
 	Env   map[string]string // whitelisted variables as the tests see them; a variable not set is absent
 	// WordsGiven says a word list was given; Words is its content then.
 	WordsGiven bool
