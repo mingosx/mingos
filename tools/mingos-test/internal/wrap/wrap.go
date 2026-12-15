@@ -15,7 +15,9 @@ package wrap
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -70,35 +72,54 @@ type timeoutRecord struct {
 	Limit      time.Duration `json:"limit"`
 }
 
-// ReadRecords reads every record in dir.
+// ReadRecords reads every record in dir. A start record gone by the time
+// it is read belongs to a wrapper that collected its group and removed it:
+// it is no running group, and no failure. A record that cannot be read for
+// another reason is an error, but every other record is still read, so the
+// caller still collects every running group it can know of.
 func ReadRecords(dir string) (Records, error) {
 	r := Records{TimedOut: map[string]time.Duration{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return r, err
 	}
+	var errs []error
 	for _, e := range entries {
-		name := e.Name()
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return r, err
-		}
-		switch {
-		case strings.HasPrefix(name, "start-"):
-			var s startRecord
-			if err := json.Unmarshal(data, &s); err != nil {
-				return r, fmt.Errorf("record %s: %v", name, err)
-			}
-			r.Running = append(r.Running, s.Group)
-		case strings.HasPrefix(name, "timeout-"):
-			var t timeoutRecord
-			if err := json.Unmarshal(data, &t); err != nil {
-				return r, fmt.Errorf("record %s: %v", name, err)
-			}
-			r.TimedOut[t.ImportPath] = t.Limit
+		if err := r.read(dir, e.Name()); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return r, nil
+	return r, errors.Join(errs...)
+}
+
+// read adds the record name to r. Names that are no record (a temporary
+// file being renamed into place) are not opened.
+func (r *Records) read(dir, name string) error {
+	start, timeout := strings.HasPrefix(name, "start-"), strings.HasPrefix(name, "timeout-")
+	if !start && !timeout {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil // only start records are removed: by their wrapper, after collecting its group
+	case err != nil:
+		return err
+	}
+	if start {
+		var s startRecord
+		if err := json.Unmarshal(data, &s); err != nil {
+			return fmt.Errorf("record %s: %v", name, err)
+		}
+		r.Running = append(r.Running, s.Group)
+		return nil
+	}
+	var t timeoutRecord
+	if err := json.Unmarshal(data, &t); err != nil {
+		return fmt.Errorf("record %s: %v", name, err)
+	}
+	r.TimedOut[t.ImportPath] = t.Limit
+	return nil
 }
 
 // writeRecord replaces dir/name with v: written to a temporary file in the

@@ -178,9 +178,9 @@ func (r *Runner) goTest(ctx context.Context, p plan, j *Judge) (Result, error) {
 	j.TimedOut = func(importPath string) bool {
 		// A wrapper writes its record before it exits, so before go
 		// reports the package.
-		recs, err := wrap.ReadRecords(p.config.Records)
+		recs, _ := wrap.ReadRecords(p.config.Records) // what can be read: an unreadable record names no timeout
 		_, hit := recs.TimedOut[importPath]
-		return err == nil && hit
+		return hit
 	}
 	j.Progress = func(pr Progress) {
 		if r.Progress(pr) != nil {
@@ -194,12 +194,18 @@ func (r *Runner) goTest(ctx context.Context, p plan, j *Judge) (Result, error) {
 		}
 		j.Event(line)
 	})
+	// go has closed its output: it is done, or ending. -exec wrappers can
+	// outlive it (a stop reaches them as it reaches go) and remove their
+	// records while they end; the records are read only once none is left.
+	// go is not reaped yet, so its group is still surely its own.
+	_ = proc.Kill(cmd.Process.Pid)
 	waitErr := cmd.Wait()
 	close(finished)
 	<-watched
 	if stopping.Load() {
 		j.Stop()
 	}
+	awaitGroupGone(cmd.Process.Pid)
 
 	recs, err := wrap.ReadRecords(p.config.Records)
 	for _, g := range recs.Running {
@@ -214,6 +220,20 @@ func (r *Runner) goTest(ctx context.Context, p plan, j *Judge) (Result, error) {
 		res.RunnerOutput = waitErr.Error()
 	}
 	return res, nil
+}
+
+// groupGrace bounds the wait for go's killed group to be gone; past it the
+// records are read anyway (a wrapper's record that vanishes while read
+// counts as collected).
+const groupGrace = 5 * time.Second
+
+// awaitGroupGone waits, bounded, until no process is left in the group led
+// by pid.
+func awaitGroupGone(pid int) {
+	deadline := time.Now().Add(groupGrace)
+	for !proc.GroupGone(pid) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // pump reads go test -json to its end, one line at a time. It reads whole

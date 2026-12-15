@@ -47,3 +47,7 @@ func Alive(pid int) bool {
 	_ = p.Release()
 	return true
 }
+
+// GroupGone reports whether no process is left in the group led by pid.
+// Windows has no group to look into: the process itself is what is asked.
+func GroupGone(pid int) bool { return !Alive(pid) }
