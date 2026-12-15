@@ -111,15 +111,17 @@ func releaseProblem(dir string) string {
 
 // reachable gives a failed uninstall a next step the caller can still
 // take. Once the manifest is gone the root forwards uninstall no more, so
-// running the same command through the root leads nowhere; the installer
-// in the release directory dir still does it.
+// running the same command through the root leads nowhere: the hint, in
+// place of the table's, names the installer in the release directory dir,
+// which still does it.
 func reachable(c Config, dir string, err error) error {
 	var e *program.Error
 	if err == nil || exists(c.Places.Manifest) || !errors.As(err, &e) {
 		return err
 	}
-	e.Hint = program.HintFor(e) + "; the root no longer forwards uninstall: run " +
-		quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall"
+	e.Hint = "fix what details says, then run " +
+		quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall" +
+		" (the root no longer forwards uninstall)"
 	if problem := releaseProblem(dir); problem != "" {
 		e.Hint += " (the release directory " + problem + ")"
 	}
