@@ -14,7 +14,7 @@ import (
 // right now. It reads the manifests through the same registry forwarding
 // uses and starts no component.
 type HelpDoc struct {
-	Identity
+	contract.Identity
 	Usage           string                 `json:"usage"`
 	Description     string                 `json:"description"`
 	Options         []Option               `json:"options"`

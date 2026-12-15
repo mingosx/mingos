@@ -1,0 +1,165 @@
+// Package program is what the installer, mingos-install, says about
+// itself: its name, its identity, and the one table of its error codes.
+// Every other package of the installer reports a failure as an *Error
+// carrying one of these codes.
+package program
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"runtime/debug"
+
+	"github.com/mingosx/mingos/shared/basedir"
+)
+
+// Name is the installer's program name: the "program" of every output and
+// the start of its file name in a release directory.
+const Name = "mingos-install"
+
+// HelpCommand prints the whole self-description.
+const HelpCommand = Name + " --help"
+
+// Identity is what every output of the installer says about the installer
+// itself; --version prints it alone.
+type Identity struct {
+	Program  string `json:"program"` // always Name
+	Version  string `json:"version"`
+	Commit   string `json:"commit"`   // the commit it was built from; "" when the build recorded none
+	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
+}
+
+// NewIdentity is the installer's identity: its version constant and what
+// the build recorded about its source.
+func NewIdentity(version string, info *debug.BuildInfo) Identity {
+	id := Identity{Program: Name, Version: version}
+	if info == nil {
+		return id
+	}
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			id.Commit = s.Value
+		case "vcs.modified":
+			modified := s.Value == "true"
+			id.Modified = &modified
+		}
+	}
+	return id
+}
+
+// DecodeIdentity reads an installer's --version output: one JSON object.
+func DecodeIdentity(data []byte) (Identity, error) {
+	var id *Identity
+	if err := json.Unmarshal(data, &id); err != nil {
+		return Identity{}, err
+	}
+	if id == nil {
+		return Identity{}, errors.New("the identity is null, not a JSON object")
+	}
+	return *id, nil
+}
+
+// Code is an error code of the installer, the "code" of its error objects.
+// Codes are split by what the caller does next.
+//
+//mingos:enum
+type Code string
+
+// The installer's error codes; CodeTable describes each.
+const (
+	CodeUsage             Code = "usage"
+	CodeBaseDirUnknown    Code = "base_dir_unknown"
+	CodeNoSource          Code = "no_source"
+	CodeReleaseDamaged    Code = "release_damaged"
+	CodeReleaseUnexpected Code = "release_unexpected"
+	CodeReleaseWontStart  Code = "release_wont_start"
+	CodeTargetNotOurs     Code = "target_not_ours"
+	CodeWordClaimed       Code = "word_claimed"
+	CodeBusy              Code = "busy"
+	CodeRecordUnreadable  Code = "record_unreadable"
+	CodeRecordTooNew      Code = "record_too_new"
+	CodeIOFailed          Code = "io_failed"
+	CodeInternal          Code = "internal"
+)
+
+// CodeInfo is what the self-description says about one error code: when
+// it is reported and the caller's next step.
+type CodeInfo struct {
+	Code    Code   `json:"code"`
+	Meaning string `json:"meaning"`
+	Hint    string `json:"hint"`
+}
+
+// CodeTable is the one table of the error codes: every Code has its row
+// here, and --help lists it as it stands. An error object's own hint, when
+// it has one, fills in this row's for the case at hand.
+var CodeTable = []CodeInfo{
+	{CodeUsage, "the command line is wrong (exit 2)",
+		HelpCommand + " lists the words and their options"},
+	{CodeBaseDirUnknown, "a base directory cannot be found: " + basedir.VarHome + " is unset or not an absolute path (" + basedir.VarLocalAppData + " on Windows); nothing was written",
+		"run it again with " + basedir.VarHome + " set to an absolute path (" + basedir.VarLocalAppData + " on Windows)"},
+	{CodeNoSource, "no release directory to install from: --from was not given and the install record names none, or the one given or recorded is not a directory; nothing was written but the lock",
+		"run the first install from a release directory: <release>/" + Name + "_<goos>_<goarch> install --from <release>"},
+	{CodeReleaseDamaged, "SHA256SUMS does not vouch for a program of this platform: a byte changed, its line missing, the file cut short, or SHA256SUMS itself missing or unreadable as shasum -a 256 output; nothing was written but the lock",
+		"build the release directory again, then run the same command"},
+	{CodeReleaseUnexpected, "a program's build information is not what is expected — another main package, another platform, no commit, built from a modified tree, the two programs from different commits — or the release holds no program for this platform; nothing was written but the lock",
+		"build both programs for this platform from one committed, clean checkout with -buildvcs=true, then run the same command"},
+	{CodeReleaseWontStart, "a program placed in its temporary file does not start right: its --version exits non-zero, does not end within the limit, or names another program or commit; the installed files are untouched and the install record is as it was",
+		"build the release directory again from a checkout whose programs start, then run the same command"},
+	{CodeTargetNotOurs, "a path the install takes holds something it did not install (details: path and kind); nothing was written but the lock",
+		"move away or remove what details.path names if it is not needed, then run the same command; the installer never replaces what it did not put there"},
+	{CodeWordClaimed, "another component's manifest claims install or uninstall (details: word and component); nothing was written but the lock",
+		"uninstall the component named in details.component, then run the same command"},
+	{CodeBusy, "another install or uninstall holds the lock and did not end within the wait (details: lock and wait); nothing was written",
+		"run the same command again once the other install or uninstall has ended"},
+	{CodeRecordUnreadable, "the install record cannot be read, is not JSON, or holds what format version 1 does not know; nothing was written but the lock",
+		"look at the record named in details.path; the paths it lists are what the installer put down, which can be removed by hand"},
+	{CodeRecordTooNew, "the install record was written by a newer installer (details: its versions and this one's); nothing was written but the lock",
+		"run the installer that wrote it: the one at the installed place, or a newer release's"},
+	{CodeIOFailed, "reading or writing the file system failed (details: path, error); an install stopped before its first rename is undone, one stopped after it is finished by running it again",
+		"fix what details.error says about details.path, then run the same command"},
+	{CodeInternal, "a bug in the installer (exit 4)", CrashHint},
+}
+
+// CrashHint is the next step after a bug; the crash exit uses it as it is,
+// so a bug is reported the same way even when CodeTable itself is wrong.
+const CrashHint = "report it at https://github.com/mingosx/mingos/issues with the message"
+
+// Error is a failure the installer reports as its error object.
+type Error struct {
+	Code    Code
+	Message string
+	Hint    string // "" for the table's hint
+	Details any    // nil when there are none
+}
+
+func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
+
+// Fail builds an *Error.
+func Fail(code Code, details any, format string, args ...any) *Error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, args...), Details: details}
+}
+
+// IOFailed is the error for a file system operation op on path.
+func IOFailed(op, path string, err error) *Error {
+	return Fail(CodeIOFailed, map[string]string{"op": op, "path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
+}
+
+// HintFor is the hint of e: its own, else the table's row.
+func HintFor(e *Error) string {
+	if e.Hint != "" {
+		return e.Hint
+	}
+	return Hint(e.Code)
+}
+
+// Hint is the table's next step for c.
+func Hint(c Code) string {
+	for _, row := range CodeTable {
+		if row.Code == c {
+			return row.Hint
+		}
+	}
+	panic("program: error code without a row in CodeTable: " + string(c))
+}

@@ -2,8 +2,17 @@
 // directories shared/basedir gives, and how the files of a release
 // directory are named.
 //
-// Stub: not written yet.
+// The spelling of each family of systems is plain data (Unix, Windows), so
+// either can be checked on any system; a file per system picks the one in
+// use (Current).
 package layout
+
+import (
+	"path/filepath"
+
+	"github.com/mingosx/mingos/root/contract"
+	"github.com/mingosx/mingos/shared/basedir"
+)
 
 // Spelling is where the installer's files go on one family of systems:
 // each path is a list of path elements below a base directory.
@@ -16,17 +25,107 @@ type Spelling struct {
 }
 
 // Unix is the spelling on macOS and Linux.
-func Unix() Spelling { return Spelling{} }
+func Unix() Spelling {
+	return Spelling{
+		Root:      []string{"mingos"},
+		Installer: []string{"mingos", "programs", "mingos-install"},
+		Receipt:   []string{"mingos", "install", "receipt.json"},
+		Lock:      []string{"mingos", "install.lock"},
+		Release:   []string{"mingos", "release"},
+	}
+}
 
 // Windows is the spelling on Windows. It is plain data, so it can be
 // checked on any system.
-func Windows() Spelling { return Spelling{} }
+func Windows() Spelling {
+	return Spelling{
+		Root:      []string{"mingos", "mingos.exe"},
+		Installer: []string{"mingos", "programs", "mingos-install.exe"},
+		Receipt:   []string{"mingos", "install", "receipt.json"},
+		Lock:      []string{"mingos", "install.lock"},
+		Release:   []string{"mingos", "release"},
+	}
+}
 
 // ReleaseName is the file name of program built for goos and goarch in a
 // release directory: <program>_<goos>_<goarch>, with .exe on Windows.
-func ReleaseName(program, goos, goarch string) string { return "" }
+func ReleaseName(program, goos, goarch string) string {
+	name := program + "_" + goos + "_" + goarch
+	if goos == "windows" {
+		name += ".exe"
+	}
+	return name
+}
 
 // TempName is the one temporary file the installer writes next to target
 // before it renames it into place: same directory, a fixed name, never
-// ending in .json.
-func TempName(target string) string { return "" }
+// ending in .json (the root reads every .json file of the components
+// directory as a manifest).
+func TempName(target string) string {
+	return filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".installing")
+}
+
+// AsideName is where a program that may be running is moved before its
+// replacement is renamed into place, on a system that cannot replace a
+// running program's file (Windows): same directory, a fixed name.
+func AsideName(target string) string {
+	return filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".replaced")
+}
+
+// Component is the installer's component name: its manifest is
+// <Component>.json in the components directory.
+const Component = "install"
+
+// Places are the absolute paths of everything the installer reads and
+// writes on this system, built on the base directories.
+type Places struct {
+	Root      string // the root program, on PATH
+	Installer string // the installer program, off PATH
+	Manifest  string // its manifest in the root's components directory
+	Receipt   string // the install record
+	Lock      string // the side lock file
+	Release   string // the fixed release directory a first install names
+	Bases     Bases
+}
+
+// Bases are the base directories the places were built on, each with the
+// variable it came from.
+type Bases struct {
+	Programs basedir.Dir `json:"programs"`
+	Data     basedir.Dir `json:"data"`
+	Cache    basedir.Dir `json:"cache"`
+}
+
+// Resolve builds the places on the base directories of env, spelled the
+// way this system spells them.
+func Resolve(env basedir.Env) (Places, error) {
+	sp := Current()
+	programs, err := basedir.Programs(env)
+	if err != nil {
+		return Places{}, err
+	}
+	data, err := basedir.Data(env)
+	if err != nil {
+		return Places{}, err
+	}
+	cache, err := basedir.Cache(env)
+	if err != nil {
+		return Places{}, err
+	}
+	components, err := contract.ComponentsDir(env)
+	if err != nil {
+		return Places{}, err
+	}
+	below := func(base basedir.Dir, elems []string) string {
+		return filepath.Join(append([]string{base.Path}, elems...)...)
+	}
+	return Places{
+		Root:      below(programs, sp.Root),
+		Installer: below(data, sp.Installer),
+		Manifest:  filepath.Join(components.Path, Component+".json"),
+		Receipt:   below(data, sp.Receipt),
+		Lock:      below(cache, sp.Lock),
+		Release:   below(cache, sp.Release),
+		Bases:     Bases{Programs: programs, Data: data, Cache: cache},
+	}, nil
+}

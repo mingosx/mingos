@@ -5,8 +5,9 @@ words it answers to by putting one manifest into the components directory;
 the root reads every manifest on each call and forwards a word to the
 program that claims it. The Go package beside this file
 (`github.com/mingosx/mingos/root/contract`) reads and judges manifests
-(`Decode`, `ValidName`), says where the directory is (`ComponentsDir`) and
-reads what the root hands a component (`Take`); `samples/` holds the
+(`Decode`, `ValidName`), says where the directory is (`ComponentsDir`),
+reads what the root hands a component (`Take`) and what the root says
+about itself (`DecodeIdentity`, see the last section); `samples/` holds the
 owner's samples, each named after the outcome it must give (`ok*.json`
 decodes, `<problem>*.json` is refused with that problem).
 
@@ -125,3 +126,29 @@ exactly once:
    another component's word whose work calls back into it (A calling B
    while B calls A). Every pass through it starts the count again from 1,
    so the root's limit never stops such a loop and it never ends.
+
+## What the root says about itself: `mingos --version`
+
+`mingos --version` prints the root's identity, one JSON object on one line
+on stdout, and exits 0; every other output of the root carries the same
+four fields. A component that installs or checks the root reads it with
+`DecodeIdentity`.
+
+```json
+{"program": "mingos", "version": "0.1.0",
+ "commit": "0123456789abcdef0123456789abcdef01234567", "modified": false}
+```
+
+- `"program"` (string): always `mingos`, so the root's output is told
+  apart from what a component prints after a forward.
+- `"version"` (string): the root's program version.
+- `"commit"` (string): the commit the root was built from; empty when the
+  build recorded none (built with `-buildvcs=false`, or outside a git
+  checkout).
+- `"modified"` (boolean or `null`): `true` when that tree had uncommitted
+  changes, `false` when it had none, `null` when the build recorded
+  nothing about it — whether the tree was clean is then not known.
+
+Fields may be added; a reader ignores those it does not know.
+`DecodeIdentity` refuses anything that is not one JSON object (empty, cut
+short, a list, `null`).

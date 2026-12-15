@@ -1,5 +1,6 @@
 // Package basedir computes the base directories every mingos program builds
-// its per-user paths on: one for data (Data), one for caches (Cache). It
+// its per-user paths on: one for data (Data), one for caches (Cache), one
+// for the programs a user runs by name (Programs). It
 // reads no environment itself: the entry of each program reads the
 // variables named below once and passes them in.
 //
@@ -36,7 +37,7 @@ type Dir struct {
 	Ignored string // a variable that was set but not used (an XDG variable holding a relative path); "" when none
 }
 
-// Errors Data and Cache report, matched with errors.Is.
+// Errors Data, Cache and Programs report, matched with errors.Is.
 var (
 	ErrUnset       = errors.New("basedir: required variable is unset or empty")
 	ErrNotAbsolute = errors.New("basedir: variable is not an absolute path")

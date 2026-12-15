@@ -28,6 +28,11 @@ func localAppData(env Env) (Dir, error) {
 
 // Programs returns the per-user programs base directory:
 // %LOCALAPPDATA%\Programs, under the same rule as Data.
-//
-// Stub: not written yet.
-func Programs(env Env) (Dir, error) { return Dir{}, nil }
+func Programs(env Env) (Dir, error) {
+	d, err := localAppData(env)
+	if err != nil {
+		return Dir{}, err
+	}
+	d.Path = filepath.Join(d.Path, "Programs")
+	return d, nil
+}

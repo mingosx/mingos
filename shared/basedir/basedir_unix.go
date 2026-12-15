@@ -30,22 +30,28 @@ func xdg(name, value, home string, below ...string) (Dir, error) {
 	if filepath.IsAbs(value) {
 		return Dir{Path: filepath.Clean(value), Source: name}, nil
 	}
-	var ignored string
-	if value != "" {
-		ignored = name
+	d, err := underHome(home, below...)
+	if err != nil {
+		return Dir{}, fmt.Errorf("%w (and %s holds no absolute path)", err, name)
 	}
+	if value != "" {
+		d.Ignored = name
+	}
+	return d, nil
+}
+
+// underHome is home joined with below; home must be an absolute path.
+func underHome(home string, below ...string) (Dir, error) {
 	switch {
 	case home == "":
-		return Dir{}, fmt.Errorf("%w: %s (and %s holds no absolute path)", ErrUnset, VarHome, name)
+		return Dir{}, fmt.Errorf("%w: %s", ErrUnset, VarHome)
 	case !filepath.IsAbs(home):
 		return Dir{}, fmt.Errorf("%w: %s=%q", ErrNotAbsolute, VarHome, home)
 	}
-	return Dir{Path: filepath.Join(append([]string{home}, below...)...), Source: VarHome, Ignored: ignored}, nil
+	return Dir{Path: filepath.Join(append([]string{home}, below...)...), Source: VarHome}, nil
 }
 
 // Programs returns the per-user programs base directory: $HOME/.local/bin.
 // The XDG Base Directory specification names this directory but no
 // variable for it, so only HOME counts; it must be an absolute path.
-//
-// Stub: not written yet.
-func Programs(env Env) (Dir, error) { return Dir{}, nil }
+func Programs(env Env) (Dir, error) { return underHome(env.Home, ".local", "bin") }

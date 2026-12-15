@@ -13,14 +13,6 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Identity is what every output of the root says about the root itself.
-type Identity struct {
-	Program  string `json:"program"` // always Name
-	Version  string `json:"version"`
-	Commit   string `json:"commit"`   // the commit the root was built from; "" when the build recorded none
-	Modified *bool  `json:"modified"` // that tree had uncommitted changes; null when the build recorded nothing about it
-}
-
 // FieldDoc describes one field of the root's outputs.
 type FieldDoc struct {
 	Name        string `json:"name"`
@@ -28,8 +20,8 @@ type FieldDoc struct {
 	Description string `json:"description"`
 }
 
-// IdentityFields describes the fields of Identity, which --version prints
-// alone and --help and every error object carry.
+// IdentityFields describes the fields of contract.Identity, which
+// --version prints alone and --help and every error object carry.
 var IdentityFields = []FieldDoc{
 	{"program", "string", "always " + Name + ": the output is the root's, not a forwarded component's"},
 	{"version", "string", "the root's program version"},
@@ -42,8 +34,8 @@ var IdentityFields = []FieldDoc{
 // commit and whether the tree was modified; a build without it records
 // neither, and the identity then says it does not know, not that the tree
 // was clean).
-func NewIdentity(version string, info *debug.BuildInfo) Identity {
-	id := Identity{Program: Name, Version: version}
+func NewIdentity(version string, info *debug.BuildInfo) contract.Identity {
+	id := contract.Identity{Program: Name, Version: version}
 	if info == nil {
 		return id
 	}
@@ -64,7 +56,7 @@ type Input struct {
 	Args     []string    // the arguments after the program name
 	Env      []string    // the root's whole environment, handed on to a component
 	Base     basedir.Env // the variables the components directory is built on
-	Identity Identity
+	Identity contract.Identity
 	Stdout   io.Writer
 	Stderr   io.Writer
 }
@@ -149,7 +141,7 @@ func notClaimed(o output, reg *registry.Registry, dir basedir.Dir, word string) 
 
 // output writes the root's one JSON object.
 type output struct {
-	id   Identity
+	id   contract.Identity
 	w    io.Writer // stdout
 	errw io.Writer // stderr, only for a result that could not be written
 }
@@ -169,7 +161,7 @@ func (o output) read(v any) int {
 // errorOut is an error object carrying the root's identity.
 type errorOut struct {
 	*cli.Error
-	Identity
+	contract.Identity
 }
 
 // fail writes the error object and returns exit. A reader gone away does
@@ -187,6 +179,6 @@ func (o output) write(exit int, e *cli.Error) int {
 // handler; it returns the code to exit with. It looks nothing up in
 // CodeTable: the bug may be a row missing there, and the crash exit must
 // not crash again.
-func Crash(id Identity, w io.Writer, v any) int {
+func Crash(id contract.Identity, w io.Writer, v any) int {
 	return output{id: id, w: w}.write(ExitInternal, cli.NewError(string(CodeInternal), fmt.Sprintf("the root crashed: %v", v), crashHint, nil))
 }
