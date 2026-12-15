@@ -33,6 +33,7 @@ const (
 	ReasonStopped          = "stopped"           // unprocessed: the run was stopped before its package ended
 	ReasonPlatformExcluded = "platform_excluded" // unprocessed: named, but built only on other platforms
 	ReasonNotFound         = "not_found"         // unprocessed: named, but no test has this name
+	ReasonSwitchedOff      = "switched_off"      // unprocessed: named, but its switch is off (its variable not given)
 )
 
 // Outcome values.
@@ -75,11 +76,22 @@ type Selection struct {
 	Decided          []Outcome       // selected but known unprocessed without running
 	OutOfScope       []discover.Test // built here, outside the scope's tiers
 	PlatformExcluded []discover.Test // not selected: built only on other platforms
+	SwitchedOff      []SwitchedOff   // not selected: behind a switch that is off
+}
+
+// SwitchedOff is a test left out because its switch is off.
+type SwitchedOff struct {
+	Package  string `json:"package"`
+	Test     string `json:"test"`
+	Variable string `json:"variable"` // the variable that turns it on when given a non-empty value
 }
 
 // Select applies s to pkgs. Named tests are selected by exact name in every
-// package whatever their tier; otherwise the scope's tiers decide.
-func Select(pkgs []discover.Package, s Scope) Selection {
+// package whatever their tier; otherwise the scope's tiers decide. A test
+// behind a switch takes part only when on reports its variable on: when it
+// is off, the test is listed as switched off, or, when named, decided
+// unprocessed.
+func Select(pkgs []discover.Package, s Scope, on func(variable string) bool) Selection {
 	var sel Selection
 	named := map[string]bool{}
 	for _, n := range s.Named {
@@ -96,7 +108,13 @@ func Select(pkgs []discover.Package, s Scope) Selection {
 		for _, t := range p.Tests {
 			_, isNamed := named[t.Name]
 			inScope := isNamed || (len(named) == 0 && slices.Contains(s.Tiers, t.Tier))
+			off := t.Switch != "" && !on(t.Switch)
 			switch {
+			case off && isNamed:
+				sel.Decided = append(sel.Decided, decided(t, ReasonSwitchedOff))
+			case off && len(named) == 0:
+				sel.SwitchedOff = append(sel.SwitchedOff, SwitchedOff{Package: t.Package, Test: t.Name, Variable: t.Switch})
+			case off:
 			case inScope && len(p.Unparsable) > 0:
 				sel.Decided = append(sel.Decided, decided(t, ReasonUnparsable))
 			case inScope:
@@ -132,6 +150,13 @@ func decided(t discover.Test, reason string) Outcome {
 // SortOutcomes orders outcomes by package, then test.
 func SortOutcomes(os []Outcome) {
 	slices.SortFunc(os, func(a, b Outcome) int {
+		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Test, b.Test))
+	})
+}
+
+// SortSwitchedOff orders switched-off tests by package, then name.
+func SortSwitchedOff(ts []SwitchedOff) {
+	slices.SortFunc(ts, func(a, b SwitchedOff) int {
 		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Test, b.Test))
 	})
 }

@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-func ignoreBrokenPipeSignal() {}
+func catchBrokenPipeSignal() {}
 
 // ERROR_NO_DATA is what a write to a pipe whose reader is gone returns.
 const errorNoData = syscall.Errno(232)

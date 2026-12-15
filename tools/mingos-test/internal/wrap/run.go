@@ -17,12 +17,14 @@ import (
 	"github.com/mingosx/mingos/tools/mingos-test/internal/proc"
 )
 
-// Main is the -exec layer. args are what go test passes: the test program
-// followed by its flags; env is the wrapper's own environment.
+// Main is the -exec layer. wd is the wrapper's working directory, the
+// source directory of the package go test runs; args are what go test
+// passes: the test program followed by its flags; env is the wrapper's own
+// environment.
 // It returns the code to exit with; when the test program died of a signal
 // (or the wrapper was aborted) it ends the wrapper by that signal instead.
-func Main(configPath string, args, env []string) int {
-	w, err := prepare(configPath, args)
+func Main(configPath, wd string, args, env []string) int {
+	w, err := prepare(configPath, wd, args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mingos-test -exec: %v\n", err)
 		return command.WrapFailed
@@ -42,7 +44,7 @@ type wrapper struct {
 	tmp  string // this test program's TMPDIR
 }
 
-func prepare(configPath string, args []string) (*wrapper, error) {
+func prepare(configPath, wd string, args []string) (*wrapper, error) {
 	if len(args) == 0 {
 		return nil, errors.New("no test program to run")
 	}
@@ -53,10 +55,6 @@ func prepare(configPath string, args []string) (*wrapper, error) {
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("config %s: %v", configPath, err)
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return nil, err
 	}
 	key, err := RealDir(wd)
 	if err != nil {
@@ -112,7 +110,7 @@ func (w *wrapper) run(parent []string) proc.Status {
 	}()
 
 	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
+	cli.Go(func() { _ = cmd.Wait(); close(done) })
 	timer := time.NewTimer(w.pkg.Limit)
 	defer timer.Stop()
 	select {

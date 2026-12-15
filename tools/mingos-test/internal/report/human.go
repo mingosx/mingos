@@ -194,6 +194,9 @@ func asides(s Summary) string {
 	if n := len(s.PlatformExcluded); n > 0 {
 		parts = append(parts, fmt.Sprintf("只在别的系统上编 %d 条", n))
 	}
+	if n := len(s.SwitchedOff); n > 0 {
+		parts = append(parts, fmt.Sprintf("开关关着 %d 条", n))
+	}
 	if len(parts) == 0 {
 		return ""
 	}
@@ -214,6 +217,7 @@ var reasons = map[string]string{
 	run.ReasonStopped:          "没处理完：运行被停下",
 	run.ReasonPlatformExcluded: "没处理完：只在别的系统上编",
 	run.ReasonNotFound:         "没处理完：没有这个名字的测试",
+	run.ReasonSwitchedOff:      "没处理完：点了名，但它的开关关着（变量没给）",
 }
 
 func reasonText(r string) string {

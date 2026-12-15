@@ -29,6 +29,9 @@ type Test struct {
 	Package string `json:"package"`
 	Name    string `json:"test"`
 	Tier    int    `json:"tier"`
+	// Switch is the environment variable a //mingos:switch directive puts
+	// the test behind; "" when it is behind none.
+	Switch string `json:"-"`
 }
 
 // Package is one package that has test files in this module.
@@ -53,7 +56,7 @@ type Problem struct {
 // Error codes of discovery.
 const (
 	CodeGoList       = "go_list_failed"
-	CodeBadDirective = "bad_tier_directive"
+	CodeBadDirective = "bad_directive"
 	CodeWalk         = "module_walk_failed"
 )
 
@@ -77,7 +80,7 @@ func Load(ctx context.Context, g gocmd.Go, root, sealPath string, tiers []int) (
 		pkgs = append(pkgs, r.pkg(l))
 	}
 	if len(r.bad) > 0 {
-		return nil, cli.NewError(CodeBadDirective, "malformed //mingos: directives in "+files(r.bad)+"; the only directive is //mingos:tier N with N = 1, 2 or 3, in the doc comment of a test, fuzz target or example", "fix the directive and run again", r.bad)
+		return nil, cli.NewError(CodeBadDirective, "malformed //mingos: directives in "+files(r.bad)+"; the directives are //mingos:tier N with N = 1, 2 or 3 and //mingos:switch NAME with one environment variable, each at most once in the doc comment of a test, fuzz target or example", "fix the directive and run again", r.bad)
 	}
 	return pkgs, nil
 }

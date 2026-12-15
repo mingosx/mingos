@@ -70,7 +70,10 @@ func (a *App) Run(ctx context.Context) int {
 		return a.fail(ctx, err)
 	}
 	scope := a.scope()
-	sel := run.Select(pre.packages, scope)
+	sel := run.Select(pre.packages, scope, func(variable string) bool {
+		v, _ := lookup(a.Env, variable) // an empty value counts as not given
+		return v != ""
+	})
 	reads := readings.Read(ctx, readings.Git{Path: a.GitPath, Env: append(slices.Clone(a.Env), "GIT_OPTIONAL_LOCKS=0"), Dir: pre.root})
 	// A replay (--seed given) runs serially, so the order it reproduces is
 	// not disturbed by tests running side by side.
@@ -93,11 +96,13 @@ func (a *App) Run(ctx context.Context) int {
 	}
 	run.SortTests(sel.OutOfScope)
 	run.SortTests(sel.PlatformExcluded)
+	run.SortSwitchedOff(sel.SwitchedOff)
 	sum := report.Summary{Type: "summary", Version: command.Version, RunID: a.RunID, Scope: scope, Command: a.Command,
 		ModuleRoot: pre.root, Readings: reads, Seed: seed, SeedSource: seedSource, Parallelism: parallelism,
 		Timeout: a.timeout(), DurationMS: a.Now().Sub(start).Milliseconds(), GoCache: pre.cache,
 		Outcomes: nonNil(res.Outcomes), PlatformExcluded: nonNil(sel.PlatformExcluded), OutOfScope: nonNil(sel.OutOfScope),
-		Stopped: res.Stopped, RunnerOutput: res.RunnerOutput}
+		SwitchedOff: nonNil(sel.SwitchedOff),
+		Stopped:     res.Stopped, RunnerOutput: res.RunnerOutput}
 	code := sum.Count()
 	a.Out.Summary(sum)
 	return code

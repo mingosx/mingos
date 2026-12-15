@@ -142,7 +142,7 @@ var crash struct {
 // writes report it and the command decides.
 func Main(onCrash func(v any) int, body func() int) {
 	crash.handler = onCrash
-	ignoreBrokenPipeSignal()
+	catchBrokenPipeSignal()
 	os.Exit(guarded(body))
 }
 

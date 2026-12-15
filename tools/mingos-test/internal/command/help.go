@@ -27,6 +27,7 @@ type HelpDoc struct {
 	MachineOut   string     `json:"machine_output"`
 	Writes       string     `json:"writes"`
 	TierRule     string     `json:"tier_directive"`
+	SwitchRule   string     `json:"switch_directive"`
 	Arguments    []Argument `json:"arguments"`
 	Options      []Option   `json:"options"`
 	ExitCodes    cli.Table  `json:"exit_codes"`
@@ -50,7 +51,11 @@ func Help() HelpDoc {
 			"The go commands it starts run with the caller's environment and write only what go always writes: " +
 			"its build cache (GOCACHE when given) and telemetry. Test processes see a sealed home instead of the real one.",
 		TierRule: "A test declares its tier with the line //mingos:tier N (N = 1, 2 or 3) in its doc comment; without one it is tier 1. " +
-			"Any other //mingos: line, or a tier directive not on a test function, stops the run naming the file.",
+			"Any other //mingos: line, or a directive not on a test function or given twice, stops the run naming the file and line (error code bad_directive).",
+		SwitchRule: "A test that runs only when the caller turns it on declares //mingos:switch NAME (one environment variable name) in its doc comment. " +
+			"With NAME unset or empty the switch is off: the test is not selected, not counted, and listed in the summary's switched_off with its variable — " +
+			"so a run that exits 0 did not run it; named on the command line it is recorded unprocessed with reason switched_off. " +
+			"Give NAME a non-empty value to turn it on; the test process sees the value only if the sealing module's environment whitelist passes NAME. A switch without a name, or with two, stops the run like a bad tier directive.",
 		Arguments: []Argument{{Name: "TestName", Repeatable: true,
 			Description: "run exactly the tests with this name, in every package, whatever their tier; a name that matches no test is reported unprocessed"}},
 		Options:      Options,
@@ -64,7 +69,7 @@ func Help() HelpDoc {
 func (h HelpDoc) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n\n%s\n\nUsage: %s\n\n%s\n%s\n%s\n\n%s\n\nArguments:\n", h.Name, h.Version, h.Summary, h.Usage,
-		h.HumanOutput, h.MachineOut, h.Writes, h.TierRule)
+		h.HumanOutput, h.MachineOut, h.Writes, h.TierRule+"\n"+h.SwitchRule)
 	for _, a := range h.Arguments {
 		fmt.Fprintf(&b, "  %-22s %s\n", a.Name+"...", a.Description)
 	}

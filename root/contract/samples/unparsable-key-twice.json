@@ -1,0 +1,1 @@
+{"min_reader_version": 1, "min_writer_version": 1, "program": "/opt/example/bin/example", "words": [{"name": "example", "description": "does the example's work"}], "program": "/opt/other/bin/other"}

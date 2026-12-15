@@ -16,11 +16,12 @@ import (
 	"unicode/utf8"
 )
 
-// directivePrefix starts every mingos directive; tierDirective is the only
-// one there is.
+// directivePrefix starts every mingos directive in a test file; there are
+// two: the tier of a test, and the switch it stands behind.
 const (
 	directivePrefix = "//mingos:"
-	tierDirective   = "//mingos:tier "
+	tierDirective   = "//mingos:tier"
+	switchDirective = "//mingos:switch"
 )
 
 type parsedFile struct {
@@ -67,42 +68,64 @@ func (r *reader) file(filename, importPath string) parsedFile {
 			out.sealed = out.sealed || callsSeal(fn, sealName(f, r.sealPath))
 		}
 	}
-	declared := map[int]bool{}
+	declared := map[string]bool{} // directive kind and test index, once each
 	for _, cg := range f.Comments {
 		for _, c := range cg.List {
 			if !strings.HasPrefix(c.Text, directivePrefix) {
 				continue
 			}
 			i, onTest := docs[cg]
-			tier, problem := r.tier(c.Text)
+			kind, apply, problem := r.directive(c.Text)
+			key := kind + "@" + strconv.Itoa(i)
 			switch {
 			case problem == "" && !onTest:
-				problem = "tier directive is not in the doc comment of a test, fuzz target or example"
-			case problem == "" && declared[i]:
-				problem = "second tier directive on the same test"
+				problem = kind + " directive is not in the doc comment of a test, fuzz target or example"
+			case problem == "" && declared[key]:
+				problem = "second " + kind + " directive on the same test"
 			}
 			if problem != "" {
 				r.bad = append(r.bad, Problem{File: rel, Line: fset.Position(c.Pos()).Line, Problem: problem})
 				continue
 			}
-			declared[i] = true
-			out.tests[i].Tier = tier
+			declared[key] = true
+			apply(&out.tests[i])
 		}
 	}
 	return out
 }
 
-// tier parses "//mingos:tier N".
-func (r *reader) tier(text string) (int, string) {
-	arg, ok := strings.CutPrefix(text, tierDirective)
-	if !ok {
-		return 0, "unknown directive " + strconv.Quote(text)
+// directive parses one directive line: "//mingos:tier N" or
+// "//mingos:switch NAME". It returns the directive's kind, what it sets on
+// its test, and what is wrong with it ("" when nothing).
+func (r *reader) directive(text string) (kind string, apply func(*Test), problem string) {
+	name, arg, _ := strings.Cut(text, " ")
+	args := strings.Fields(arg)
+	switch name {
+	case tierDirective:
+		n, err := strconv.Atoi(strings.Join(args, " "))
+		if err != nil || !slices.Contains(r.tiers, n) {
+			return "tier", nil, "tier must be one of 1, 2, 3: " + strconv.Quote(text)
+		}
+		return "tier", func(t *Test) { t.Tier = n }, ""
+	case switchDirective:
+		if len(args) != 1 || !isVariableName(args[0]) {
+			return "switch", nil, "a switch names exactly one environment variable, //mingos:switch NAME: " + strconv.Quote(text)
+		}
+		return "switch", func(t *Test) { t.Switch = args[0] }, ""
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(arg))
-	if err != nil || !slices.Contains(r.tiers, n) {
-		return 0, "tier must be one of 1, 2, 3: " + strconv.Quote(text)
+	return "unknown", nil, "unknown directive " + strconv.Quote(text)
+}
+
+// isVariableName reports whether s is a portable environment variable name:
+// letters, digits and underscores, not starting with a digit.
+func isVariableName(s string) bool {
+	for i, c := range s {
+		letter := c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+		if !letter && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
 	}
-	return n, ""
+	return s != ""
 }
 
 // isUnit reports whether go test runs fn as a top-level unit: a test

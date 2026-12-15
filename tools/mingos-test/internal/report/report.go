@@ -63,18 +63,19 @@ type Summary struct {
 	Command    []string  `json:"command"`
 	ModuleRoot string    `json:"module_root"`
 	readings.Readings
-	Seed             int64           `json:"seed"`
-	SeedSource       string          `json:"seed_source"`
-	Parallelism      int             `json:"parallelism"`
-	Timeout          Timeout         `json:"timeout"`
-	DurationMS       int64           `json:"duration_ms"`
-	GoCache          GoCache         `json:"gocache"`
-	Counts           Counts          `json:"counts"`
-	Outcomes         []run.Outcome   `json:"outcomes"`
-	PlatformExcluded []discover.Test `json:"platform_excluded"`
-	OutOfScope       []discover.Test `json:"out_of_scope"`
-	Stopped          bool            `json:"stopped"`
-	RunnerOutput     string          `json:"runner_output,omitempty"`
+	Seed             int64             `json:"seed"`
+	SeedSource       string            `json:"seed_source"`
+	Parallelism      int               `json:"parallelism"`
+	Timeout          Timeout           `json:"timeout"`
+	DurationMS       int64             `json:"duration_ms"`
+	GoCache          GoCache           `json:"gocache"`
+	Counts           Counts            `json:"counts"`
+	Outcomes         []run.Outcome     `json:"outcomes"`
+	PlatformExcluded []discover.Test   `json:"platform_excluded"`
+	OutOfScope       []discover.Test   `json:"out_of_scope"`
+	SwitchedOff      []run.SwitchedOff `json:"switched_off"` // behind a switch whose variable was not given: not selected, not counted
+	Stopped          bool              `json:"stopped"`
+	RunnerOutput     string            `json:"runner_output,omitempty"`
 }
 
 // Count fills Counts from Outcomes and returns the exit code the outcomes

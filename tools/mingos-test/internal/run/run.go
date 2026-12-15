@@ -161,9 +161,14 @@ func (r *Runner) goTest(ctx context.Context, p plan, ev *events) error {
 		case <-stopCtx.Done():
 			ev.stopped.Store(true)
 			_ = proc.Terminate(cmd.Process.Pid)
-			t := time.AfterFunc(stopGrace, func() { _ = proc.Kill(cmd.Process.Pid) })
-			<-finished
-			t.Stop()
+			grace := time.NewTimer(stopGrace)
+			defer grace.Stop()
+			select {
+			case <-grace.C:
+				_ = proc.Kill(cmd.Process.Pid)
+				<-finished
+			case <-finished:
+			}
 		case <-finished:
 		}
 	})

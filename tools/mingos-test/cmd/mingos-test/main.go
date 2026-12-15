@@ -39,7 +39,14 @@ func main() {
 		cli.Main(func(v any) int {
 			fmt.Fprintf(os.Stderr, "mingos-test -exec: internal error: %v\n", v)
 			return command.WrapFailed
-		}, func() int { return wrap.Main(config, os.Args[1:], os.Environ()) })
+		}, func() int {
+			wd, err := os.Getwd()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "mingos-test -exec: working directory: %v\n", err)
+				return command.WrapFailed
+			}
+			return wrap.Main(config, wd, os.Args[1:], os.Environ())
+		})
 		return
 	}
 	out := output()

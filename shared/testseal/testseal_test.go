@@ -88,3 +88,26 @@ func TestRealSealMakesHomeUncreatableAndLetsTestsRun(t *testing.T) {
 		t.Errorf("real seal: m.Run called %d time(s), Run returned %d; want exactly 1 call and its code 0", r.runs, code)
 	}
 }
+
+// [裁] 2026-12-15 06:16「入口经环境变量 MINGOS_FORBIDDEN_WORDS_FILE 拿路径，这个变量进环境白
+// 名单」. Oracle: the whitelist the seal and the -exec layer build test
+// environments from keeps it when the starter has it, and still drops a
+// variable that is not on the list.
+func TestEnvironKeepsTheWordListPath(t *testing.T) {
+	given := map[string]string{"MINGOS_FORBIDDEN_WORDS_FILE": "/x/words.txt", "NOT_ON_THE_LIST": "y"}
+	env := testseal.Environ(func(k string) (string, bool) { v, ok := given[k]; return v, ok })
+	has := func(kv string) bool {
+		for _, e := range env {
+			if e == kv {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("MINGOS_FORBIDDEN_WORDS_FILE=/x/words.txt") {
+		t.Errorf("Environ = %q; want MINGOS_FORBIDDEN_WORDS_FILE passed through", env)
+	}
+	if has("NOT_ON_THE_LIST=y") {
+		t.Errorf("Environ = %q; a variable not on the whitelist must be dropped", env)
+	}
+}
