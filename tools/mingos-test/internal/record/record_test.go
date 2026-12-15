@@ -206,15 +206,24 @@ func TestRecordKeyCoversEveryInputAndKeepsKeysApart(t *testing.T) {
 			}
 		})
 	}
-	// An empty list given and no list at all are two keys.
-	empty, none := recordKey(), recordKey()
-	empty.Words = nil
-	none.WordsGiven, none.Words = false, nil
-	if err := s.Write(empty, record.Record{Attempt: 1}); err != nil {
-		t.Fatalf("Write: %v", err)
-	}
-	if f := recordFind(t, s, none); f.Status == record.Hit {
-		t.Errorf("no word list found the record of an empty word list; want no Hit")
+	// An empty list given and no list at all are two keys. A store of its
+	// own: the "no word list given" row above already wrote that key here
+	// (the developer's stop, 2026-12-15: the first version asked for it in
+	// this store and could never pass).
+	{
+		apart, _ := recordStore(t)
+		empty, none := recordKey(), recordKey()
+		empty.Words = nil
+		none.WordsGiven, none.Words = false, nil
+		if err := apart.Write(empty, record.Record{Attempt: 1}); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if f := recordFind(t, apart, none); f.Status == record.Hit {
+			t.Errorf("no word list found the record of an empty word list; want no Hit")
+		}
+		if f := recordFind(t, apart, empty); f.Status != record.Hit {
+			t.Errorf("control: the empty word list's own key: status %v; want Hit", f.Status)
+		}
 	}
 	if f := recordFind(t, s, base); f.Status != record.Hit {
 		t.Errorf("after the other keys were written, the base key: status %v; want Hit (records of different keys live side by side)", f.Status)
