@@ -81,8 +81,10 @@ func sourceDir(from, cwd string) (string, error) {
 	case filepath.IsAbs(from):
 		return filepath.Clean(from), nil
 	case cwd == "":
-		return "", program.Fail(program.CodeNoSource, map[string]string{"source": from},
-			"--from %s is relative and the working directory cannot be read: give an absolute path", from)
+		e := program.Fail(program.CodeNoSource, map[string]string{"source": from},
+			"--from %s is relative and the working directory cannot be read", from)
+		e.Hint = "give --from as an absolute path"
+		return "", e
 	}
 	return filepath.Join(cwd, from), nil
 }
@@ -99,8 +101,13 @@ type output struct {
 func (o output) read(v any) int { return o.emit(true, cli.ExitOK, v) }
 
 // done writes the result of a word that writes, or its error. A reader
-// gone away changes nothing: the exit code is the result's.
+// gone away changes nothing: the exit code is the result's. A run the
+// caller aborted, once undone, ends by that signal and writes nothing.
 func (o output) done(err error, result any) int {
+	var aborted *install.AbortedError
+	if errors.As(err, &aborted) {
+		cli.ExitBySignal(aborted.Signal)
+	}
 	if err != nil {
 		return o.fail(err)
 	}

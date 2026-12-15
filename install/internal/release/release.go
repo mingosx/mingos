@@ -124,10 +124,15 @@ func readSums(dir string) (map[string]string, error) {
 // sumsUnread explains why SHA256SUMS could not be read: the directory is
 // not there, or it is there without SHA256SUMS, or reading failed.
 func sumsUnread(dir, p string, err error) error {
-	if info, serr := os.Stat(dir); serr != nil || !info.IsDir() {
+	info, serr := os.Stat(dir)
+	switch {
+	case errors.Is(serr, fs.ErrNotExist):
+		return program.Fail(program.CodeNoSource, map[string]string{"source": dir}, "the release directory %s is not there", dir)
+	case serr != nil:
+		return program.IOFailed("looking at", dir, serr)
+	case !info.IsDir():
 		return program.Fail(program.CodeNoSource, map[string]string{"source": dir}, "the release directory %s is not a directory", dir)
-	}
-	if errors.Is(err, fs.ErrNotExist) {
+	case errors.Is(err, fs.ErrNotExist):
 		return damaged(dir, "the release directory has no %s", SumsName)
 	}
 	return program.IOFailed("reading", p, err)

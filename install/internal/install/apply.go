@@ -174,17 +174,29 @@ func (w *writes) restoreRecord() error {
 func (s *survey) starts(c Config, t target) error {
 	tmp := layout.TempName(t.file.Path)
 	out, err := runVersion(tmp, c.Child, VersionLimit, c.Clock.After)
-	if err != nil {
+	var aborted *AbortedError
+	switch {
+	case errors.As(err, &aborted):
+		return err
+	case err != nil:
 		return wontStart(t, "%v", err)
 	}
 	name, commit, err := identify(t.file.Role, out)
 	switch {
 	case err != nil:
-		return wontStart(t, "its --version printed no identity (%v): %q", err, out)
+		return wontStart(t, "its --version printed no identity (%v): %d bytes starting %q", err, len(out), clip(string(out)))
 	case name != programName(t.file.Role) || commit != s.rel.Commit:
-		return wontStart(t, "its --version names %s at commit %q; the release is %s at commit %s", name, commit, programName(t.file.Role), s.rel.Commit)
+		return wontStart(t, "its --version names %q at commit %q; the release is %s at commit %s", clip(name), clip(commit), programName(t.file.Role), s.rel.Commit)
 	}
 	return nil
+}
+
+// clip keeps what a program printed short enough for a one-line message.
+func clip(s string) string {
+	if len(s) <= 80 {
+		return s
+	}
+	return s[:80] + "…"
 }
 
 func wontStart(t target, format string, args ...any) error {

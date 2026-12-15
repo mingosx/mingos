@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 
+	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/receipt"
 )
@@ -39,7 +41,9 @@ var uninstallOrder = []receipt.Role{receipt.RoleManifest, receipt.RoleRoot, rece
 // was installed is left and reported. No record: nothing to do. It needs no
 // release directory; one that is gone is said so, since installing again
 // then needs it built again.
-func Uninstall(c Config) (UninstallResult, error) {
+func Uninstall(c Config) (r UninstallResult, err error) {
+	source := c.Places.Release // until the record names one
+	defer func() { err = reachable(c, source, err) }()
 	l, err := acquire(c)
 	if err != nil {
 		return UninstallResult{}, err
@@ -49,11 +53,14 @@ func Uninstall(c Config) (UninstallResult, error) {
 	if err != nil {
 		return UninstallResult{}, err
 	}
-	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
+	r = UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
 	if !found {
 		return r, nil
 	}
 	r.Outcome, r.Source = Uninstalled, rec.Source
+	if rec.Source != "" {
+		source = rec.Source
+	}
 	owned := rec.Owned()
 	for _, f := range ordered(rec.AllFiles()) {
 		if err := r.removeFile(f, owned); err != nil {
@@ -72,13 +79,51 @@ func Uninstall(c Config) (UninstallResult, error) {
 			return r, err
 		}
 	}
-	info, err := os.Stat(rec.Source)
-	r.SourcePresent = err == nil && info.IsDir()
-	r.Restore = "run " + FirstInstall(c, rec.Source)
-	if !r.SourcePresent {
-		r.Restore = "the release directory " + rec.Source + " is gone: build it again, then " + r.Restore
-	}
+	r.SourcePresent, r.Restore = restore(c, rec.Source)
 	return r, nil
+}
+
+// restore says whether the release directory dir is there and how to
+// install from it again.
+func restore(c Config, dir string) (present bool, how string) {
+	problem := releaseProblem(dir)
+	run := "run " + FirstInstall(c, dir)
+	if problem == "" {
+		return true, run
+	}
+	return false, "the release directory " + dir + " " + problem + ": " + run + " once it is back"
+}
+
+// releaseProblem is what keeps the release directory dir from being
+// used: "" when it is a directory, else what was found.
+func releaseProblem(dir string) string {
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && info.IsDir():
+		return ""
+	case err == nil:
+		return "is not a directory"
+	case errors.Is(err, fs.ErrNotExist):
+		return "is gone, build it again"
+	}
+	return "cannot be looked at (" + err.Error() + ")"
+}
+
+// reachable gives a failed uninstall a next step the caller can still
+// take. Once the manifest is gone the root forwards uninstall no more, so
+// running the same command through the root leads nowhere; the installer
+// in the release directory dir still does it.
+func reachable(c Config, dir string, err error) error {
+	var e *program.Error
+	if err == nil || exists(c.Places.Manifest) || !errors.As(err, &e) {
+		return err
+	}
+	e.Hint = program.HintFor(e) + "; the root no longer forwards uninstall: run " +
+		quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall"
+	if problem := releaseProblem(dir); problem != "" {
+		e.Hint += " (the release directory " + problem + ")"
+	}
+	return e
 }
 
 // ordered is each path of files once, in uninstallOrder.

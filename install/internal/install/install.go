@@ -30,11 +30,18 @@
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.
 //
+// Aborted by a signal while a new program's --version runs, it ends that
+// program with its process group, undoes the run and ends by the signal; at
+// any other moment the signal ends it as a kill would.
+//
 // Known gaps, by ruling: a first install killed after making the record's
-// directory and before the record lands leaves empty directories the
-// record never names; an uninstall killed after removing the record and
-// before the directories leaves them too. A rerun installs, or says it is
-// done, either way.
+// directory and before the record lands leaves directories the record
+// never names — empty, or holding the record's temporary file when it was
+// killed between writing and renaming it. An uninstall run then finds no
+// record, says it is done and leaves both; an install run clears the
+// temporary file and installs. An uninstall killed after removing the
+// record and before the directories leaves them empty; a rerun says it is
+// done.
 package install
 
 import (
@@ -223,7 +230,7 @@ func look(c Config, from string) (*survey, error) {
 		return nil, err
 	}
 	if s.rel, err = release.Take(s.source.Path, c.Want); err != nil {
-		return nil, err
+		return nil, withSourceHint(c, s.source.Path, err)
 	}
 	manifest, err := json.Marshal(contract.Manifest{
 		MinReaderVersion: contract.FormatVersion, MinWriterVersion: contract.FormatVersion,
@@ -300,6 +307,21 @@ func sourceOf(c Config, from string, r receipt.Receipt) (Source, error) {
 	return Source{}, e
 }
 
+// withSourceHint fills in the next step when the release directory dir is
+// not there: build it again and install from it, or install from the fixed
+// release directory.
+func withSourceHint(c Config, dir string, err error) error {
+	var e *program.Error
+	if !errors.As(err, &e) || e.Code != program.CodeNoSource {
+		return err
+	}
+	e.Hint = "build the release directory again at " + dir + " and run " + FirstInstall(c, dir)
+	if dir != c.Places.Release {
+		e.Hint += ", or run the first install from the fixed one: " + FirstInstall(c, c.Places.Release)
+	}
+	return e
+}
+
 // FirstInstall is the command that installs from the release directory
 // dir with that release's own installer — the first install, and the way
 // back from any state.
@@ -313,7 +335,7 @@ func FirstInstall(c Config, dir string) string {
 func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
 	r := Result{Outcome: Installed, DryRun: dryRun, Source: s.source, InstalledCommit: s.rel.Commit, StillOld: []Running{},
 		Places: places{Root: c.Places.Root, Installer: c.Places.Installer, Manifest: c.Places.Manifest, Receipt: c.Places.Receipt}}
-	r.Writes = slices.Clone(lockWrites)
+	r.Writes = append([]string{}, lockWrites...) // a list even when empty
 	if s.done() {
 		r.Outcome = AlreadyInstalled
 	} else {
@@ -449,9 +471,13 @@ func absentDirs(dir string) ([]string, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, program.IOFailed("looking at", d, err)
 		}
-		if l, lerr := os.Lstat(d); lerr == nil {
+		l, lerr := os.Lstat(d)
+		switch {
+		case lerr == nil:
 			return nil, program.Fail(program.CodeTargetNotOurs, map[string]string{"path": d, "kind": string(kindOf(l))},
 				"%s is in the way: a directory is to be there", d)
+		case !errors.Is(lerr, fs.ErrNotExist):
+			return nil, program.IOFailed("looking at", d, lerr)
 		}
 		out = append(out, d)
 	}
@@ -459,6 +485,11 @@ func absentDirs(dir string) ([]string, error) {
 	return out, nil
 }
 
+// exists reports whether p is confirmed there; a path that cannot be
+// looked at is not. Its callers want just that: the lock is listed among
+// the writes unless it is known to be there already, and a failed
+// uninstall names the release's installer unless the manifest is known to
+// be there still (that command works either way).
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil

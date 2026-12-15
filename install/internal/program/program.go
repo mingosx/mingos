@@ -100,7 +100,7 @@ var CodeTable = []CodeInfo{
 	{CodeBaseDirUnknown, "a base directory cannot be found: " + basedir.VarHome + " is unset or not an absolute path (" + basedir.VarLocalAppData + " on Windows); nothing was written",
 		"run it again with " + basedir.VarHome + " set to an absolute path (" + basedir.VarLocalAppData + " on Windows)"},
 	{CodeNoSource, "no release directory to install from: --from was not given and the install record names none, or the one given or recorded is not a directory; nothing was written but the lock",
-		"run the first install from a release directory: <release>/" + Name + "_<goos>_<goarch> install --from <release>"},
+		"run the first install from a release directory with that release's own installer; the error's own hint names the command for this machine"},
 	{CodeReleaseDamaged, "SHA256SUMS does not vouch for a program of this platform: a byte changed, its line missing, the file cut short, or SHA256SUMS itself missing or unreadable as shasum -a 256 output; nothing was written but the lock",
 		"build the release directory again, then run the same command"},
 	{CodeReleaseUnexpected, "a program's build information is not what is expected — another main package, another platform, no commit, built from a modified tree, the two programs from different commits — or the release holds no program for this platform; nothing was written but the lock",
