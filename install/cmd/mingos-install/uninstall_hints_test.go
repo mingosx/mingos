@@ -17,7 +17,7 @@ import (
 // quotes and the punctuation a sentence puts after them.
 func absolutePaths(hint, home string) []string {
 	var out []string
-	for _, m := range regexp.MustCompile(`(?:^|[\s'"(=])(~?/[^\s'"(),;!?\]]+)`).FindAllStringSubmatch(hint, -1) {
+	for _, m := range regexp.MustCompile(`(?:^|[\s(=])['"]?(~?/[^\s'"(),;!?\]]+)`).FindAllStringSubmatch(hint, -1) {
 		p := strings.TrimRight(m[1], ".:")
 		if rest, ok := strings.CutPrefix(p, "~/"); ok {
 			p = filepath.Join(home, rest)
@@ -86,9 +86,10 @@ func TestAnUninstallWithTheManifestGoneAndTheRecordUnreadableHintsWhatIsThere(t 
 // then an install held inside the lock by a named pipe in place of
 // SHA256SUMS ([裁] ②); the release directory's uninstall started meanwhile
 // ends by itself — within this test's four minutes — with busy, and its
-// hint holds the one help lists for busy (it may add the command to run
-// again), not only the redirect for a manifest gone. Tier 3: it waits out
-// the installer's own lock wait.
+// hint holds the way out help lists for busy — its line up to where it
+// names the command to run again, which the hint may fill in with the
+// command that reaches the installer — not only the redirect for a
+// manifest gone. Tier 3: it waits out the installer's own lock wait.
 //
 //mingos:tier 3
 func TestAnUninstallThatFindsTheLockTakenKeepsTheBusyHint(t *testing.T) {
@@ -105,8 +106,9 @@ func TestAnUninstallThatFindsTheLockTakenKeepsTheBusyHint(t *testing.T) {
 	gate.waitReader(t, first, time.Minute)
 
 	obj := w.runWith(runOpts{timeout: 4 * time.Minute}, installerIn(src), w.env(), "uninstall").errorObject(t, "busy")
-	if h, want := str(t, obj, "hint"), tableHint(t, "busy"); !strings.Contains(h, want) {
-		t.Errorf("busy hint %q; want it to hold help's own hint for busy %q", h, want)
+	want, _, _ := strings.Cut(tableHint(t, "busy"), ", then run")
+	if h := str(t, obj, "hint"); !strings.Contains(h, want) {
+		t.Errorf("busy hint %q; want it to hold help's own way out for busy %q", h, want)
 	}
 	gate.release(t)
 	first.wait(t, 2*time.Minute).outcome(t, "installed")
