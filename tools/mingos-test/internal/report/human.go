@@ -90,7 +90,13 @@ func (h *Human) Progress(p Progress) error {
 	return nil
 }
 
-func (h *Human) Summary(s Summary) {
+func (h *Human) Summary(s Summary) error {
+	out := &stickyWriter{w: h.Out}
+	h.summary(s, out)
+	return out.err
+}
+
+func (h *Human) summary(s Summary, out io.Writer) {
 	if h.Redraw && h.done > 0 {
 		fmt.Fprintln(h.Err)
 	}
@@ -98,9 +104,9 @@ func (h *Human) Summary(s Summary) {
 	if !ok {
 		h.block(s)
 	}
-	fmt.Fprintf(h.Out, "范围        %s%s\n", scopeText(s.Scope), asides(s))
+	fmt.Fprintf(out, "范围        %s%s\n", scopeText(s.Scope), asides(s))
 	if s.Verdict != nil {
-		fmt.Fprintf(h.Out, "判决        %s\n", verdictText(*s.Verdict))
+		fmt.Fprintf(out, "判决        %s\n", verdictText(*s.Verdict))
 	}
 	listed, shown := 0, ""
 	for _, o := range s.Outcomes {
@@ -108,7 +114,7 @@ func (h *Human) Summary(s Summary) {
 			continue
 		}
 		if listed == listLimit {
-			fmt.Fprintf(h.Out, "  …… 还有 %d 条没通过的没列出（机读输出里有全部）\n", s.Counts.Failed+s.Counts.Unprocessed-listed)
+			fmt.Fprintf(out, "  …… 还有 %d 条没通过的没列出（机读输出里有全部）\n", s.Counts.Failed+s.Counts.Unprocessed-listed)
 			break
 		}
 		listed++
@@ -116,23 +122,23 @@ func (h *Human) Summary(s Summary) {
 		if name == "" {
 			name = o.File // a test file that does not parse: its tests have no names
 		}
-		fmt.Fprintf(h.Out, "%s %s  %s  %s\n", mark(false, h.ColorOut), o.Package, name, reasonText(o.Reason))
+		fmt.Fprintf(out, "%s %s  %s  %s\n", mark(false, h.ColorOut), o.Package, name, reasonText(o.Reason))
 		if o.Output == shown {
 			continue // the same package output, already shown under the previous test
 		}
 		shown = o.Output
 		for _, l := range lastLines(o.Output, outLines) {
-			fmt.Fprintf(h.Out, "      %s\n", l)
+			fmt.Fprintf(out, "      %s\n", l)
 		}
 	}
 	took := (time.Duration(s.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
 	switch {
 	case ok:
-		fmt.Fprintf(h.Out, "%s %d 条全部通过（用时 %v）\n", mark(true, h.ColorOut), s.Counts.Selected, took)
+		fmt.Fprintf(out, "%s %d 条全部通过（用时 %v）\n", mark(true, h.ColorOut), s.Counts.Selected, took)
 	case s.Counts.Selected == 0:
-		fmt.Fprintf(h.Out, "%s 没有选中任何测试（用时 %v）\n", mark(false, h.ColorOut), took)
+		fmt.Fprintf(out, "%s 没有选中任何测试（用时 %v）\n", mark(false, h.ColorOut), took)
 	default:
-		fmt.Fprintf(h.Out, "%s 失败 %d 条，没处理完 %d 条，通过 %d 条（共 %d 条，用时 %v）\n", mark(false, h.ColorOut),
+		fmt.Fprintf(out, "%s 失败 %d 条，没处理完 %d 条，通过 %d 条（共 %d 条，用时 %v）\n", mark(false, h.ColorOut),
 			s.Counts.Failed, s.Counts.Unprocessed, s.Counts.Passed, s.Counts.Selected, took)
 	}
 }
@@ -159,14 +165,31 @@ func (h *Human) block(s Summary) {
 	fmt.Fprintln(h.Err)
 }
 
-func (h *Human) Error(e *cli.Error) {
-	fmt.Fprintf(h.Err, "终止：%s\n", e.Message)
+func (h *Human) Error(e *cli.Error) error {
+	_, err := fmt.Fprintf(h.Err, "终止：%s\n", e.Message)
 	if e.Hint != "" {
 		fmt.Fprintf(h.Err, "提示：%s\n", e.Hint)
 	}
 	if e.Code != "usage" {
 		fmt.Fprintf(h.Err, "%s 没跑成（%s）\n", mark(false, h.ColorErr), e.Code)
 	}
+	return err
+}
+
+// stickyWriter keeps the first write error, so a rendering of many lines
+// reports whether all of it got out.
+type stickyWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *stickyWriter) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	n, err := s.w.Write(p)
+	s.err = err
+	return n, err
 }
 
 // verdictText says which commit was judged and what became of its record.

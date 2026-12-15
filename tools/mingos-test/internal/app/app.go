@@ -66,7 +66,7 @@ func (a *App) Run(ctx context.Context) int {
 		return a.fail(ctx, cli.NewError(codeTmp, err.Error(), "", nil))
 	}
 	defer removeAll(tmp)
-	if a.Request.Verdict {
+	if a.Request.Command == command.CommandVerdict {
 		return a.verdict(ctx, tmp, start)
 	}
 	sum, code, err := a.test(ctx, tmp, start, trial{dir: a.Dir, scope: a.scope(),
@@ -76,8 +76,7 @@ func (a *App) Run(ctx context.Context) int {
 	if err != nil {
 		return a.fail(ctx, err)
 	}
-	a.Out.Summary(sum)
-	return code
+	return report.Delivered(code, a.Out.Summary(sum))
 }
 
 // trial is one pass over the tests of a module: the directory go is asked
@@ -174,8 +173,7 @@ func (a *App) fail(ctx context.Context, err error) int {
 	if !errors.As(err, &e) {
 		e = cli.NewError(codeRun, err.Error(), "", nil)
 	}
-	a.Out.Error(e)
-	return command.ExitCannotRun
+	return report.Delivered(command.ExitCannotRun, a.Out.Error(e))
 }
 
 type prepared struct {

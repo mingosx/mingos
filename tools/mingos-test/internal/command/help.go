@@ -58,7 +58,7 @@ type HelpDoc struct {
 }
 
 const (
-	runUsage     = Name + " [options] [--] [TestName...]"
+	runUsage     = Name + " [" + CommandRun + "] [options] [--] [TestName...]"
 	verdictUsage = Name + " " + CommandVerdict + " [options] [--] COMMIT"
 )
 
@@ -69,7 +69,8 @@ func Help() HelpDoc {
 		Name:    Name,
 		Version: Version,
 		Summary: "Runs the Go tests of the current module and reports an outcome for every selected test: pass, fail or unprocessed. " +
-			"Two commands: run (no word: the default) tests the working tree as it is; verdict judges one committed version.",
+			"Two commands, picked by the first argument that is not an option: run (also when that argument is no command's word) tests the working tree as it is; verdict judges one committed version. " +
+			"A test named like a command word is named after --.",
 		Usage: runUsage + "\n" + verdictUsage,
 		HumanOutput: "People run it by hand: when stdout is a terminal the same result is rendered for reading " +
 			"(progress on stderr, the result on stdout), with the same exit code.",
@@ -117,12 +118,16 @@ func verdictDoc() CommandDoc {
 	return CommandDoc{
 		Name:  CommandVerdict,
 		Usage: verdictUsage,
-		Summary: "Judges one committed version: takes the commit's content out of the repository (read only: git archive) into a copy of its own " +
+		Summary: "Judges one committed version, asked in a clean checkout of it — the working tree's HEAD is the commit and git status shows nothing " +
+			"(else error not_at_candidate or dirty_worktree, exit 5), since this program, which judges, is built from that checkout. " +
+			"Takes the commit's content out of the repository (read only: git archive) into a copy of its own " +
 			"with a git repository that leads nowhere back, and runs every test of every tier there; the working tree is not looked at. " +
 			"When every test passed it writes a pass record, and a later verdict of the same content under the same settings recognises it " +
 			"and starts no test at all; records older than 7 days are not recognised. The private word list must be given in " + testseal.WordsVar +
 			": without it a verdict is not a pass. The summary carries a \"verdict\" object: commit, tree, reused, recorded, record_written, attempt, " +
-			"rerun_reason (\"\", \"expired\", \"broken\", \"too_new\") and records {path, source}; its commit and fingerprint are the named commit's.",
+			"rerun_reason (\"\", \"expired\", \"broken\", \"too_new\") and records {path, source}; its commit and fingerprint are the named commit's, " +
+			"its module_root the module's directory in the checkout. A reused verdict reports the recorded run's seed (seed_source \"record\"), parallelism, " +
+			"outcomes, platform_excluded and fingerprint; only its duration is its own.",
 		Writes: "One pass record below the cache base, in mingos/test: the cache base is $" + basedir.VarXDGCacheHome + " when it holds an absolute path, " +
 			"else $" + basedir.VarHome + "/.cache (" + basedir.VarLocalAppData + " on Windows); the summary's verdict.records names it and the variable it came from. " +
 			"Besides that, what run writes; nothing in the repository.",

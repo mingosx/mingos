@@ -31,5 +31,5 @@ func (m *Machine) Start(s Start) error { return m.run.Emit(s) }
 func (m *Machine) Progress(p Progress) error {
 	return m.run.Emit(p)
 }
-func (m *Machine) Summary(s Summary)  { _ = m.run.Emit(s) }
-func (m *Machine) Error(e *cli.Error) { _ = m.run.Emit(e) }
+func (m *Machine) Summary(s Summary) error  { return m.run.Emit(s) }
+func (m *Machine) Error(e *cli.Error) error { return m.run.Emit(e) }

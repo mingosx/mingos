@@ -37,11 +37,11 @@ var Codes = cli.Table{
 	{Code: ExitNothingSelected, Name: "nothing_selected", Meaning: "the scope holds no test in this module"},
 	{Code: ExitCannotRun, Name: "cannot_run", Meaning: "the project or the environment stops the run before any test starts; the error object says what"},
 	{Code: ExitInternal, Name: "internal", Meaning: "a bug in mingos-test"},
-	{Code: ExitOutputFailed, Name: "output_failed", Meaning: "stdout refused the output (a write failed, not a reader gone away): nothing on stdout to read"},
+	{Code: ExitOutputFailed, Name: "output_failed", Meaning: "stdout refused the output — a write failed, not a reader gone away: what the run or verdict did is not reported, whatever it was"},
 }
 
-// The commands. Run has no word: it is what the program does when the
-// first argument is not a command's word.
+// The commands, by the word that picks each. Run is also what the program
+// does when the first argument is not a command's word.
 const (
 	CommandRun     = "run"
 	CommandVerdict = "verdict"
@@ -96,14 +96,17 @@ type Option struct {
 	Commands    []string `json:"commands"` // the commands that take it
 }
 
-var both = []string{CommandRun, CommandVerdict}
+// Commands lists every command's word.
+var Commands = []string{CommandRun, CommandVerdict}
+
+var both = Commands
 
 // Options lists every option. Switches take no value (there is no way to
 // turn one off: leave it out).
 var Options = []Option{
 	{Name: "--full", Type: "bool", Commands: []string{CommandRun}, Description: "run every tier, tier 3 included; without it only tiers 1 and 2 run (tests named on the command line run whatever their tier); a verdict always runs every tier and takes no --full"},
 	{Name: "--seed", Value: "N", Type: "integer", Default: "random", Commands: both, Description: "seed for the shuffled test order; give a run's reported seed to replay its order (the tests then run one at a time)"},
-	{Name: "--timeout", Value: "DURATION", Type: "duration", Default: "per tier: 10s, 2m, 10m for each selected test of tier 1, 2, 3, summed per package", Commands: both, Description: "time limit for each test package (Go duration such as 90s or 5m); at the limit the package's whole process group is killed and its running test fails with reason \"timeout\""},
+	{Name: "--timeout", Value: "DURATION", Type: "duration", Default: "per tier: 10s, 2m, 10m for each selected test of tier 1, 2, 3, summed per package", Commands: []string{CommandRun}, Description: "time limit for each test package (Go duration such as 90s or 5m); at the limit the package's whole process group is killed and its running test fails with reason \"timeout\"; a verdict always keeps the tier limits, which are part of what its pass record stands for, and takes no --timeout"},
 	{Name: "--help", Short: "-h", Type: "bool", Commands: both, Description: "print this description and exit 0; JSON when stdout is not a terminal"},
 	{Name: "--version", Type: "bool", Commands: both, Description: "print the program version and exit 0"},
 }
@@ -117,9 +120,9 @@ type Request struct {
 	Timeout       time.Duration
 	TimeoutGiven  bool
 	Names         []string // tests named on the command line, in order, once each
-	// Verdict says the command is verdict; Commit is the commit it names,
-	// as the caller wrote it.
-	Verdict bool
+	// Command is the command picked: CommandRun or CommandVerdict. Commit
+	// is the commit a verdict names, as the caller wrote it.
+	Command string
 	Commit  string
 }
 
@@ -132,8 +135,8 @@ func (e *UsageError) Error() string { return e.Message }
 // --version win over everything else on the line (outside option values
 // and after "--"); otherwise every option is checked. The first argument
 // that is not an option, when it comes before "--" and is a command's
-// word, picks that command, wherever the options stand; every other
-// argument is the command's.
+// word, picks that command, wherever the options stand (without one the
+// command is run); every other argument is the command's.
 func Parse(args []string) (Request, error) {
 	switch {
 	case present(args, "--help", "-h"):
@@ -141,7 +144,7 @@ func Parse(args []string) (Request, error) {
 	case present(args, "--version"):
 		return Request{Version: true}, nil
 	}
-	var r Request
+	r := Request{Command: CommandRun}
 	var given []*Option
 	var positional []string
 	wordAllowed := true // the next positional may still be a command's word
@@ -152,8 +155,8 @@ func Parse(args []string) (Request, error) {
 			break
 		}
 		if !looksLikeOption(a) {
-			if wordAllowed && a == CommandVerdict {
-				r.Verdict = true
+			if wordAllowed && slices.Contains(Commands, a) {
+				r.Command = a
 			} else {
 				positional = append(positional, a)
 			}
@@ -182,16 +185,13 @@ func Parse(args []string) (Request, error) {
 			return Request{}, &UsageError{fmt.Sprintf("option %s: %v", o.Name, err)}
 		}
 	}
-	cmd := CommandRun
-	if r.Verdict {
-		cmd = CommandVerdict
-	}
+	cmd := r.Command
 	for _, o := range given {
 		if !slices.Contains(o.Commands, cmd) {
 			return Request{}, &UsageError{fmt.Sprintf("option %s is not an option of %s; %s takes %s", o.Name, cmd, cmd, optionsOf(cmd))}
 		}
 	}
-	if !r.Verdict {
+	if cmd == CommandRun {
 		r.addNames(positional)
 		return r, nil
 	}

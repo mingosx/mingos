@@ -18,8 +18,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mingosx/mingos/tools/mingos-test/internal/proc"
 )
 
 // FormatName names the record format in mingos-test's self-description.
@@ -38,7 +41,8 @@ func Dir(cacheBase string) string { return filepath.Join(cacheBase, "mingos", "t
 // in the key; nothing else does. Only its fingerprint is ever written.
 type Key struct {
 	Tree  string            // tree object id of the candidate commit
-	Dir   string            // where in the tree the verdict was asked, slash-separated, "" at the top: it decides the module that runs
+	Dir   string            // the module's directory in the tree, slash-separated, "" at the top
+	Entry string            // fingerprint of the program that judges (the running mingos-test): its rules decide the outcome
 	GoEnv []byte            // go's settings: GOVERSION, GOOS, GOARCH and the whole of go env -changed -json, asked with the caller's own environment
 	Env   map[string]string // whitelisted variables as the tests see them; a variable not set is absent
 	// WordsGiven says a word list was given; Words is its content then.
@@ -59,6 +63,7 @@ func (k Key) fingerprint() string {
 	field(binary.AppendUvarint(nil, FormatVersion))
 	field([]byte(k.Tree))
 	field([]byte(k.Dir))
+	field([]byte(k.Entry))
 	field(k.GoEnv)
 	names := make([]string, 0, len(k.Env))
 	for n := range k.Env {
@@ -93,10 +98,18 @@ type Test struct {
 
 // Record is what a passing verdict leaves.
 type Record struct {
-	Written     time.Time // when the record was written, by the writer's clock
-	Attempt     int       // which real run of this content passed: 1 for the first
-	Fingerprint string    // the content fingerprint of the run's readings
-	Passed      []Test    // the tests that passed
+	Written time.Time // when the record was written, by the writer's clock
+	Attempt int       // which real run of this content passed: 1 for the first
+	Run     Run       // what that run observed
+}
+
+// Run is what the passing run observed, as its summary reported it.
+type Run struct {
+	Fingerprint      string `json:"fingerprint"` // content fingerprint
+	Seed             int64  `json:"seed"`
+	Parallelism      int    `json:"parallelism"`
+	Passed           []Test `json:"passed"`            // the tests that passed
+	PlatformExcluded []Test `json:"platform_excluded"` // tests built only on other systems, not selected
 }
 
 // Status is what Find made of the record of a key.
@@ -176,25 +189,69 @@ func (s Store) Write(k Key, r Record) error {
 		}
 	}
 	reader, writer := FormatVersion, FormatVersion
-	passed := r.Passed
-	if passed == nil {
-		passed = []Test{}
-	}
+	run := r.Run
+	run.Passed, run.PlatformExcluded = nonNil(run.Passed), nonNil(run.PlatformExcluded)
 	data, err := json.Marshal(file{MinReaderVersion: &reader, MinWriterVersion: &writer, Key: k.fingerprint(),
-		Written: s.Now().UTC(), Attempt: r.Attempt, Fingerprint: r.Fingerprint, Passed: passed})
+		Written: s.Now().UTC(), Attempt: r.Attempt, Run: &run})
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
+	s.sweep()
 	return replace(path, append(data, '\n'))
+}
+
+func nonNil(ts []Test) []Test {
+	if ts == nil {
+		return []Test{}
+	}
+	return ts
+}
+
+// tempPrefix starts the name of a record being written; the writer's
+// process id follows.
+const tempPrefix = ".tmp-"
+
+// staleTemp is how old a temporary file of a writer that is gone must be
+// before it is removed.
+const staleTemp = time.Hour
+
+// sweep removes what writers killed half way left in the directory:
+// temporary files of this store whose writer is no longer running and
+// that are older than staleTemp. A failure only leaves them for later.
+func (s Store) sweep() {
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		pid, ok := tempWriter(e.Name())
+		if !ok || proc.Alive(pid) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && s.Now().Sub(fi.ModTime()) > staleTemp {
+			_ = os.Remove(filepath.Join(s.Dir, e.Name()))
+		}
+	}
+}
+
+// tempWriter reads the writer's process id from a temporary file's name.
+func tempWriter(name string) (int, bool) {
+	rest, ok := strings.CutPrefix(name, tempPrefix)
+	digits, _, cut := strings.Cut(rest, "-")
+	if !ok || !cut {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(digits)
+	return pid, err == nil && pid > 0
 }
 
 // replace writes data to a temporary file in path's directory and renames
 // it over path; the temporary file never outlives a failure.
 func replace(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-")
+	f, err := os.CreateTemp(filepath.Dir(path), tempPrefix+strconv.Itoa(os.Getpid())+"-")
 	if err != nil {
 		return err
 	}
@@ -237,14 +294,13 @@ type file struct {
 	Key              string    `json:"key"`
 	Written          time.Time `json:"written"`
 	Attempt          int       `json:"attempt"`
-	Fingerprint      string    `json:"fingerprint"`
-	Passed           []Test    `json:"passed"`
+	Run              *Run      `json:"run"`
 }
 
 func (f file) newerWriter() bool { return *f.MinWriterVersion > FormatVersion }
 
 func (f file) record() Record {
-	return Record{Written: f.Written, Attempt: f.Attempt, Fingerprint: f.Fingerprint, Passed: f.Passed}
+	return Record{Written: f.Written, Attempt: f.Attempt, Run: *f.Run}
 }
 
 // Decode reads one record file. A file that cannot be used comes back as a
@@ -277,6 +333,9 @@ func decode(data []byte) (file, error) {
 	case *v.Reader > FormatVersion:
 		return refuse(ProblemTooNew, "min_reader_version %d is above %d, the version this reader knows", *v.Reader, FormatVersion)
 	}
+	if err := keysOnce(data); err != nil {
+		return refuse(ProblemUnparsable, "%v", err)
+	}
 	var f file
 	if err := json.Unmarshal(data, &f); err != nil {
 		return refuse(ProblemUnparsable, "%v", err)
@@ -295,10 +354,47 @@ func decode(data []byte) (file, error) {
 		return refuse(ProblemUnparsable, "written is missing")
 	case f.Attempt < 1:
 		return refuse(ProblemUnparsable, "attempt %d is not a positive integer", f.Attempt)
-	case f.Passed == nil:
-		return refuse(ProblemUnparsable, "passed is missing")
+	case f.Run == nil || f.Run.Passed == nil || f.Run.PlatformExcluded == nil:
+		return refuse(ProblemUnparsable, "run, or its passed or platform_excluded list, is missing")
 	}
 	return f, nil
+}
+
+// keysOnce refuses a key that appears twice in one object, anywhere:
+// readers differ in which copy they keep, so neither is trusted.
+func keysOnce(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber() // a float64 would refuse valid numbers beyond its range
+	return keysOnceIn(dec)
+}
+
+func keysOnceIn(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	open, ok := tok.(json.Delim)
+	if !ok {
+		return nil // a scalar
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			k, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if seen[k.(string)] {
+				return fmt.Errorf("key %q appears twice in one object", k)
+			}
+			seen[k.(string)] = true
+		}
+		if err := keysOnceIn(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token() // the closing delimiter
+	return err
 }
 
 func validKey(k string) bool {

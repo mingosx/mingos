@@ -4,6 +4,8 @@
 package report
 
 import (
+	"errors"
+
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/tools/mingos-test/internal/command"
 	"github.com/mingosx/mingos/tools/mingos-test/internal/discover"
@@ -145,6 +147,16 @@ func (s *Summary) Count() int {
 	return code
 }
 
+// Delivered is the exit code once the terminal line was written with err:
+// code itself when it got out, or when the reader went away (the command
+// ends by its real result); ExitOutputFailed when stdout refused it.
+func Delivered(code int, err error) int {
+	if err != nil && !errors.Is(err, cli.ErrBrokenPipe) {
+		return command.ExitOutputFailed
+	}
+	return code
+}
+
 // Output is where results go: the machine form or the human rendering.
 type Output interface {
 	// Help and Version return an error when stdout did not take the
@@ -154,6 +166,8 @@ type Output interface {
 	// Start and Progress return an error once nobody reads the output any more.
 	Start(Start) error
 	Progress(Progress) error
-	Summary(Summary)
-	Error(*cli.Error)
+	// Summary and Error, the terminal line, return an error when stdout
+	// did not take it: cli.ErrBrokenPipe when the reader went away.
+	Summary(Summary) error
+	Error(*cli.Error) error
 }

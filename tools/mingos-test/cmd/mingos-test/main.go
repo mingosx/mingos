@@ -52,7 +52,7 @@ func main() {
 	}
 	out := output()
 	cli.Main(func(v any) int {
-		out.Error(cli.NewError("internal", fmt.Sprintf("mingos-test crashed: %v", v), "", nil))
+		_ = out.Error(cli.NewError("internal", fmt.Sprintf("mingos-test crashed: %v", v), "", nil))
 		return command.ExitInternal
 	}, func() int { return entry(out) })
 }
@@ -77,8 +77,7 @@ func entry(out report.Output) int {
 	var usage *command.UsageError
 	switch {
 	case errors.As(err, &usage):
-		out.Error(cli.NewError("usage", usage.Message, command.HelpHint, nil))
-		return cli.ExitUsage
+		return report.Delivered(cli.ExitUsage, out.Error(cli.NewError("usage", usage.Message, command.HelpHint, nil)))
 	case req.Help:
 		return printed(out.Help(command.Help()))
 	case req.Version:
@@ -137,12 +136,7 @@ func entry(out report.Output) int {
 // printed is the exit code of a read-only answer (help, version): 0, or
 // the output failure code when stdout did not take it. Nothing can be
 // reported: stdout is where a report would go, and stderr stays silent.
-func printed(err error) int {
-	if err != nil {
-		return command.ExitOutputFailed
-	}
-	return cli.ExitOK
-}
+func printed(err error) int { return report.Delivered(cli.ExitOK, err) }
 
 // lookPath finds a tool on PATH. exec.LookPath refuses a hit through a
 // relative entry of PATH (empty, ".", or any relative directory), so the

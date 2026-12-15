@@ -87,12 +87,14 @@ var ErrBrokenPipe = errors.New("cli: the reader closed the output")
 // nothing left to do once nobody reads, so it exits 0 on the spot; a
 // writing command must stop at a safe point and exit by its real result, so
 // Lines only stops writing and returns ErrBrokenPipe for the caller to act
-// on.
+// on. Any other write error is the output failing; once a write failed,
+// every later Emit returns the same error, so the terminal line reports
+// whether everything before it got out.
 type Lines struct {
 	mu       sync.Mutex
 	w        io.Writer
 	readOnly bool
-	broken   bool
+	err      error // the first write failure; ErrBrokenPipe once the reader went away
 }
 
 // NewLines returns a JSON Lines writer for a command of the given nature.
@@ -106,14 +108,15 @@ func (l *Lines) Emit(v any) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.broken {
-		return ErrBrokenPipe
+	if l.err != nil {
+		return l.err
 	}
 	if _, err := l.w.Write(append(data, '\n')); err != nil {
 		if !isBrokenPipe(err) {
+			l.err = err
 			return err
 		}
-		l.broken = true
+		l.err = ErrBrokenPipe
 		if l.readOnly {
 			os.Exit(ExitOK)
 		}
@@ -126,7 +129,7 @@ func (l *Lines) Emit(v any) error {
 func (l *Lines) Broken() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.broken
+	return errors.Is(l.err, ErrBrokenPipe)
 }
 
 var crash struct {

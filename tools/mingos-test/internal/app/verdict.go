@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +34,7 @@ const (
 	codeWordsUnreadable   = "word_list_unreadable"
 	codeNoCacheBase       = "no_cache_base"
 	codeRecordsUnreadable = "records_unreadable"
+	codeNoExecutable      = "no_executable_path"
 )
 
 // Reasons a record of the key was not recognised, as the summary says them.
@@ -57,7 +61,7 @@ func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
 	v := &report.Verdict{Commit: c.Commit, Tree: c.Tree, Attempt: 1, Records: j.records}
 	switch found.Status {
 	case record.Hit:
-		return a.reuse(start, v, found.Record, j.cache)
+		return a.reuse(start, v, found.Record, j)
 	case record.Expired:
 		v.RerunReason, v.Attempt = rerunExpired, found.Record.Attempt+1
 	case record.Broken:
@@ -72,7 +76,7 @@ func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
 		return a.fail(ctx, err)
 	}
 	copyGit := candidate.CopyEnv(a.Env, copyDir)
-	sum, code, err := a.test(ctx, tmp, start, trial{dir: filepath.Join(copyDir, filepath.FromSlash(c.Prefix)), scope: fullScope(),
+	sum, code, err := a.test(ctx, tmp, start, trial{dir: filepath.Join(copyDir, filepath.FromSlash(c.Module)), scope: fullScope(),
 		read: func(ctx context.Context, root string) readings.Readings {
 			return readings.Committed(ctx, readings.Git{Path: a.GitPath, Env: copyGit, Dir: root}, c.Commit)
 		}})
@@ -80,14 +84,14 @@ func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
 		return a.fail(ctx, err)
 	}
 	sum.Verdict = v
+	sum.ModuleRoot = j.moduleRoot() // the copy it ran in is gone by the time anyone reads this
 	if code == cli.ExitOK && len(sum.SwitchedOff) > 0 {
 		code = cli.ExitAttention // tests left out behind a switch: not a pass
 	}
 	if code == cli.ExitOK && ctx.Err() == nil {
 		code = a.record(&sum, j.store, j.key)
 	}
-	a.Out.Summary(sum)
-	return code
+	return report.Delivered(code, a.Out.Summary(sum))
 }
 
 // judgement is what a verdict is about: the commit, the key of its pass
@@ -99,6 +103,12 @@ type judgement struct {
 	store     record.Store
 	records   report.RecordsDir
 	cache     report.GoCache
+}
+
+// moduleRoot is the judged module's directory in the clean checkout of the
+// candidate the verdict was asked in: the content the tests ran on.
+func (j judgement) moduleRoot() string {
+	return filepath.Join(j.candidate.Top, filepath.FromSlash(j.candidate.Module))
 }
 
 // judgement gathers everything the key depends on, cheapest first; an
@@ -120,6 +130,13 @@ func (a *App) judgement(ctx context.Context, tmp string) (judgement, error) {
 	if j.candidate, err = candidate.Resolve(ctx, j.git, a.Dir, a.Request.Commit); err != nil {
 		return j, err
 	}
+	if err := candidate.AtCandidate(ctx, j.git, j.candidate); err != nil {
+		return j, err
+	}
+	entry, err := fileSum(a.Self)
+	if err != nil {
+		return j, cli.NewError(codeNoExecutable, "reading this program to fingerprint it: "+err.Error(), "", nil)
+	}
 	base, err := basedir.Cache(a.Cache)
 	if err != nil {
 		return j, cli.NewError(codeNoCacheBase, "no cache base directory for the pass records: "+err.Error(),
@@ -129,7 +146,7 @@ func (a *App) judgement(ctx context.Context, tmp string) (judgement, error) {
 	if err != nil {
 		return j, err
 	}
-	j.key = record.Key{Tree: j.candidate.Tree, Dir: j.candidate.Prefix, GoEnv: goEnv, Env: a.testEnv(), WordsGiven: true, Words: words}
+	j.key = record.Key{Tree: j.candidate.Tree, Dir: j.candidate.Module, Entry: entry, GoEnv: goEnv, Env: a.testEnv(), WordsGiven: true, Words: words}
 	j.store = record.Store{Dir: record.Dir(base.Path), Now: a.Now}
 	j.records = report.RecordsDir{Path: j.store.Dir, Source: base.Source, Ignored: base.Ignored}
 	j.cache = cache
@@ -141,12 +158,15 @@ func (a *App) judgement(ctx context.Context, tmp string) (judgement, error) {
 // written. A record in a newer format in its place is left alone.
 func (a *App) record(sum *report.Summary, store record.Store, key record.Key) int {
 	v := sum.Verdict
-	rec := record.Record{Attempt: v.Attempt}
+	rec := record.Record{Attempt: v.Attempt, Run: record.Run{Seed: sum.Seed, Parallelism: sum.Parallelism}}
 	if sum.Fingerprint != nil {
-		rec.Fingerprint = *sum.Fingerprint
+		rec.Run.Fingerprint = *sum.Fingerprint
 	}
 	for _, o := range sum.Outcomes {
-		rec.Passed = append(rec.Passed, record.Test{Package: o.Package, Test: o.Test, Tier: o.Tier})
+		rec.Run.Passed = append(rec.Run.Passed, record.Test{Package: o.Package, Test: o.Test, Tier: o.Tier})
+	}
+	for _, t := range sum.PlatformExcluded {
+		rec.Run.PlatformExcluded = append(rec.Run.PlatformExcluded, record.Test{Package: t.Package, Test: t.Name, Tier: t.Tier})
 	}
 	err := store.Write(key, rec)
 	if errors.Is(err, record.ErrNewerKept) {
@@ -167,27 +187,56 @@ func (a *App) record(sum *report.Summary, store record.Store, key record.Key) in
 	return cli.ExitOK
 }
 
-// reuse reports a verdict its pass record stands for: no test runs.
-func (a *App) reuse(start time.Time, v *report.Verdict, rec record.Record, cache report.GoCache) int {
+// reuse reports a verdict its pass record stands for: no test runs. What
+// the summary says of the run — seed, parallelism, outcomes, the tests
+// excluded on this system, the fingerprint — is what the recorded run
+// observed; only the duration is this verdict's own.
+func (a *App) reuse(start time.Time, v *report.Verdict, rec record.Record, j judgement) int {
 	v.Reused, v.Attempt, v.RecordWritten = true, rec.Attempt, rec.Written.Format(time.RFC3339Nano)
 	outcomes := []run.Outcome{}
-	for _, t := range rec.Passed {
+	for _, t := range rec.Run.Passed {
 		outcomes = append(outcomes, run.Outcome{Package: t.Package, Test: t.Test, Tier: t.Tier, Outcome: run.Pass})
 	}
 	run.SortOutcomes(outcomes)
-	scope := fullScope()
-	seed, seedSource, parallelism := a.seed()
+	excluded := []discover.Test{}
+	for _, t := range rec.Run.PlatformExcluded {
+		excluded = append(excluded, discover.Test{Package: t.Package, Name: t.Test, Tier: t.Tier})
+	}
+	scope, seed, parallelism := fullScope(), rec.Run.Seed, rec.Run.Parallelism
 	_ = a.Out.Start(report.Start{Type: "start", Version: command.Version, RunID: a.RunID, Command: a.Command,
-		Scope: scope, Seed: seed, SeedSource: seedSource, Parallelism: parallelism, Selected: len(outcomes)})
-	commit, fingerprint := v.Commit, rec.Fingerprint
+		Scope: scope, Seed: seed, SeedSource: seedFromRecord, Parallelism: parallelism, Selected: len(outcomes)})
+	commit := v.Commit
+	reads := readings.Readings{Commit: &commit, Unavailable: map[string]string{}}
+	if fp := rec.Run.Fingerprint; fp != "" {
+		reads.Fingerprint = &fp
+	} else {
+		reads.Unavailable["fingerprint"] = "the recorded run had none"
+	}
 	sum := report.Summary{Type: "summary", Version: command.Version, RunID: a.RunID, Scope: scope, Command: a.Command,
-		Readings: readings.Readings{Commit: &commit, Fingerprint: &fingerprint}, Seed: seed, SeedSource: seedSource,
-		Parallelism: parallelism, Timeout: a.timeout(), DurationMS: a.Now().Sub(start).Milliseconds(), GoCache: cache,
-		Outcomes: outcomes, PlatformExcluded: []discover.Test{}, OutOfScope: []discover.Test{}, SwitchedOff: []run.SwitchedOff{},
+		ModuleRoot: j.moduleRoot(), Readings: reads, Seed: seed, SeedSource: seedFromRecord,
+		Parallelism: parallelism, Timeout: a.timeout(), DurationMS: a.Now().Sub(start).Milliseconds(), GoCache: j.cache,
+		Outcomes: outcomes, PlatformExcluded: excluded, OutOfScope: []discover.Test{}, SwitchedOff: []run.SwitchedOff{},
 		Verdict: v}
 	code := sum.Count()
-	a.Out.Summary(sum)
-	return code
+	return report.Delivered(code, a.Out.Summary(sum))
+}
+
+// seedFromRecord is the seed source of a reused verdict: the seed of the
+// run its record stands for.
+const seedFromRecord = "record"
+
+// fileSum fingerprints a file by its content.
+func fileSum(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func fullScope() run.Scope { return run.Scope{Tiers: command.Tiers, Full: true, Named: []string{}} }

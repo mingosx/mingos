@@ -29,15 +29,19 @@ Every verdict's summary names the directory and the variable it came from
 ## One file per record
 
 The file is `<64 hex digits>.json`: the digits of the record's `key`. A
-file is replaced in one rename (written to a temporary file `.tmp-*` in
-the same directory first); files not ending in `.json` are not records.
+file is replaced in one rename, written first to a temporary file
+`.tmp-<writer's process id>-<random>` in the same directory; files not
+ending in `.json` are not records. A writer removes temporary files left
+by writers killed half way: those whose process is no longer running and
+that are more than an hour old.
 
 ```json
 {"min_reader_version": 1, "min_writer_version": 1,
  "key": "sha256:<64 lower-case hex digits>",
  "written": "2026-12-15T04:00:00Z", "attempt": 1,
- "fingerprint": "sha256:<64 lower-case hex digits>",
- "passed": [{"package": "example.invalid/m/p", "test": "TestX", "tier": 1}]}
+ "run": {"fingerprint": "sha256:<64 lower-case hex digits>", "seed": 854476130, "parallelism": 8,
+         "passed": [{"package": "example.invalid/m/p", "test": "TestX", "tier": 1}],
+         "platform_excluded": [{"package": "example.invalid/m/p", "test": "TestOnWindows", "tier": 1}]}}
 ```
 
 - `min_reader_version`, `min_writer_version` (integers, both required): the
@@ -52,10 +56,16 @@ the same directory first); files not ending in `.json` are not records.
   by the writer's clock.
 - `attempt` (integer, at least 1): which real run of this key passed — 1,
   or one more than the attempt of the expired record it replaces.
-- `fingerprint` (string): the content fingerprint the passing run
-  reported (its summary's `fingerprint`).
-- `passed` (list, may be empty): the tests that passed, each with its
-  package, name and tier.
+- `run` (object): what the passing run observed, as its summary reported
+  it — a reused verdict reports these instead of anything of its own:
+  - `fingerprint` (string): the content fingerprint (`""` when the run
+    could not take one);
+  - `seed`, `parallelism` (integers): the seed of its shuffled order and
+    its parallelism;
+  - `passed` (list, may be empty): the tests that passed, each with its
+    package, name (`test`) and tier;
+  - `platform_excluded` (list, may be empty): the tests not selected
+    because they build only on other systems, the same way.
 
 ## What goes into the key
 
@@ -67,23 +77,28 @@ hash however their values run together:
    varint);
 2. the tree object id of the commit judged (a commit that differs only in
    its message has the same tree);
-3. where in the tree the verdict was asked (the caller's directory relative
-   to the top of the repository, slash-separated, empty at the top): it
-   decides the module that runs;
-4. go's settings: `GOVERSION`, `GOOS` and `GOARCH` as `go env -json`
+3. the directory of the module judged, in the tree (where the nearest
+   `go.mod` at or above the caller's directory lies, slash-separated, empty
+   at the top): a verdict asked anywhere in one module has one key, one
+   asked in another module of the same repository another;
+4. the fingerprint (`sha256:` and hex) of the content of the program that
+   judges — the running mingos-test, whose tier limits, -exec layer,
+   whitelist and judging rules decide the outcome;
+5. go's settings: `GOVERSION`, `GOOS` and `GOARCH` as `go env -json`
    reports them, each followed by a newline, then the whole output of
    `go env -changed -json` (which holds what the environment and
    `go env -w` change) — all asked with the caller's environment plus
    `GOTOOLCHAIN=local`, before mingos-test adds what it sets afresh for
    each run;
-5. the number of variables the tests see from the sealing module's
+6. the number of variables the tests see from the sealing module's
    whitelist (`TMPDIR` and the word list's path left out: the first is set
    afresh for each test program, the second counts by its content), then
    each name and value, sorted by name;
-6. whether the word list (`MINGOS_FORBIDDEN_WORDS_FILE`) was given: one
+7. whether the word list (`MINGOS_FORBIDDEN_WORDS_FILE`) was given: one
    byte, 1 or 0; when 1, its content follows.
 
-The seed is not in the key.
+The seed is not in the key. Neither is the time limit: a verdict keeps
+the tier limits and takes no `--timeout`.
 
 ## How a reader judges a record
 
@@ -92,15 +107,17 @@ In this order; the first that applies decides.
 1. `unparsable`: the file is not JSON (empty, cut short, a syntax error),
    or not an object, or either version field is missing, `null` or not an
    integer.
-2. `too_new`: `min_reader_version` above 1.
-3. `unparsable`: in a record whose `min_writer_version` is not above 1, a
-   field not listed above, at the top or in a test; any listed field
-   missing or of the wrong type; `key` not `sha256:` and 64 lower-case hex
-   digits; `attempt` below 1. Written by a newer version, fields it added
-   are ignored.
-
-A key appears once in each object; a writer never repeats one, and this
-reader does not look for repeats.
+2. `too_new`: `min_reader_version` above 1 — the versions decide before
+   anything else does.
+3. `unparsable`: any key appears twice in one object — at the top, in
+   `run`, in a test, whichever key (readers differ in which copy they
+   keep, so neither is trusted). A writer never repeats a key.
+4. `unparsable`: in a record whose `min_writer_version` is not above 1, a
+   field not listed above, at any level; any listed field missing, `null`
+   where a list or object belongs, or of the wrong type; `written` not
+   RFC 3339 with a zone; `key` not `sha256:` and 64 lower-case hex digits;
+   `attempt` below 1. Written by a newer version, fields it added are
+   ignored.
 
 ## How a verdict uses a record
 

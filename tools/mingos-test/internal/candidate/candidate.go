@@ -21,7 +21,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +34,9 @@ import (
 const (
 	CodeNotInRepository = "not_in_repository"
 	CodeCommitNotFound  = "commit_not_found"
+	CodeNoModule        = "no_module_in_commit"
+	CodeNotAtCandidate  = "not_at_candidate"
+	CodeDirtyWorktree   = "dirty_worktree"
 	CodeCopyInside      = "copy_inside_repository"
 	CodeCopyFailed      = "copy_failed"
 )
@@ -56,6 +61,7 @@ type Candidate struct {
 	Top       string // the top of the working tree the verdict was asked in
 	CommonDir string // the repository's git directory, shared by its worktrees
 	Prefix    string // the caller's directory relative to Top, slash-separated, "" at the top
+	Module    string // the directory of the module the caller is in, in the commit's tree: slash-separated, "" at the top
 }
 
 // Resolve names the commit, the way git takes a name: a full or short id,
@@ -83,7 +89,68 @@ func Resolve(ctx context.Context, g Git, dir, name string) (Candidate, error) {
 		return Candidate{}, err
 	}
 	c.Tree = strings.TrimSpace(string(tree))
+	if c.Module, err = module(ctx, g, dir, c); err != nil {
+		return Candidate{}, err
+	}
 	return c, nil
+}
+
+// module finds, in the commit's tree, the go.mod nearest above the
+// caller's directory — the module go would run there.
+func module(ctx context.Context, g Git, dir string, c Candidate) (string, error) {
+	var dirs, files []string
+	for d := c.Prefix; ; d = path.Dir(d) {
+		if d == "." || d == "/" {
+			d = ""
+		}
+		dirs = append(dirs, d)
+		files = append(files, path.Join(d, "go.mod"))
+		if d == "" {
+			break
+		}
+	}
+	out, err := g.ask(ctx, dir, append([]string{"--literal-pathspecs", "ls-tree", "--full-tree", "--name-only", c.Commit, "--"}, files...)...)
+	if err != nil {
+		return "", err
+	}
+	listed := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i, f := range files { // nearest first
+		if slices.Contains(listed, f) {
+			return dirs[i], nil
+		}
+	}
+	return "", cli.NewError(CodeNoModule, fmt.Sprintf("commit %s holds no go.mod in %q or above it", c.Commit, c.Prefix),
+		"run it inside the module whose tests you want judged", nil)
+}
+
+// AtCandidate checks the working tree the verdict was asked in is a clean
+// checkout of the candidate: its HEAD is the commit, and git status shows
+// nothing — no change to a tracked file, staged or not, no untracked file
+// (ignored files do not count). The entry that judges is built from this
+// checkout, so only then are its rules the candidate's.
+func AtCandidate(ctx context.Context, g Git, c Candidate) error {
+	head, err := g.ask(ctx, c.Top, "rev-parse", "--verify", "HEAD")
+	if err != nil || strings.TrimSpace(string(head)) != c.Commit {
+		return cli.NewError(CodeNotAtCandidate, fmt.Sprintf("the checkout %s is at %s, not at the commit named, %s (%v)", c.Top, strings.TrimSpace(string(head)), c.Commit, err),
+			"judge a commit in a clean checkout of it: check it out there first, or run the verdict in a worktree at that commit", nil)
+	}
+	status, err := g.ask(ctx, c.Top, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(status)) > 0 {
+		return cli.NewError(CodeDirtyWorktree, "the checkout "+c.Top+" has changes git status shows; the entry judging would be built from them: "+
+			firstLines(string(status), 5), "commit or remove the changes, then judge the commit", nil)
+	}
+	return nil
+}
+
+func firstLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = append(lines[:n], "…")
+	}
+	return strings.Join(lines, "; ")
 }
 
 // ask runs a read-only git command in dir.
@@ -271,8 +338,9 @@ func initRepository(ctx context.Context, g Git, c Candidate, dst string) error {
 		return err
 	}
 	if tree != c.Tree {
-		return fmt.Errorf("the copy's tree %s is not the commit's tree %s: git archive left out or changed part of it "+
-			"(an export-ignore or export-subst attribute, a submodule)", tree, c.Tree)
+		return fmt.Errorf("the copy's tree %s is not the commit's tree %s: git archive left out or changed part of it — "+
+			"an export-ignore or export-subst attribute, a submodule, or a smudge filter of the caller's git configuration "+
+			"that an attribute of the commit selects (git-lfs installs such a filter)", tree, c.Tree)
 	}
 	return nil
 }

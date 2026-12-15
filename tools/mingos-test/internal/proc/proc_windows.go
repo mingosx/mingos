@@ -36,3 +36,14 @@ func Kill(pid int) error {
 }
 
 func status(ps *os.ProcessState) Status { return Status{Code: ps.ExitCode()} }
+
+// Alive reports whether a process pid can be opened: a process that ended
+// while something still holds a handle to it counts as alive.
+func Alive(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	_ = p.Release()
+	return true
+}
