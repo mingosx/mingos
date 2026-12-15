@@ -12,12 +12,17 @@ import (
 	"time"
 )
 
-// absolutePaths are the absolute paths a hint names, trimmed of quotes and
-// the punctuation a sentence puts after them.
-func absolutePaths(hint string) []string {
+// absolutePaths are the paths a hint names: words starting with / (or ~/,
+// read against home) — not a / inside a word such as and/or — trimmed of
+// quotes and the punctuation a sentence puts after them.
+func absolutePaths(hint, home string) []string {
 	var out []string
-	for _, p := range regexp.MustCompile(`/[^\s'"(),;]+`).FindAllString(hint, -1) {
-		out = append(out, strings.TrimRight(p, ".:"))
+	for _, m := range regexp.MustCompile(`(?:^|[\s'"(=])(~?/[^\s'"(),;!?\]]+)`).FindAllStringSubmatch(hint, -1) {
+		p := strings.TrimRight(m[1], ".:")
+		if rest, ok := strings.CutPrefix(p, "~/"); ok {
+			p = filepath.Join(home, rest)
+		}
+		out = append(out, p)
 	}
 	return out
 }
@@ -46,9 +51,11 @@ func tableHint(t *testing.T, code string) string {
 // error gives its own. Oracle: the manifest already taken away (an
 // uninstall stopped after its first step, 清单格式第 3 条) and the record
 // unreadable — run again with the release directory's installer, as the
-// intent's recovery path says — the error object's hint names only paths
-// that exist in this world (no fixed release directory that was never
-// built, no installed file already gone), and it is not empty.
+// intent's recovery path says — the error is record_unreadable (the
+// installer's own code for it, listed in its help), its hint is not the one
+// for a file it failed to write or remove (io_failed's: each error its own),
+// and every path the hint names exists in this world (no fixed release
+// directory that was never built, no installed file already gone).
 //
 //mingos:tier 2
 func TestAnUninstallWithTheManifestGoneAndTheRecordUnreadableHintsWhatIsThere(t *testing.T) {
@@ -61,17 +68,12 @@ func TestAnUninstallWithTheManifestGoneAndTheRecordUnreadableHintsWhatIsThere(t 
 		t.Fatal(err)
 	}
 	w.writeFile(w.receiptPath(), "not json", 0o644)
-	r := w.run(installerIn(src), w.env(), "uninstall")
-	obj := r.one(t)
-	if str(t, obj, "type") != "error" {
-		t.Fatalf("uninstall with an unreadable record: %s; want an error object", r.stdout)
-	}
-	r.exitsRegisteredFailure(t)
+	obj := w.run(installerIn(src), w.env(), "uninstall").errorObject(t, "record_unreadable")
 	h := strings.TrimSpace(str(t, obj, "hint"))
-	if h == "" {
-		t.Fatalf("no hint")
+	if io := tableHint(t, "io_failed"); h == io || strings.Contains(h, io) {
+		t.Errorf("hint %q is io_failed's; want record_unreadable's own next step", h)
 	}
-	for _, p := range absolutePaths(h) {
+	for _, p := range absolutePaths(h, w.home) {
 		if !exists(p) {
 			t.Errorf("hint %q names %s, which is not there", h, p)
 		}
@@ -84,8 +86,9 @@ func TestAnUninstallWithTheManifestGoneAndTheRecordUnreadableHintsWhatIsThere(t 
 // then an install held inside the lock by a named pipe in place of
 // SHA256SUMS ([裁] ②); the release directory's uninstall started meanwhile
 // ends by itself — within this test's four minutes — with busy, and its
-// hint is the one help lists for busy, not the redirect for a manifest
-// gone. Tier 3: it waits out the installer's own lock wait.
+// hint holds the one help lists for busy (it may add the command to run
+// again), not only the redirect for a manifest gone. Tier 3: it waits out
+// the installer's own lock wait.
 //
 //mingos:tier 3
 func TestAnUninstallThatFindsTheLockTakenKeepsTheBusyHint(t *testing.T) {
@@ -102,8 +105,8 @@ func TestAnUninstallThatFindsTheLockTakenKeepsTheBusyHint(t *testing.T) {
 	gate.waitReader(t, first, time.Minute)
 
 	obj := w.runWith(runOpts{timeout: 4 * time.Minute}, installerIn(src), w.env(), "uninstall").errorObject(t, "busy")
-	if h, want := str(t, obj, "hint"), tableHint(t, "busy"); h != want {
-		t.Errorf("busy hint %q; want help's own hint for busy %q", h, want)
+	if h, want := str(t, obj, "hint"), tableHint(t, "busy"); !strings.Contains(h, want) {
+		t.Errorf("busy hint %q; want it to hold help's own hint for busy %q", h, want)
 	}
 	gate.release(t)
 	first.wait(t, 2*time.Minute).outcome(t, "installed")
