@@ -42,6 +42,12 @@ func TestRecordGoneBeforeItIsReadIsACollectedWrapperNotAFailure(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "removed-by-its-wrapper"), filepath.Join(dir, "start-103.json")); err != nil {
 		t.Fatal(err)
 	}
+	// The same race has a second face (test review r8): a wrapper writes a
+	// record to a temporary file first and renames it, so a .tmp- file can
+	// be listed and gone too.
+	if err := os.Symlink(filepath.Join(dir, "renamed-by-its-wrapper"), filepath.Join(dir, ".tmp-104-xyz")); err != nil {
+		t.Fatal(err)
+	}
 	recs, err := wrap.ReadRecords(dir)
 	if err != nil {
 		t.Fatalf("ReadRecords with one start record gone before it was read: %v; want the records still there, no error", err)
@@ -51,5 +57,23 @@ func TestRecordGoneBeforeItIsReadIsACollectedWrapperNotAFailure(t *testing.T) {
 	}
 	if got := recs.TimedOut["sample.invalid/x/hang"]; got != 3*time.Second {
 		t.Errorf("timed out %v; want sample.invalid/x/hang at 3s", recs.TimedOut)
+	}
+}
+
+// Test review r8: the control for the test above — a record that is there
+// and cannot be read is not a wrapper that went away; it stays a loud
+// failure (dev standard 1.4: in a reading context a broken entry is loud,
+// only "confirmed gone" may be passed over). A fix that swallows every read
+// error passes the test above and fails this one.
+func TestRecordThatIsThereButCannotBeReadIsStillAFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "start-101.json"), []byte(`{"group":4101}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "start-105.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wrap.ReadRecords(dir); err == nil {
+		t.Errorf("ReadRecords with a start record that is a directory: no error; want the read failure reported")
 	}
 }
