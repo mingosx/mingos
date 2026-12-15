@@ -42,3 +42,10 @@ func xdg(name, value, home string, below ...string) (Dir, error) {
 	}
 	return Dir{Path: filepath.Join(append([]string{home}, below...)...), Source: VarHome, Ignored: ignored}, nil
 }
+
+// Programs returns the per-user programs base directory: $HOME/.local/bin.
+// The XDG Base Directory specification names this directory but no
+// variable for it, so only HOME counts; it must be an absolute path.
+//
+// Stub: not written yet.
+func Programs(env Env) (Dir, error) { return Dir{}, nil }

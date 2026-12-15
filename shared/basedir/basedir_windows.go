@@ -25,3 +25,9 @@ func localAppData(env Env) (Dir, error) {
 	}
 	return Dir{Path: filepath.Clean(env.LocalAppData), Source: VarLocalAppData}, nil
 }
+
+// Programs returns the per-user programs base directory:
+// %LOCALAPPDATA%\Programs, under the same rule as Data.
+//
+// Stub: not written yet.
+func Programs(env Env) (Dir, error) { return Dir{}, nil }
