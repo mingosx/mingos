@@ -279,13 +279,14 @@ func holdsCommand(s string, parts ...string) bool {
 // directory that is not there — the recorded one, deleted, reached by
 // `mingos install` without --from; or one named by --from that never
 // existed — is refused for want of a source (no_source), and the hint holds
-// no template and names that very directory: it is what has to be built
-// again before an install can run. The fixed release directory does not
-// exist in this world, so a hint sending the caller only there would not
-// end.
+// no template and names that very directory (the one to build again; the
+// fixed release directory does not exist in this world, so a hint naming
+// only that one fails here). That the hint also says to build it first is
+// wording, which this test does not read (测试标准「1.1」: no anchoring on
+// message text).
 //
 //mingos:tier 2
-func TestInstallFromAReleaseDirectoryThatIsNotThereHintsBuildingIt(t *testing.T) {
+func TestInstallFromAReleaseDirectoryThatIsNotThereNamesItInTheHint(t *testing.T) {
 	rel := built(t, "A")
 	for _, how := range []string{"the recorded source deleted", "--from a directory that never existed"} {
 		t.Run(how, func(t *testing.T) {
