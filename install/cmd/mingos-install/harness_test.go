@@ -1363,6 +1363,15 @@ func (w *world) withoutLock(s map[string]string) map[string]string {
 func (w *world) sameButLock(before, after map[string]string, what string) {
 	w.t.Helper()
 	b, a := without(before, w.lockPath()), without(after, w.lockPath())
+	// [裁] (测试员交回⑤): the lock file made in a directory that was there
+	// moves that directory's time too.
+	if _, was := before[w.lockPath()]; !was {
+		if _, made := after[w.lockPath()]; made {
+			if d := filepath.Dir(w.lockPath()); before[d] != "" && after[d] != "" {
+				b[d], a[d] = timeless(b[d]), timeless(a[d])
+			}
+		}
+	}
 	for d := filepath.Dir(w.lockPath()); d != w.home && len(d) > len(w.home); d = filepath.Dir(d) {
 		if _, was := before[d]; was {
 			continue
