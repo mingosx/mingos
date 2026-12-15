@@ -19,3 +19,11 @@ func Data(env Env) (Dir, error) {
 	}
 	return Dir{Path: filepath.Clean(env.LocalAppData), Source: VarLocalAppData}, nil
 }
+
+// Cache returns the per-user cache base directory: %LOCALAPPDATA%, and
+// only that; missing or not absolute is an error.
+//
+// Stub left by the tester: no logic yet.
+func Cache(env Env) (Dir, error) {
+	return Dir{}, nil
+}

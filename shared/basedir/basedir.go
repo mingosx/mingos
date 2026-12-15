@@ -15,6 +15,7 @@ import "errors"
 const (
 	VarHome         = "HOME"
 	VarXDGDataHome  = "XDG_DATA_HOME"
+	VarXDGCacheHome = "XDG_CACHE_HOME"
 	VarLocalAppData = "LOCALAPPDATA"
 )
 
@@ -23,14 +24,15 @@ const (
 type Env struct {
 	Home         string
 	XDGDataHome  string
+	XDGCacheHome string
 	LocalAppData string
 }
 
 // Dir is a base directory and where it came from.
 type Dir struct {
 	Path    string // absolute
-	Source  string // the variable Path was derived from: VarXDGDataHome, VarHome or VarLocalAppData
-	Ignored string // a variable that was set but not used (XDG_DATA_HOME holding a relative path); "" when none
+	Source  string // the variable Path was derived from: VarXDGDataHome, VarXDGCacheHome, VarHome or VarLocalAppData
+	Ignored string // a variable that was set but not used (an XDG variable holding a relative path); "" when none
 }
 
 // Errors Data reports, matched with errors.Is.

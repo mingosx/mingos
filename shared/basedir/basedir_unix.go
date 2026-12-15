@@ -28,3 +28,13 @@ func Data(env Env) (Dir, error) {
 	}
 	return Dir{Path: filepath.Join(env.Home, ".local", "share"), Source: VarHome, Ignored: ignored}, nil
 }
+
+// Cache returns the per-user cache base directory, as the XDG Base
+// Directory specification defines it: XDG_CACHE_HOME when it holds an
+// absolute path, otherwise $HOME/.cache; a relative XDG_CACHE_HOME is
+// ignored and Dir.Ignored says so.
+//
+// Stub left by the tester: no logic yet.
+func Cache(env Env) (Dir, error) {
+	return Dir{}, nil
+}
