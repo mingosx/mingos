@@ -932,9 +932,9 @@ func installerIn(dir string) string { return filepath.Join(dir, relName(installe
 // requires it to succeed.
 func (w *world) firstInstall(dir string) result {
 	w.t.Helper()
-	outside := snapshotWith(true, w.tmp, w.cwd)
+	outside := snapshotWith(true, w.tmp, w.cwd, dir)
 	r := w.run(installerIn(dir), w.env(), "install", "--from", dir)
-	w.sameAs(outside, snapshotWith(true, w.tmp, w.cwd), "the install wrote into its TMPDIR or working directory")
+	w.sameAs(outside, snapshotWith(true, w.tmp, w.cwd, dir), "the install wrote into its TMPDIR, its working directory or the release directory")
 	r.outcome(w.t, "installed")
 	return r
 }
@@ -1349,17 +1349,55 @@ func (w *world) withoutLock(s map[string]string) map[string]string {
 
 // sameButLock compares two snapshots taken around a run, leaving out the
 // side lock file and those of its directories this run made for it ([裁]
-// 2026-12-16 00:51 ②); directories above the lock that were there before
-// are compared like everything else.
+// 2026-12-16 00:51 ②), and — when it made one — the time of the directory
+// it made it in, which making it moves; that directory's kind, permissions
+// and identity, and every other directory above the lock that was there
+// before, are compared like everything else.
 func (w *world) sameButLock(before, after map[string]string, what string) {
 	w.t.Helper()
 	b, a := without(before, w.lockPath()), without(after, w.lockPath())
 	for d := filepath.Dir(w.lockPath()); d != w.home && len(d) > len(w.home); d = filepath.Dir(d) {
-		if _, was := before[d]; !was {
-			delete(a, d)
+		if _, was := before[d]; was {
+			continue
+		}
+		delete(a, d)
+		if parent := filepath.Dir(d); before[parent] != "" {
+			if _, made := after[d]; made {
+				b[parent], a[parent] = timeless(b[parent]), timeless(a[parent])
+			}
 		}
 	}
 	w.sameAs(b, a, what)
+}
+
+// timeless drops a directory entry's time from its snapshot value, keeping
+// kind, permissions and identity.
+func timeless(v string) string {
+	f := strings.Fields(v)
+	if len(f) > 3 {
+		f = f[:3]
+	}
+	return strings.Join(f, " ")
+}
+
+// noStrayEntries checks that the directories the installer writes in hold
+// nothing new since s0 but its own files: whatever names an implementation
+// gives its temporary files, none is left.
+func (w *world) noStrayEntries(s0 map[string]string) {
+	w.t.Helper()
+	own := map[string]bool{w.receiptPath(): true}
+	for _, p := range w.installed() {
+		own[p] = true
+	}
+	for _, dir := range []string{w.bin(), filepath.Dir(w.installerPath()), w.components(), filepath.Dir(w.receiptPath())} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			if _, was := s0[p]; !was && !own[p] {
+				w.t.Errorf("%s is left in %s: not one of the installer's files, and not there before", e.Name(), dir)
+			}
+		}
+	}
 }
 
 // diff lists what differs between two snapshots, one line each.

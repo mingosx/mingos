@@ -192,6 +192,7 @@ func (w *world) converged(r result, rel release, bystander string, s0 map[string
 	if s0 == nil {
 		return
 	}
+	w.noStrayEntries(s0)
 	w.run(installerIn(rel.dir), w.env(), "uninstall").outcome(w.t, "uninstalled")
 	w.sameButLock(s0, w.snap(), "install interrupted, rerun, uninstalled: the home is not as it was")
 }
@@ -426,6 +427,7 @@ func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
 	a, c := built(t, "A"), built(t, "C")
 	w := newWorld(t)
 	w.furnish()
+	s0 := w.snap()
 	w.firstInstall(copyRelease(t, a))
 	holder, _, _ := w.pauseAtVersion(t, w.installerPath())
 	holder.kill(t)
@@ -435,6 +437,7 @@ func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
 	w.run(w.installerPath(), w.env(), "install", "--from", copyRelease(t, c)).outcome(t, "installed")
 	w.hasVersion(c)
 	w.noTempFiles()
+	w.noStrayEntries(s0)
 }
 
 // Intent 测什么「两个会话同时装，不会装成新旧混搭」:「两个同时跑…最终四样出自同一版」; 怎么做「抢不到有界等待」;
