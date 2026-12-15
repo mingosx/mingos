@@ -121,6 +121,13 @@ func TestRecordIsRecognisedForSevenDaysByTheClockPassedIn(t *testing.T) {
 	if err := s.Write(k, record.Record{Attempt: 1}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
+	// Review r1 of the code, mutation M6: a record that says it was written
+	// after now cannot tell its age; taken as fresh it would outlive the
+	// seven days by however far ahead the writer's clock was.
+	c.now = recordT0.Add(-time.Hour)
+	if f := recordFind(t, s, k); f.Status == record.Hit {
+		t.Errorf("a record written an hour after now: status Hit; want it not recognised")
+	}
 	c.now = recordT0.Add(record.MaxAge - time.Hour)
 	f := recordFind(t, s, k)
 	if f.Status != record.Hit {

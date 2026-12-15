@@ -116,3 +116,52 @@ func TestHelpAndVersionExitByWhetherStdoutTookTheirOutput(t *testing.T) {
 		}
 	}
 }
+
+// Review r1 of the code, 中-1: the same rule for the run's own result.
+// Oracle: dev standard 3.1「结果完整交割之后才退出」and 3.2「失败绝不退 0」— when
+// stdout cannot take the summary (a read-only descriptor: EBADF), the caller
+// got no result, so the run does not exit 0, whatever its tests did; a
+// broken pipe stays the stop-at-a-safe-point case of 3.1 and is witnessed
+// elsewhere. Control: the same green sample with a writable stdout exits 0.
+//
+//mingos:tier 2
+func TestRunExitsByWhetherStdoutTookItsResult(t *testing.T) {
+	t.Parallel()
+	s := newSample(t, "green", nil)
+	run := func(f *os.File) (int, bool, []byte) {
+		home := t.TempDir()
+		cmd, _ := startEntry(t, runSpec{dir: s.dir}, home)
+		var errBuf bytes.Buffer
+		cmd.Stdout, cmd.Stderr = f, &errBuf
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start entry: %v", err)
+		}
+		err := waitBounded(t, cmd)
+		c, sig, _ := waitStatus(err, cmd)
+		return c, sig, errBuf.Bytes()
+	}
+	p := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, signaled, stderr := run(ro)
+	_ = ro.Close()
+	if signaled || code == 0 {
+		t.Errorf("run with a read-only stdout: exit %d (signaled %v); want a registered failure code — the summary never got out\nstderr: %s", code, signaled, stderr)
+	} else {
+		assertRegisteredFailure(t, &result{exitCode: code})
+	}
+	w, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, signaled, stderr = run(w)
+	_ = w.Close()
+	if signaled || code != 0 {
+		t.Errorf("control: run with a writable stdout: exit %d (signaled %v); want 0\nstderr: %s", code, signaled, stderr)
+	}
+}
