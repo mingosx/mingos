@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -454,32 +455,86 @@ func TestVerdictOfTheSameContentIsRecognisedAndAChangedOneRunsAgain(t *testing.T
 	}
 }
 
-// Intent 测什么「在工作目录里留一处没提交的改动，判决不受它影响」:「工作区里留一处会让测试失败的
-// 未提交改动，判决仍按提交的内容跑、退 0；反过来提交里有失败、工作区里修好了，判决仍退 1」;
-// 怎么做「不取工作区的文件」.
-// Oracle: the committed content alone decides. Green commit, broken working
-// tree (a tracked tested file changed so TestValue fails, plus an untracked
-// test file that always fails): exit 0. Broken commit, working tree fixed:
-// exit 1, TestValue failed.
+// verdictMustRefuse checks a verdict refused with the error code want:
+// a registered failure code, an error object carrying want, no record (the
+// cache base comparison of verdictRun covers the rest of the cache base).
+func verdictMustRefuse(t *testing.T, r *result, xdg, want, what string) {
+	t.Helper()
+	if r.termType != "error" {
+		t.Errorf("%s: terminal line is %q; want an error object with code %q (exit %d)\n%s", what, r.termType, want, r.exitCode, r.terminal)
+	} else {
+		var e struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(r.terminal, &e)
+		if e.Code != want {
+			t.Errorf("%s: error code %q; want %q\n%s", what, e.Code, want, r.terminal)
+		}
+	}
+	t.Run(what, func(t *testing.T) { assertRegisteredFailure(t, r) })
+	if recs := verdictRecords(t, xdg); len(recs) != 0 {
+		t.Errorf("%s: records %v; want none", what, recs)
+	}
+}
+
+// The main session's ruling (replacing intent 测什么「在工作目录里留一处没提交的改动，判决不受
+// 它影响」for the working tree): 「判决要在候选提交的干净检出里跑……报出时带稳定的 code，判决不算
+// 通过」; 怎么做「不取工作区的文件」.
+// Oracle: a working tree that is not clean (git status --porcelain shows a
+// tracked file changed, a change only staged, or an untracked file; ignored
+// files do not count) refuses the verdict: error code dirty_worktree, a
+// registered failure code, no record, the cache base unchanged. A broken
+// commit whose working tree fixes it is refused the same way. An ignored
+// file in the working tree — a test that always fails, kept out by the
+// committed .gitignore — leaves the tree clean: the verdict runs on the
+// commit alone and exits 0.
 //
 //mingos:tier 2
-func TestVerdictJudgesTheCommitNotTheWorkingTree(t *testing.T) {
+func TestVerdictRefusesAWorkingTreeThatIsNotClean(t *testing.T) {
 	t.Parallel()
 	words := verdictWords(t, "zqvfakeone")
+	failing := "package v\n\nimport \"testing\"\n\nfunc TestAlwaysFails(t *testing.T) { t.Fatal(\"not committed\") }\n"
+	rows := []struct {
+		name  string
+		dirty func(s *sample)
+	}{
+		{"tracked file changed", func(s *sample) {
+			s.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
+		}},
+		{"change only staged", func(s *sample) {
+			s.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
+			s.git(t, "add", "v/v.go")
+		}},
+		{"one untracked file", func(s *sample) {
+			s.write(t, "v/zz_untracked_test.go", failing)
+		}},
+		{"broken commit, working tree fixes it", func(s *sample) {
+			s.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
+			s.git(t, "commit", "-q", "-am", "break Value")
+			s.write(t, "v/v.go", "package v\n\nfunc Value() int { return 1 }\n")
+		}},
+	}
+	for _, row := range rows {
+		s := verdictSample(t, nil)
+		row.dirty(s)
+		if s.git(t, "status", "--porcelain") == "" {
+			t.Fatalf("%s: precondition: git status --porcelain shows nothing", row.name)
+		}
+		xdg := t.TempDir()
+		verdictMustRefuse(t, verdictRun(t, s, verdictEnv(xdg, words), "HEAD"), xdg, "dirty_worktree", row.name)
+	}
 
-	green := verdictSample(t, nil)
-	green.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
-	green.write(t, "v/zz_untracked_test.go", "package v\n\nimport \"testing\"\n\nfunc TestUntrackedAlwaysFails(t *testing.T) { t.Fatal(\"untracked\") }\n")
-	r := verdictRun(t, green, verdictEnv(t.TempDir(), words), "HEAD")
-	verdictMustExit(t, r, 0, "green commit, broken working tree")
-
-	broken := verdictSample(t, nil)
-	broken.write(t, "v/v.go", "package v\n\nfunc Value() int { return 2 }\n")
-	broken.git(t, "commit", "-q", "-am", "break Value")
-	broken.write(t, "v/v.go", "package v\n\nfunc Value() int { return 1 }\n")
-	b := verdictRun(t, broken, verdictEnv(t.TempDir(), words), "HEAD")
-	verdictMustExit(t, b, 1, "broken commit, working tree fixed")
-	b.summary(t).mustOutcomeIn(t, broken.pkg("v"), "TestValue", "fail")
+	s := verdictSample(t, map[string]string{".gitignore": "v/zz_ignored_test.go\n"})
+	s.write(t, "v/zz_ignored_test.go", failing)
+	if out := s.git(t, "status", "--porcelain"); out != "" {
+		t.Fatalf("precondition: an ignored file should leave git status --porcelain empty; got %q", out)
+	}
+	xdg := t.TempDir()
+	r := verdictRun(t, s, verdictEnv(xdg, words), "HEAD")
+	verdictMustExit(t, r, 0, "ignored failing test left in the working tree")
+	if v := verdictOf(t, r); v.reused() {
+		t.Errorf("ignored file: reused true; want a real run")
+	}
 }
 
 // Intent 测什么「故意弄坏一条测试再提交，判决退 1、不落记录」:「判决退 1、点名那一条，缓存基准下
@@ -515,8 +570,18 @@ func TestVerdictOnABrokenCommitExitsOneAndRecordsNothing(t *testing.T) {
 // them).
 func verdictRunRawEnv(t *testing.T, s *sample, env map[string]string, extra []string, args ...string) *result {
 	t.Helper()
+	return verdictRunWith(t, "", s, env, extra, args...)
+}
+
+// verdictRunWith is verdictRunRawEnv with another entry program than the
+// harness's when bin is not empty.
+func verdictRunWith(t *testing.T, bin string, s *sample, env map[string]string, extra []string, args ...string) *result {
+	t.Helper()
 	home := t.TempDir()
 	cmd, full := startEntry(t, runSpec{dir: s.dir, args: append([]string{"verdict"}, args...), env: env}, home)
+	if bin != "" {
+		cmd.Path, cmd.Args[0] = bin, bin
+	}
 	cmd.Env = append(cmd.Env, extra...)
 	xdg := env["XDG_CACHE_HOME"]
 	cacheBefore := verdictSnapshot(t, xdg)
@@ -974,20 +1039,20 @@ func TestRunStillWritesNoRecord(t *testing.T) {
 }
 
 // Intent 怎么做「候选由调用方点名一个提交（主会话照旧先把主干并进意图分支，再点名并入后的那个提交），
-// 入口不自己并主干」「不取工作区的文件」; 读数「写明……哪个提交」(test standard 7.1). Real verdicts run
-// in a linked worktree, whose .git is a file.
+// 入口不自己并主干」「不取工作区的文件」, with the main session's ruling 「判决要在候选提交的干净检出里
+// 跑……报出时带稳定的 code，判决不算通过」; 读数「写明……哪个提交」(test standard 7.1). Real
+// verdicts run in a linked worktree, whose .git is a file.
 // Oracle: in a linked worktree of the sample, commit c1 (green), then c2
-// (Value broken), so HEAD is c2. Naming c1 by its full id judges c1's own
-// content: exit 0, and both the verdict object's commit and the summary's
-// top-level commit are c1. Naming HEAD judges c2: exit 1, commit c2. The
-// summary's fingerprint follows the candidate's content, not the working
-// tree: c1 judged with the worktree clean and again with it dirty gives the
-// same non-empty fingerprint; c2's differs (those verdicts each get their
-// own cache base, so each one runs). In one cache base, naming c1 (records),
-// then c2 (exit 1, not reused: c1's record does not stand for it), then c1
-// again (reused): the record follows the named commit. Every verdict's
-// tree is the named commit's own tree. The worktree's directory is listed
-// among the originals the copy must not lead back to.
+// (Value broken). With c2 checked out, naming c1 is refused: error code
+// not_at_candidate, a registered failure code, no record. In one cache
+// base, each verdict after checking out the commit it names (detached, the
+// tree clean): c1 by its full id records, exit 0; c2 by its full id exits 1
+// and is not reused (c1's record does not stand for it); HEAD at c2 exits
+// 1; c1 again is reused. Every verdict's commit — the verdict object's and
+// the summary's top-level one — is the named commit, its tree that commit's
+// tree; the summary's fingerprint is non-empty and differs between c1 and
+// c2. The worktree's directory is listed among the originals the copy must
+// not lead back to.
 //
 //mingos:tier 2
 func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
@@ -1008,11 +1073,18 @@ func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
 	c2 := wt.git(t, "rev-parse", "HEAD")
 	words := verdictWords(t, "zqvfakeone")
 
+	refused := t.TempDir()
+	verdictMustRefuse(t, verdictRun(t, wt, verdictEnv(refused, words), c1), refused, "not_at_candidate", "c1 named while c2 is checked out")
+
 	trees := map[string]string{c1: wt.git(t, "rev-parse", c1+"^{tree}"), c2: wt.git(t, "rev-parse", c2+"^{tree}")}
 	shared := t.TempDir() // one cache base for the sequence below
-	judgeIn := func(xdg, what, name string, wantExit int, wantCommit string) (string, verdictInfo) {
+	judge := func(what, at, name string, wantExit int, wantCommit string) (string, verdictInfo) {
 		t.Helper()
-		r := verdictRun(t, wt, verdictEnv(xdg, words), name)
+		wt.git(t, "checkout", "-q", "--detach", at)
+		if out := wt.git(t, "status", "--porcelain"); out != "" {
+			t.Fatalf("%s: precondition: the checkout of %s is not clean: %q", what, at, out)
+		}
+		r := verdictRun(t, wt, verdictEnv(shared, words), name)
 		verdictMustExit(t, r, wantExit, what)
 		v := verdictOf(t, r)
 		if v.Commit != wantCommit {
@@ -1030,33 +1102,21 @@ func TestVerdictJudgesTheNamedCommitFromALinkedWorktree(t *testing.T) {
 		}
 		return sum.Fingerprint, v
 	}
-	judge := func(what, name string, wantExit int, wantCommit string) string {
-		t.Helper()
-		fp, _ := judgeIn(t.TempDir(), what, name, wantExit, wantCommit)
-		return fp
-	}
 
-	// One cache base: the record follows the named commit.
-	if _, v := judgeIn(shared, "c1 named, first in one cache base", c1, 0, c1); v.reused() || !v.recorded() {
+	fp1, v := judge("c1 named, first in one cache base", c1, c1, 0, c1)
+	if v.reused() || !v.recorded() {
 		t.Errorf("c1 named first: reused %v, recorded %v; want a real run that recorded", v.reused(), v.recorded())
 	}
-	if _, v := judgeIn(shared, "c2 named next, same cache base", c2, 1, c2); v.reused() {
+	fp2, v := judge("c2 named next, same cache base", c2, c2, 1, c2)
+	if v.reused() {
 		t.Errorf("c2 named after c1 in the same cache base: reused true; c1's record must not stand for c2")
 	}
-	if _, v := judgeIn(shared, "c1 named again, same cache base", c1, 0, c1); !v.reused() {
+	judge("HEAD at c2", c2, "HEAD", 1, c2)
+	if _, v := judge("c1 named again, same cache base", c1, c1, 0, c1); !v.reused() {
 		t.Errorf("c1 named again: reused false; want its record recognised")
 	}
-
-	clean := judge("c1 named by its id, worktree clean", c1, 0, c1)
-	judge("HEAD (c2)", "HEAD", 1, c2)
-	other := judge("c2 named by its id", c2, 1, c2)
-	wt.write(t, "v/v.go", "package v\n\nfunc Value() int { return 3 }\n")
-	dirty := judge("c1 named by its id, worktree dirty", c1, 0, c1)
-	if dirty != clean {
-		t.Errorf("fingerprint of c1 with the worktree dirty %q differs from clean %q; it must follow the commit", dirty, clean)
-	}
-	if other == clean {
-		t.Errorf("c1 and c2 differ in content but share the fingerprint %q", clean)
+	if fp1 == fp2 {
+		t.Errorf("c1 and c2 differ in content but share the fingerprint %q", fp1)
 	}
 }
 
@@ -1093,5 +1153,302 @@ func TestVerdictTakesTheWaysGitNamesACommit(t *testing.T) {
 		if !v.reused() {
 			t.Errorf("named as %s: reused false; the same commit's record must be recognised", name)
 		}
+	}
+}
+
+// Added after code review r1 (高-1). Intent 怎么做「通过记录的键……」; test standard 5.2「键盖住
+// 测试真读的全部输入——内容……、命令、环境与工具链」and 5.3「超了该档的时限——处理完，结论不好」.
+// Oracle: the time limit decides outcomes, so a verdict judged under a
+// wider one cannot stand for a verdict under the default limits. In one
+// cache base, `verdict --timeout 1h <c>` on a green commit either refuses
+// the option (exit 2: the verdict does not take it) or judges (exit 0);
+// either way the plain `verdict <c>` after it must not reuse that record.
+//
+//mingos:tier 2
+func TestVerdictUnderAWiderTimeLimitDoesNotStandForTheDefault(t *testing.T) {
+	t.Parallel()
+	s := verdictSample(t, nil)
+	commit := s.git(t, "rev-parse", "HEAD")
+	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
+	wide := verdictRun(t, s, env, "--timeout", "1h", commit)
+	if wide.signaled || (wide.exitCode != 0 && wide.exitCode != 2) {
+		t.Fatalf("verdict --timeout 1h: exit %d (signaled %v); want 2 (option refused) or 0 (judged)\n%s", wide.exitCode, wide.signaled, wide.terminal)
+	}
+	plain := verdictRun(t, s, env, commit)
+	verdictMustExit(t, plain, 0, "plain verdict after the --timeout one")
+	if v := verdictOf(t, plain); v.reused() {
+		t.Errorf("the default verdict reused the record a verdict under --timeout 1h wrote; the time limit decides outcomes and must take part in the key (or the option must be refused)\n%s", plain.terminal)
+	}
+}
+
+// Added after code review r1 (低-2). Dev standard 1.2「观测值与推算值分开标来源」and test
+// standard 7.1/7.2 (the readings say what ran; totals compare across runs):
+// a reused verdict reports what the run behind its record observed, not
+// values made up on the spot.
+// Oracle: the first verdict runs and records; its summary's seed and its
+// platform_excluded list (non-empty: the sample holds a test built only on
+// Windows) are what was observed. The verdict reusing that record reports
+// the same seed and the same number of platform-excluded tests.
+// Parallelism is not pinned.
+//
+//mingos:tier 2
+func TestVerdictReusedReportsTheSeedAndExclusionsOfTheRunBehindItsRecord(t *testing.T) {
+	t.Parallel()
+	winOnly := "//go:build windows\n\npackage v\n\nimport \"testing\"\n\n// TestOnlyOnWindows is built only on Windows.\nfunc TestOnlyOnWindows(t *testing.T) {}\n"
+	s := verdictSample(t, map[string]string{"v/zz_windows_test.go": winOnly})
+	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
+	read := func(r *result) (string, int) {
+		t.Helper()
+		var x struct {
+			Seed             json.RawMessage   `json:"seed"`
+			PlatformExcluded []json.RawMessage `json:"platform_excluded"`
+		}
+		if err := json.Unmarshal(r.terminal, &x); err != nil {
+			t.Fatalf("summary does not decode: %v\n%s", err, r.terminal)
+		}
+		return strings.TrimSpace(string(x.Seed)), len(x.PlatformExcluded)
+	}
+	first := verdictRun(t, s, env, "HEAD")
+	verdictMustExit(t, first, 0, "first verdict")
+	if v := verdictOf(t, first); v.reused() || !v.recorded() {
+		t.Fatalf("first verdict: reused %v, recorded %v; want a real run that recorded", v.reused(), v.recorded())
+	}
+	seed, excluded := read(first)
+	if excluded == 0 {
+		t.Fatalf("precondition: the first verdict lists no platform-excluded test; the sample's Windows-only test should be there\n%s", first.terminal)
+	}
+	again := verdictRun(t, s, env, "HEAD")
+	verdictMustExit(t, again, 0, "reusing verdict")
+	if v := verdictOf(t, again); !v.reused() {
+		t.Fatalf("second verdict: reused false; want the record recognised")
+	}
+	gotSeed, gotExcluded := read(again)
+	if gotSeed != seed {
+		t.Errorf("reused verdict reports seed %s; the run behind its record ran with %s — a seed nothing ran with cannot replay anything", gotSeed, seed)
+	}
+	if gotExcluded != excluded {
+		t.Errorf("reused verdict lists %d platform-excluded tests; the run behind its record listed %d", gotExcluded, excluded)
+	}
+}
+
+// Added after code review r1 (低-3, mutation M5 left green). Intent 怎么做「通过记录
+// 的键：候选提交的树对象号（整个模块的内容……）」; test standard 5.2 (the key covers
+// what the tests read, and is not wider).
+// Oracle: one repository, two modules a/ and b/, each all green. The
+// verdict given in a/ records; the same commit judged in b/ judges another
+// module, so it is not recognised; the same commit judged from a/p/, a
+// directory inside module a, is the same module and is recognised — the key
+// follows the module the verdict runs, not where the command was typed.
+//
+//mingos:tier 2
+func TestVerdictKeyFollowsTheModuleNotTheDirectoryItIsGivenIn(t *testing.T) {
+	t.Parallel()
+	root := projectRoot(t)
+	gomod := func(m string) string {
+		return fmt.Sprintf("module %s\n\ngo 1.27\n\nrequire %s v0.0.0\n\nreplace %s => %q\n", m, moduleImportPath, moduleImportPath, root)
+	}
+	s := newSample(t, "verdict/twomod", map[string]string{
+		"a/go.mod": gomod("sample.invalid/verdict/twomod/a"),
+		"b/go.mod": gomod("sample.invalid/verdict/twomod/b"),
+	})
+	commit := s.git(t, "rev-parse", "HEAD")
+	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
+	in := func(rel string) *sample { return &sample{dir: filepath.Join(s.dir, rel), module: s.module} }
+
+	a := verdictRun(t, in("a"), env, commit)
+	verdictMustExit(t, a, 0, "verdict in a/")
+	if v := verdictOf(t, a); v.reused() || !v.recorded() {
+		t.Fatalf("verdict in a/: reused %v, recorded %v; want a real run that recorded", v.reused(), v.recorded())
+	}
+	b := verdictRun(t, in("b"), env, commit)
+	verdictMustExit(t, b, 0, "verdict in b/")
+	if v := verdictOf(t, b); v.reused() {
+		t.Errorf("verdict in b/ reused the record of module a; another module's tests are not the same content judged")
+	}
+	sub := verdictRun(t, in(filepath.Join("a", "p")), env, commit)
+	verdictMustExit(t, sub, 0, "verdict in a/p/")
+	if v := verdictOf(t, sub); !v.reused() {
+		t.Errorf("verdict in a/p/, inside module a: reused false; the same module and commit must be recognised wherever in the module it is given")
+	}
+}
+
+// Added after code review r1 (mutation M9 left green). Intent 怎么做「入口用 `git
+// archive` 一类只读的取法把这个提交的内容放进一个临时目录，在那里跑全量」; 他要什么「对一个已提交
+// 的版本下判决」: the copy must be the commit's content, all of it.
+// Oracle: each row's commit holds a test that fails on the commit's true
+// content and that git archive would hide or change: a failing test file
+// marked export-ignore (left out of an archive), and a test file marked
+// export-subst whose placeholder fails the test as committed and is
+// rewritten by an archive. Judged on the true content each fails, so the
+// verdict must not exit 0 and must record nothing; a verdict judged green
+// was judged on a copy that is not the commit.
+//
+//mingos:tier 2
+func TestVerdictDoesNotJudgeACopyThatGitArchiveChanged(t *testing.T) {
+	t.Parallel()
+	words := verdictWords(t, "zqvfakeone")
+	ignored := "package v\n\nimport \"testing\"\n\n// TestLeftOutOfAnArchive fails on the commit's content.\nfunc TestLeftOutOfAnArchive(t *testing.T) { t.Fatal(\"part of the commit\") }\n"
+	subst := "package v\n\nimport (\n\t\"strings\"\n\t\"testing\"\n)\n\n// placeholder is rewritten by git archive under export-subst.\nconst placeholder = \"$Format:%H$\"\n\n// TestPlaceholderAsCommitted fails while the placeholder is as committed.\nfunc TestPlaceholderAsCommitted(t *testing.T) {\n\tif strings.Contains(placeholder, \"Format:\") {\n\t\tt.Fatal(\"the placeholder is as committed\")\n\t}\n}\n"
+	rows := []struct {
+		name string
+		gen  map[string]string
+	}{
+		{"failing test file marked export-ignore", map[string]string{
+			".gitattributes": "v/zz_ignored_test.go export-ignore\n", "v/zz_ignored_test.go": ignored}},
+		{"test file marked export-subst", map[string]string{
+			".gitattributes": "v/zz_subst_test.go export-subst\n", "v/zz_subst_test.go": subst}},
+	}
+	for _, row := range rows {
+		s := verdictSample(t, row.gen)
+		xdg := t.TempDir()
+		r := verdictRun(t, s, verdictEnv(xdg, words), "HEAD")
+		if r.signaled || r.exitCode == 0 {
+			t.Errorf("%s: exit %d (signaled %v); the commit's own content fails, want a verdict that is not a pass\n%s", row.name, r.exitCode, r.signaled, r.terminal)
+		}
+		if recs := verdictRecords(t, xdg); len(recs) != 0 {
+			t.Errorf("%s: records %v; want none", row.name, recs)
+		}
+	}
+}
+
+// Added after code review r1 (mutation M10 left green). Intent 他要什么「过了就落一张
+// 通过记录」; dev standard 3.2「失败绝不退 0」, 1.3 (a failure is seen).
+// Oracle: XDG_CACHE_HOME names a regular file, so <cache base>/mingos/test
+// cannot be made and no record can be written. The commit is all green;
+// a verdict that could not leave its record has not done what it promises:
+// not exit 0, and recorded is not true. The file is left as it was (the
+// cache-base comparison of verdictRun).
+//
+//mingos:tier 2
+func TestVerdictThatCannotWriteItsRecordIsNotAPass(t *testing.T) {
+	t.Parallel()
+	s := verdictSample(t, nil)
+	xdg := filepath.Join(t.TempDir(), "a-file")
+	if err := os.WriteFile(xdg, []byte("zqv not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := verdictRun(t, s, verdictEnv(xdg, verdictWords(t, "zqvfakeone")), "HEAD")
+	if r.signaled || r.exitCode == 0 {
+		t.Errorf("verdict with no place for its record: exit %d (signaled %v); want not 0\n%s", r.exitCode, r.signaled, r.terminal)
+	}
+	var top map[string]json.RawMessage
+	_ = json.Unmarshal(r.terminal, &top)
+	if _, has := top["verdict"]; r.termType == "summary" && has {
+		if v := verdictOf(t, r); v.recorded() {
+			t.Errorf("recorded true, though no record could be written")
+		}
+	}
+}
+
+// Added after code review r1 (中-1, the verdict half). Dev standard 3.1「结果完整
+// 交割之后才退出」and 3.2「失败绝不退 0」; intent 测什么「`--help`、`--version` 往 stdout 写失败
+// ……不退 0」 with [裁] 2026-12-15 12:36 (one rule for every output that cannot be
+// written; a broken pipe stays the exception).
+// Oracle: the verdict is reused (a first verdict recorded), so all it has to
+// do is write its readings; with stdout opened read-only every write fails
+// with EBADF, and the verdict must end with a registered failure code (3–125,
+// in the code table), not 0. Control: the same reuse to a writable file
+// exits 0.
+//
+//mingos:tier 2
+func TestReusedVerdictThatCannotWriteItsReadingsDoesNotExitZero(t *testing.T) {
+	t.Parallel()
+	s := verdictSample(t, nil)
+	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
+	verdictMustExit(t, verdictRun(t, s, env, "HEAD"), 0, "the verdict that records")
+	runTo := func(f *os.File) int {
+		t.Helper()
+		cmd, _ := startEntry(t, runSpec{dir: s.dir, args: []string{"verdict", "HEAD"}, env: env}, t.TempDir())
+		cmd.Stdout = f
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start entry: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		var err error
+		select {
+		case err = <-done:
+		case <-time.After(4 * time.Minute):
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+			t.Fatalf("verdict did not finish within 4 minutes")
+		}
+		code, signaled, sig := waitStatus(err, cmd)
+		if signaled {
+			t.Fatalf("verdict was killed by %v", sig)
+		}
+		return code
+	}
+	p := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	code := runTo(ro)
+	assertRegisteredFailure(t, &result{exitCode: code, terminal: json.RawMessage(`"stdout was read-only"`)})
+
+	w, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if c := runTo(w); c != 0 {
+		t.Errorf("control: the reused verdict to a writable file exited %d; want 0", c)
+	}
+}
+
+// The main session's ruling: the entry's identity takes part in the key — the
+// program that judges is read by its content (code review r1 高-2: an entry
+// built from other code judged a commit and its record was reused by the
+// usual entry). Test standard 5.2「键盖住……命令、环境与工具链」.
+// Oracle: the harness's entry A judges a green commit and records. Entry B,
+// built from the same source with another build id (so its bytes differ),
+// judges the same commit in the same cache base: not reused. A again: its
+// own record is recognised.
+//
+//mingos:tier 2
+func TestVerdictKeyCoversTheEntryProgramItself(t *testing.T) {
+	t.Parallel()
+	a := entryBin(t)
+	b := filepath.Join(t.TempDir(), "mingos-test-b")
+	cmd := exec.Command(goBin(), "build", "-buildvcs=false", "-ldflags=-buildid=zqventry", "-o", b, "./tools/mingos-test/cmd/mingos-test")
+	cmd.Dir = projectRoot(t)
+	cmd.Env = []string{"PATH=" + childPath(), "GOCACHE=" + shared.cache, "GOTOOLCHAIN=local", "GOPROXY=off", "TMPDIR=" + t.TempDir()}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building entry B: %v\n%s", err, out)
+	}
+	da, err := os.ReadFile(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := os.ReadFile(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(da) == string(db) {
+		t.Fatalf("precondition: entries A and B have the same bytes")
+	}
+	s := verdictSample(t, nil)
+	env := verdictEnv(t.TempDir(), verdictWords(t, "zqvfakeone"))
+	first := verdictRunWith(t, "", s, env, nil, "HEAD")
+	verdictMustExit(t, first, 0, "entry A")
+	if v := verdictOf(t, first); v.reused() || !v.recorded() {
+		t.Fatalf("entry A: reused %v, recorded %v; want a real run that recorded", v.reused(), v.recorded())
+	}
+	other := verdictRunWith(t, b, s, env, nil, "HEAD")
+	verdictMustExit(t, other, 0, "entry B")
+	if v := verdictOf(t, other); v.reused() {
+		t.Errorf("entry B reused the record entry A wrote; the program that judges must take part in the key")
+	}
+	again := verdictRunWith(t, "", s, env, nil, "HEAD")
+	verdictMustExit(t, again, 0, "entry A again")
+	if v := verdictOf(t, again); !v.reused() {
+		t.Errorf("entry A again: reused false; want its own record recognised")
 	}
 }
