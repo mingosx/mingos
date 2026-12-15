@@ -44,43 +44,20 @@ const (
 // record of the commit's content, or runs every test of every tier in a
 // copy of that content and records the pass.
 func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
-	switch {
-	case a.GoPath == "":
-		return a.fail(ctx, cli.NewError(codeNoGo, "go is not on PATH", "put the directory holding the go binary on PATH", nil))
-	case a.GitPath == "":
-		return a.fail(ctx, cli.NewError(codeNoGit, "git is not on PATH; a verdict takes the commit out of the repository with it",
-			"put the directory holding the git binary on PATH", nil))
-	}
-	words, err := a.words()
+	j, err := a.judgement(ctx, tmp)
 	if err != nil {
 		return a.fail(ctx, err)
 	}
-	orig := candidate.Git{Path: a.GitPath, Env: a.Env}
-	c, err := candidate.Resolve(ctx, orig, a.Dir, a.Request.Commit)
-	if err != nil {
-		return a.fail(ctx, err)
-	}
-	base, err := basedir.Cache(a.Cache)
-	if err != nil {
-		return a.fail(ctx, cli.NewError(codeNoCacheBase, "no cache base directory for the pass records: "+err.Error(),
-			"set "+basedir.VarHome+" (or, on Unix, "+basedir.VarXDGCacheHome+"; on Windows "+basedir.VarLocalAppData+") to an absolute path", nil))
-	}
-	goEnv, cache, err := a.goSettings(ctx, tmp)
-	if err != nil {
-		return a.fail(ctx, err)
-	}
-	key := record.Key{Tree: c.Tree, Dir: c.Prefix, GoEnv: goEnv, Env: a.testEnv(), WordsGiven: true, Words: words}
-	store := record.Store{Dir: record.Dir(base.Path), Now: a.Now}
-	found, err := store.Find(key)
+	found, err := j.store.Find(j.key)
 	if err != nil {
 		return a.fail(ctx, cli.NewError(codeRecordsUnreadable, "the pass record cannot be read: "+err.Error(),
-			"make the records directory "+store.Dir+" readable, or remove what blocks it", nil))
+			"make the records directory "+j.store.Dir+" readable, or remove what blocks it", nil))
 	}
-	v := &report.Verdict{Commit: c.Commit, Tree: c.Tree, Attempt: 1,
-		Records: report.RecordsDir{Path: store.Dir, Source: base.Source, Ignored: base.Ignored}}
+	c := j.candidate
+	v := &report.Verdict{Commit: c.Commit, Tree: c.Tree, Attempt: 1, Records: j.records}
 	switch found.Status {
 	case record.Hit:
-		return a.reuse(start, v, found.Record, cache)
+		return a.reuse(start, v, found.Record, j.cache)
 	case record.Expired:
 		v.RerunReason, v.Attempt = rerunExpired, found.Record.Attempt+1
 	case record.Broken:
@@ -91,7 +68,7 @@ func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
 	}
 
 	copyDir := filepath.Join(tmp, "copy")
-	if err := candidate.Copy(ctx, orig, c, copyDir); err != nil {
+	if err := candidate.Copy(ctx, j.git, c, copyDir); err != nil {
 		return a.fail(ctx, err)
 	}
 	copyGit := candidate.CopyEnv(a.Env, copyDir)
@@ -107,10 +84,56 @@ func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
 		code = cli.ExitAttention // tests left out behind a switch: not a pass
 	}
 	if code == cli.ExitOK && ctx.Err() == nil {
-		code = a.record(&sum, store, key)
+		code = a.record(&sum, j.store, j.key)
 	}
 	a.Out.Summary(sum)
 	return code
+}
+
+// judgement is what a verdict is about: the commit, the key of its pass
+// record and where the records are.
+type judgement struct {
+	git       candidate.Git // git in the caller's repository
+	candidate candidate.Candidate
+	key       record.Key
+	store     record.Store
+	records   report.RecordsDir
+	cache     report.GoCache
+}
+
+// judgement gathers everything the key depends on, cheapest first; an
+// error means nothing can be judged.
+func (a *App) judgement(ctx context.Context, tmp string) (judgement, error) {
+	var j judgement
+	switch {
+	case a.GoPath == "":
+		return j, cli.NewError(codeNoGo, "go is not on PATH", "put the directory holding the go binary on PATH", nil)
+	case a.GitPath == "":
+		return j, cli.NewError(codeNoGit, "git is not on PATH; a verdict takes the commit out of the repository with it",
+			"put the directory holding the git binary on PATH", nil)
+	}
+	words, err := a.words()
+	if err != nil {
+		return j, err
+	}
+	j.git = candidate.Git{Path: a.GitPath, Env: a.Env}
+	if j.candidate, err = candidate.Resolve(ctx, j.git, a.Dir, a.Request.Commit); err != nil {
+		return j, err
+	}
+	base, err := basedir.Cache(a.Cache)
+	if err != nil {
+		return j, cli.NewError(codeNoCacheBase, "no cache base directory for the pass records: "+err.Error(),
+			"set "+basedir.VarHome+" (or, on Unix, "+basedir.VarXDGCacheHome+"; on Windows "+basedir.VarLocalAppData+") to an absolute path", nil)
+	}
+	goEnv, cache, err := a.goSettings(ctx, tmp)
+	if err != nil {
+		return j, err
+	}
+	j.key = record.Key{Tree: j.candidate.Tree, Dir: j.candidate.Prefix, GoEnv: goEnv, Env: a.testEnv(), WordsGiven: true, Words: words}
+	j.store = record.Store{Dir: record.Dir(base.Path), Now: a.Now}
+	j.records = report.RecordsDir{Path: j.store.Dir, Source: base.Source, Ignored: base.Ignored}
+	j.cache = cache
+	return j, nil
 }
 
 // record writes the pass record of a verdict that passed and says so in
