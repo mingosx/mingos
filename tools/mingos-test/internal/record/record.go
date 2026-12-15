@@ -23,11 +23,9 @@ const MaxAge = 7 * 24 * time.Hour
 // Key is everything a verdict's outcome depends on. Every field takes part
 // in the key; nothing else does.
 type Key struct {
-	Tree      string            // tree object id of the candidate commit
-	GoVersion string            // the Go version that runs the tests
-	GOOS      string            // target system
-	GOARCH    string            // target architecture
-	Env       map[string]string // whitelisted variables as the tests see them; a variable not set is absent
+	Tree  string            // tree object id of the candidate commit
+	GoEnv []byte            // every setting go runs with this time: the output of go env -json (version, target, GOFLAGS, go env -w settings…)
+	Env   map[string]string // whitelisted variables as the tests see them; a variable not set is absent
 	// WordsGiven says a word list was given; Words is its content then.
 	WordsGiven bool
 	Words      []byte
@@ -80,8 +78,8 @@ type Problem string
 
 // The problems Decode reports.
 const (
-	ProblemBroken Problem = "broken"       // not a record: unreadable, cut short, missing fields
-	ProblemNewer  Problem = "newer_format" // written in a format newer than FormatVersion
+	ProblemUnparsable Problem = "unparsable" // not a record: unreadable, cut short, missing fields
+	ProblemTooNew     Problem = "too_new"    // written in a format newer than FormatVersion
 )
 
 // Error is a record file that cannot be used.

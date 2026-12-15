@@ -313,3 +313,57 @@ func TestJudgeGivesEveryEndingOfAPackageItsOutcome(t *testing.T) {
 		t.Errorf("outcomes not sorted by package, then test: %+v", outs)
 	}
 }
+
+// Review r1 M2: go runs several test binaries at once (-p), and their
+// events come interleaved — recorded from Go 1.27.4 with -p=4 over p, q
+// and b: all three packages start, then their tests' lines alternate. A
+// judge that keeps "the current package" passes the package-by-package
+// streams above and judges these wrong. Oracle: the same rules as above
+// (test standard 5.3; intent 怎么做「失败一到即定，通过与跳过等包结束」), applied per
+// package whatever the order of the lines; one row stops while both
+// packages are still open.
+func TestJudgeKeepsInterleavedPackagesApart(t *testing.T) {
+	selected := slices.Concat(judgeTests(pkgP, "TestFail", "TestLater"), judgeTests(pkgQ, "TestOK"))
+	interleaved := slices.Concat(
+		judgePkgStart(pkgP), judgePkgStart(pkgQ),
+		judgeRun(pkgQ, "TestOK"), judgeRun(pkgP, "TestFail"),
+		judgeEnd(pkgP, "TestFail", "fail"), judgeEnd(pkgQ, "TestOK", "pass"),
+		judgeRun(pkgP, "TestLater"),
+	)
+	t.Run("stopped while both packages are open", func(t *testing.T) {
+		j := run.NewJudge(selected)
+		judgeFeed(j, interleaved)
+		j.Stop()
+		outs := j.Outcomes()
+		want := map[string][2]string{
+			"TestFail":  {run.Fail, run.ReasonFailed},
+			"TestLater": {run.Unprocessed, run.ReasonStopped},
+			"TestOK":    {run.Unprocessed, run.ReasonStopped},
+		}
+		for _, o := range outs {
+			if w := want[o.Test]; o.Outcome != w[0] || o.Reason != w[1] {
+				t.Errorf("%s.%s: %s/%s; want %s/%s", o.Package, o.Test, o.Outcome, o.Reason, w[0], w[1])
+			}
+		}
+		if len(outs) != 3 {
+			t.Errorf("%d outcomes %+v; want 3", len(outs), outs)
+		}
+		if code := judgeExit(outs); code != 1 {
+			t.Errorf("exit %d; want 1", code)
+		}
+	})
+	t.Run("q ends passing while p still runs, then p ends failing", func(t *testing.T) {
+		j := run.NewJudge(selected)
+		judgeFeed(j, interleaved, judgePkgEnd(pkgQ, "pass"), judgeEnd(pkgP, "TestLater", "pass"), judgePkgEnd(pkgP, "fail"))
+		outs := j.Outcomes()
+		want := map[string]string{"TestFail": run.Fail, "TestLater": run.Pass, "TestOK": run.Pass}
+		for _, o := range outs {
+			if o.Outcome != want[o.Test] {
+				t.Errorf("%s.%s: %s/%s; want %s", o.Package, o.Test, o.Outcome, o.Reason, want[o.Test])
+			}
+		}
+		if len(outs) != 3 {
+			t.Errorf("%d outcomes %+v; want 3", len(outs), outs)
+		}
+	})
+}

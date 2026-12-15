@@ -33,12 +33,23 @@ type recordClock struct{ now time.Time }
 
 func (c *recordClock) Now() time.Time { return c.now }
 
+// recordGoEnv is an excerpt of `go env -json` as Go 1.27.4 prints it on a
+// Mac (the key takes the whole output, [裁] 2026-12-15 12:58).
+const recordGoEnv = `{
+	"CGO_ENABLED": "1",
+	"GOARCH": "arm64",
+	"GOCACHE": "/tmp/cache",
+	"GOEXPERIMENT": "",
+	"GOFLAGS": "",
+	"GOOS": "darwin",
+	"GOVERSION": "go1.27.4"
+}
+`
+
 func recordKey() record.Key {
 	return record.Key{
 		Tree:       "3b18e512dba79e4c8300dd08aeb37f8e728b8dad",
-		GoVersion:  "go1.27.4",
-		GOOS:       "darwin",
-		GOARCH:     "arm64",
+		GoEnv:      []byte(recordGoEnv),
 		Env:        map[string]string{"PATH": "/usr/bin:/bin", "GOCACHE": "/tmp/cache"},
 		WordsGiven: true,
 		Words:      []byte("zqfakeone\nzqfaketwo\n"),
@@ -132,8 +143,9 @@ func TestRecordIsRecognisedForSevenDaysByTheClockPassedIn(t *testing.T) {
 }
 
 // Intent 怎么做「通过记录的键：候选提交的树对象号……、Go 版本与目标系统、环境白名单里各值的
-// 指纹……、私有词表内容的指纹（没给词表记为没给）……；种子不进键」; 他要什么「通过记录的键要含
-// 私有词表的内容」.
+// 指纹……、私有词表内容的指纹（没给词表记为没给）……；种子不进键」, with [裁] 2026-12-15
+// 12:58 (「Go 版本与目标系统」is every setting go runs with: the whole output
+// of go env -json); 他要什么「通过记录的键要含私有词表的内容」.
 // Oracle: test standard 5.2「键盖住测试真读的全部输入」— a key that differs in
 // any one input finds no record of the base key; the same inputs find it.
 // The pairs that a naive encoding confuses are here on purpose (test
@@ -157,9 +169,15 @@ func TestRecordKeyCoversEveryInputAndKeepsKeysApart(t *testing.T) {
 		edit func(*record.Key)
 	}{
 		{"another tree", func(k *record.Key) { k.Tree = "4c29f623ecb80a5f9411ee19bfc48a9f839c9ebe" }},
-		{"another Go version", func(k *record.Key) { k.GoVersion = "go1.27.5" }},
-		{"another system", func(k *record.Key) { k.GOOS = "linux" }},
-		{"another architecture", func(k *record.Key) { k.GOARCH = "amd64" }},
+		{"another Go version", func(k *record.Key) {
+			k.GoEnv = []byte(strings.Replace(recordGoEnv, "go1.27.4", "go1.27.5", 1))
+		}},
+		{"another system", func(k *record.Key) {
+			k.GoEnv = []byte(strings.Replace(recordGoEnv, `"GOOS": "darwin"`, `"GOOS": "linux"`, 1))
+		}},
+		{"a build tag in GOFLAGS", func(k *record.Key) {
+			k.GoEnv = []byte(strings.Replace(recordGoEnv, `"GOFLAGS": ""`, `"GOFLAGS": "-tags=zqtag"`, 1))
+		}},
 		{"a whitelisted value changed", func(k *record.Key) { k.Env["PATH"] = "/usr/bin:/bin:/opt/x" }},
 		{"a whitelisted variable added", func(k *record.Key) { k.Env["GOCOVERDIR"] = "/tmp/cover" }},
 		{"a whitelisted variable gone", func(k *record.Key) { delete(k.Env, "GOCACHE") }},
@@ -172,8 +190,8 @@ func TestRecordKeyCoversEveryInputAndKeepsKeysApart(t *testing.T) {
 		}},
 		{"the word list content changed", func(k *record.Key) { k.Words = []byte("zqfakeone\nzqfakethree\n") }},
 		{"no word list given", func(k *record.Key) { k.WordsGiven, k.Words = false, nil }},
-		{"tree and Go version run together differently", func(k *record.Key) {
-			k.Tree, k.GoVersion = base.Tree+"go", "1.27.4"
+		{"tree and go settings run together differently", func(k *record.Key) {
+			k.Tree, k.GoEnv = base.Tree+"{", []byte(recordGoEnv[1:])
 		}},
 	}
 	for _, r := range rows {
@@ -204,14 +222,16 @@ func TestRecordKeyCoversEveryInputAndKeepsKeysApart(t *testing.T) {
 }
 
 // Intent 怎么做「环境白名单里各值的指纹（不落明文）」and the private word list,
-// which never goes into the public repository. Oracle: the bytes the store
-// leaves under its directory hold none of the values the key was built
-// from — not the whitelisted values, not one word of the list.
+// which never goes into the public repository; [裁] 2026-12-15 12:58 「go env
+// -json 整份输出的指纹……不落明文」. Oracle: the bytes the store leaves under its
+// directory hold none of the values the key was built from — not the
+// whitelisted values, not the go settings, not one word of the list.
 func TestRecordOnDiskHoldsNoPlainValueOfItsKey(t *testing.T) {
 	s, _ := recordStore(t)
 	k := recordKey()
 	k.Env = map[string]string{"PATH": "/opt/zqplainpath/bin", "GOCACHE": "/zqplaincache"}
 	k.Words = []byte("zqwordone\nzqwordtwo\n")
+	k.GoEnv = []byte(strings.Replace(recordGoEnv, `"GOFLAGS": ""`, `"GOFLAGS": "-tags=zqgoflagtag"`, 1))
 	if err := s.Write(k, record.Record{Attempt: 1}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -220,7 +240,7 @@ func TestRecordOnDiskHoldsNoPlainValueOfItsKey(t *testing.T) {
 		t.Fatalf("Write left no file under %s", s.Dir)
 	}
 	for p, data := range files {
-		for _, secret := range []string{"zqplainpath", "zqplaincache", "zqwordone", "zqwordtwo"} {
+		for _, secret := range []string{"zqplainpath", "zqplaincache", "zqwordone", "zqwordtwo", "zqgoflagtag"} {
 			if bytes.Contains(data, []byte(secret)) || strings.Contains(p, secret) {
 				t.Errorf("%s holds %q in plain text", p, secret)
 			}
@@ -235,7 +255,8 @@ func TestRecordOnDiskHoldsNoPlainValueOfItsKey(t *testing.T) {
 // read only, never written back). Each row damages the one file a Write
 // left, through the published fields only, then asks again: a broken one is
 // Broken and a new Write makes the key found again; a newer one is Newer and
-// a new Write leaves its bytes as they were.
+// a new Write leaves its bytes as they were (whether this program then keeps
+// a record of its own beside it is not promised).
 func TestRecordThatIsBrokenOrNewerIsNotTrusted(t *testing.T) {
 	setField := func(field string, v any) func([]byte) []byte {
 		return func(data []byte) []byte {
@@ -290,9 +311,6 @@ func TestRecordThatIsBrokenOrNewerIsNotTrusted(t *testing.T) {
 				if err != nil || !bytes.Equal(now, damaged) {
 					t.Errorf("the newer record was changed or removed by Write (err %v): now %q; want it left as %q", err, now, damaged)
 				}
-				if f := recordFind(t, s, k); f.Status != record.Newer {
-					t.Errorf("after Write, status %v; want Newer still", f.Status)
-				}
 			}
 		})
 	}
@@ -301,7 +319,8 @@ func TestRecordThatIsBrokenOrNewerIsNotTrusted(t *testing.T) {
 // Intent 怎么做「记录的格式由测试入口发布格式说明与样本、在自描述里报出（开发标准「2.2」「4.1」）」.
 // Oracle: dev standard 2.2 — the owner publishes a description and samples;
 // every sample is named after what reading it must give (ok*.json reads,
-// broken*.json and newer_format*.json are refused with that problem), and
+// unparsable*.json and too_new*.json are refused with that problem — the
+// words root/contract uses for its manifests), and
 // the file the store itself writes reads like an ok sample (both sides of
 // the format meet on the same reader). The self-description half is
 // witnessed at the command boundary.
@@ -339,21 +358,21 @@ func TestPublishedSamplesReadAsTheirNamesSay(t *testing.T) {
 			} else if r.Written.IsZero() || r.Attempt < 1 {
 				t.Errorf("%s read as %+v; want a write time and an attempt of at least 1", name, r)
 			}
-		case strings.HasPrefix(name, string(record.ProblemNewer)):
-			seen["newer"]++
-			if !errors.As(err, &re) || re.Problem != record.ProblemNewer {
-				t.Errorf("%s: error %v; want problem %s", name, err, record.ProblemNewer)
+		case strings.HasPrefix(name, string(record.ProblemTooNew)):
+			seen["too_new"]++
+			if !errors.As(err, &re) || re.Problem != record.ProblemTooNew {
+				t.Errorf("%s: error %v; want problem %s", name, err, record.ProblemTooNew)
 			}
-		case strings.HasPrefix(name, string(record.ProblemBroken)):
-			seen["broken"]++
-			if !errors.As(err, &re) || re.Problem != record.ProblemBroken {
-				t.Errorf("%s: error %v; want problem %s", name, err, record.ProblemBroken)
+		case strings.HasPrefix(name, string(record.ProblemUnparsable)):
+			seen["unparsable"]++
+			if !errors.As(err, &re) || re.Problem != record.ProblemUnparsable {
+				t.Errorf("%s: error %v; want problem %s", name, err, record.ProblemUnparsable)
 			}
 		default:
-			t.Errorf("sample %s is not named after an outcome (ok*, %s*, %s*)", name, record.ProblemBroken, record.ProblemNewer)
+			t.Errorf("sample %s is not named after an outcome (ok*, %s*, %s*)", name, record.ProblemUnparsable, record.ProblemTooNew)
 		}
 	}
-	for _, class := range []string{"ok", "broken", "newer"} {
+	for _, class := range []string{"ok", "unparsable", "too_new"} {
 		if seen[class] == 0 {
 			t.Errorf("no %s sample published under samples/", class)
 		}

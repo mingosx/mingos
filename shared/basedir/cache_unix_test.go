@@ -33,6 +33,11 @@ func TestUnixCacheBaseFollowsXDGAndFallsBackToHome(t *testing.T) {
 		{"relative XDG_CACHE_HOME is ignored, falls back to HOME and says it ignored the variable",
 			basedir.Env{Home: "/home/u", XDGCacheHome: "rel/cache"},
 			basedir.Dir{Path: "/home/u/.cache", Source: "HOME", Ignored: "XDG_CACHE_HOME"}},
+		// The base needs no HOME when XDG_CACHE_HOME holds an absolute path
+		// (review r1 L2): an implementation that asks for HOME first fails here.
+		{"absolute XDG_CACHE_HOME without HOME",
+			basedir.Env{XDGCacheHome: "/srv/cache"},
+			basedir.Dir{Path: "/srv/cache", Source: "XDG_CACHE_HOME"}},
 		{"LOCALAPPDATA plays no part on Unix",
 			basedir.Env{Home: "/home/u", LocalAppData: "/somewhere/else"},
 			basedir.Dir{Path: "/home/u/.cache", Source: "HOME"}},
