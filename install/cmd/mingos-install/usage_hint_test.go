@@ -50,9 +50,9 @@ func shellWords(s string) []string {
 }
 
 // helpCommand finds in a hint a command `<program> [install|uninstall]
-// --help` whose program word is accepted by isProgram, and returns its
-// words.
-func helpCommand(hint string, isProgram func(string) bool) []string {
+// --help` whose program word is accepted by isProgram — with the word
+// required when needWord is set — and returns its words.
+func helpCommand(hint string, isProgram func(string) bool, needWord bool) []string {
 	ws := shellWords(hint)
 	for i, w := range ws {
 		if !isProgram(w) {
@@ -62,7 +62,7 @@ func helpCommand(hint string, isProgram func(string) bool) []string {
 		if len(rest) > 1 && (rest[0] == "install" || rest[0] == "uninstall") && rest[1] == "--help" {
 			return ws[i : i+3]
 		}
-		if len(rest) > 0 && rest[0] == "--help" {
+		if !needWord && len(rest) > 0 && rest[0] == "--help" {
 			return ws[i : i+2]
 		}
 	}
@@ -74,7 +74,8 @@ func helpCommand(hint string, isProgram func(string) bool) []string {
 // on PATH (怎么做「安装程序…不上 PATH」), so a bare `mingos-install --help` runs
 // nowhere. Oracle, for each word and for no word: forwarded by the root,
 // `mingos <word> --bogus` hints, as words a shell would split, `mingos
-// [install|uninstall] --help` — help reached through the root; started
+// install|uninstall --help` — the installer's help reached through the
+// root (`mingos --help` alone is the root's own document); started
 // directly — the release directory's installer, and the installed one with
 // the release directory deleted (the program an uninstall's hint may send
 // the caller to) — `<program> [<word>] --bogus` hints `<path>
@@ -94,9 +95,9 @@ func TestAUsageErrorHintsAHelpCommandThatRunsWhereItIsRead(t *testing.T) {
 		t.Run("forwarded by the root, "+word, func(t *testing.T) {
 			w := w.with(t)
 			h := str(t, w.rootRun(w.env(), word, "--bogus").errorObject(t, "usage"), "hint")
-			cmd := helpCommand(h, func(s string) bool { return s == "mingos" })
+			cmd := helpCommand(h, func(s string) bool { return s == "mingos" }, true)
 			if cmd == nil {
-				t.Fatalf("hint %q holds no `mingos [install|uninstall] --help` command", h)
+				t.Fatalf("hint %q holds no `mingos install|uninstall --help` command", h)
 			}
 			if r := w.rootRun(w.env(), cmd[1:]...); r.code != 0 { // mingos is on this PATH: the installed root
 				t.Errorf("%q, as the hint gives it, exited %d", cmd, r.code)
@@ -113,7 +114,7 @@ func TestAUsageErrorHintsAHelpCommandThatRunsWhereItIsRead(t *testing.T) {
 		cmd := helpCommand(h, func(s string) bool {
 			fi, err := os.Stat(s)
 			return strings.HasPrefix(s, "/") && err == nil && os.SameFile(fi, want)
-		})
+		}, false)
 		if cmd == nil {
 			t.Fatalf("hint %q holds no `<absolute path of %s> [install|uninstall] --help` command", h, program)
 		}
