@@ -532,20 +532,26 @@ func renderYAML(n *yNode) string {
 
 // hostedLabels are the machines 怎么做 names:「`macos-15`、`macos-26`、托管 macOS
 // 27 那个标签（首跑前核名字）、`ubuntu-24.04`、`ubuntu-24.04-arm`、`windows-2025`」.
-// The macOS 27 label is matched by its prefix: its exact name is read on
-// the real repository before the first run; the larger and the Intel
-// machines of the family (-large, -xlarge, -intel) are other machines and
-// do not count (review r1 拿不准4).
-var hostedLabels = []string{"macos-15", "macos-26", "macos-27", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"}
+// The hosted macOS 27 machine is published as `xcode-27` (actions/
+// runner-images README, read 2026-12-17: "Xcode 27 | arm64 | `xcode-27` or
+// `xcode-27-xlarge`"; review r3 高1); `macos-27` is taken too, should GitHub
+// publish it under that name. Labels are matched whole: the larger and the
+// Intel machines (-large, -xlarge, -intel) are other machines and do not
+// count (review r1 拿不准4).
+var hostedLabels = [][]string{{"macos-15"}, {"macos-26"}, {"xcode-27", "macos-27"}, {"ubuntu-24.04"}, {"ubuntu-24.04-arm"}, {"windows-2025"}}
 
-func labelPresent(want string, have []string) bool {
+func labelPresent(want []string, have []string) bool {
 	for _, h := range have {
-		if h == want || (want == "macos-27" && strings.HasPrefix(h, "macos-27-") &&
-			!strings.HasSuffix(h, "-large") && !strings.HasSuffix(h, "-xlarge") && !strings.HasSuffix(h, "-intel")) {
+		if slices.Contains(want, h) {
 			return true
 		}
 	}
 	return false
+}
+
+// isMacLabel is whether a hosted label names a macOS machine.
+func isMacLabel(l string) bool {
+	return strings.HasPrefix(l, "macos-") || strings.HasPrefix(l, "xcode-")
 }
 
 var (
@@ -611,9 +617,13 @@ func verdictLine(run string) (string, bool) {
 // verdict, alone on its line or after that assignment. Comment lines and
 // blank lines are skipped. The step's shell is bash, nothing added; every
 // secret in its env is one secret by name.
-func verdictStepShape(st *yNode) []string {
+func verdictStepShape(st *yNode, defaultShell string) []string {
 	var why []string
-	if sh, ok := st.get("shell").str(); !ok || sh != "bash" {
+	sh, ok := st.get("shell").str()
+	if !ok {
+		sh = defaultShell
+	}
+	if sh != "bash" {
 		why = append(why, "shell is not bash")
 	}
 	var secretVars []string
@@ -726,16 +736,13 @@ func jobLabels(job *yNode) ([]string, bool) {
 		}
 		return []string{s}, true
 	}
-	if ro != nil && ro.kind == ySeq {
-		var out []string
-		for _, it := range ro.items {
-			s, ok := it.str()
-			if !ok || strings.Contains(s, "${{") {
-				return nil, false
-			}
-			out = append(out, s)
+	// A list is one machine carrying every label of it (GitHub docs: "any
+	// runner that matches all of the specified runs-on values"), not a list
+	// of machines (review r3 低5): only a one-label list is read.
+	if ro != nil && ro.kind == ySeq && len(ro.items) == 1 {
+		if s, ok := ro.items[0].str(); ok && !strings.Contains(s, "${{") {
+			return []string{s}, true
 		}
-		return out, len(out) > 0
 	}
 	return nil, false
 }
@@ -797,14 +804,26 @@ func walkYAML(n *yNode, path string, node func(path string, n *yNode), key func(
 	}
 }
 
+// defaultShell is the shell a step without its own gets: the job's
+// defaults.run.shell, else the workflow's (review r3 低3).
+func defaultShell(wf, job *yNode) string {
+	if s, ok := job.get("defaults").get("run").get("shell").str(); ok {
+		return s
+	}
+	s, _ := wf.get("defaults").get("run").get("shell").str()
+	return s
+}
+
 // testJobSequence lists how a test job's steps leave the sequence 怎么做
 // gives every machine:「每台装钉死版本的 Go（…装 Go 时关掉缓存，判决之前工作区里一个文件都不写），
 // 每台 Mac 先核系统主版本与标签对得上、对不上即红，跑 `go tool mingos-test verdict HEAD`」—
 // the checkout GitHub gives (actions/checkout, no other commit, repository
-// or place), setup-go, at most one step checking the macOS version (the
-// one that runs sw_vers), and the verdict, last; nothing else, in that
-// order (review r2 中2: setup-go skipped or after the verdict; 中3: a later
-// step reading the list; 拿不准2: another commit judged).
+// or place) once, setup-go once, at most one step checking the macOS
+// version (the one that runs sw_vers), and the verdict once, last; no
+// other step. The intent orders only the verdict after the rest; the order
+// of the others is left free (review r3 低3). (review r2 中2: setup-go
+// skipped or after the verdict; 中3: a later step reading the list;
+// 拿不准2: another commit judged.)
 func testJobSequence(job *yNode) []string {
 	var why []string
 	steps := stepsOf(job)
@@ -829,16 +848,20 @@ func testJobSequence(job *yNode) []string {
 			}
 		case verdict:
 			kinds[i] = "verdict"
-		case uses == "" && strings.Contains(runOf(st), "sw_vers"):
+		case strings.Contains(runOf(st), "sw_vers"):
 			kinds[i] = "macos-check"
 		default:
 			kinds[i] = "other"
 			why = append(why, fmt.Sprintf("steps[%d] is none of checkout, setup-go, the macOS check, the verdict", i))
 		}
 	}
-	got := strings.Join(slices.Compact(slices.Clone(kinds)), ",")
-	if got != "checkout,setup-go,verdict" && got != "checkout,setup-go,macos-check,verdict" {
-		why = append(why, fmt.Sprintf("steps run as %s; want checkout, setup-go, the macOS check (macOS), the verdict, once each, in that order", strings.Join(kinds, ",")))
+	count := map[string]int{}
+	for _, k := range kinds {
+		count[k]++
+	}
+	if count["checkout"] != 1 || count["setup-go"] != 1 || count["verdict"] != 1 || count["macos-check"] > 1 ||
+		len(kinds) == 0 || kinds[len(kinds)-1] != "verdict" {
+		why = append(why, fmt.Sprintf("steps run as %s; want checkout, setup-go and the verdict once each, at most one macOS check, the verdict last", strings.Join(kinds, ",")))
 	}
 	return why
 }
@@ -951,13 +974,16 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 		job := jobs.get(id)
 		if ls, ok := jobLabels(job); ok {
 			labels = append(labels, ls...)
-			for _, l := range ls {
-				if strings.EqualFold(l, "self-hosted") {
-					add("label_self_hosted", id)
-				}
-			}
 		} else {
 			add("runs_on_unreadable", id)
+		}
+		var named []string
+		collectScalars(job.get("runs-on"), &named)
+		collectScalars(job.get("strategy").get("matrix"), &named)
+		for _, l := range named {
+			if strings.EqualFold(l, "self-hosted") {
+				add("label_self_hosted", id)
+			}
 		}
 		for _, w := range testJobSequence(job) {
 			add("test_job_steps", id+": "+w)
@@ -997,7 +1023,7 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 				if !hasSecret {
 					add("verdict_env_no_secret", where)
 				}
-				for _, w := range verdictStepShape(st) {
+				for _, w := range verdictStepShape(st, defaultShell(wf, job)) {
 					add("verdict_step_shape", where+": "+w)
 				}
 			}
@@ -1027,7 +1053,7 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 		}
 		mac := false
 		for _, l := range labelsOrNone(job) {
-			mac = mac || strings.HasPrefix(l, "macos-")
+			mac = mac || isMacLabel(l)
 		}
 		if mac && !swVers {
 			add("mac_no_version_check", id)
@@ -1035,7 +1061,7 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 	}
 	for _, want := range hostedLabels {
 		if !labelPresent(want, labels) {
-			add("label_missing", want)
+			add("label_missing", want[0])
 		}
 	}
 
@@ -1169,7 +1195,7 @@ var workflowGroups = []struct {
 	{"the matrix holds the six hosted labels, no self-hosted machine", []string{"label_missing", "runs_on_unreadable", "label_self_hosted"}},
 	// 怎么做「每台装钉死版本的 Go…判决之前工作区里一个文件都不写），每台 Mac 先核系统主版本…，跑 `go tool
 	// mingos-test verdict HEAD`」: the steps of a test job, and nothing else.
-	{"every test job runs checkout, setup-go, the macOS check, the verdict, in that order, nothing else",
+	{"every test job runs checkout, setup-go, at most a macOS check, and the verdict last, nothing else",
 		[]string{"test_job_steps"}},
 	// 测什么「每个作业有 `timeout-minutes`」.
 	{"every job has a time limit", []string{"no_timeout"}},
@@ -1273,6 +1299,7 @@ func TestWorkflowReaderReadsItsPartOfYAMLAndRefusesTheRest(t *testing.T) {
 		"a lone carriage return":        "a:\n  - name: check\r    if: false\n",
 		"a next-line character":         "a:\n  - name: check\u0085    if: false\n",
 		"a line separator":              "a:\n  - name: check\u2028    if: false\n",
+		"a paragraph separator":         "a:\n  - name: check\u2029    if: false\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if n, err := readYAML(bad); err == nil {
@@ -1310,7 +1337,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        os: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -1326,7 +1353,7 @@ jobs:
           LABEL: ${{ matrix.os }}
         run: |
           got="$(sw_vers -productVersion)"
-          [ "${got%%.*}" = "${LABEL#macos-}" ] || { echo "macOS $got on $LABEL"; exit 1; }
+          [ "${got%%.*}" = "${LABEL##*-}" ] || { echo "macOS $got on $LABEL"; exit 1; }
       - name: verdict
         shell: bash
         env:
@@ -1391,7 +1418,7 @@ const reorderedWorkflow = `jobs:
                 runner:
                 - macos-15
                 - macos-26
-                - macos-27
+                - xcode-27
         timeout-minutes: 45
         steps:
         -   uses: actions/checkout@v5
@@ -1400,7 +1427,7 @@ const reorderedWorkflow = `jobs:
         -   env: {RUNNER: "${{ matrix.runner }}"}
             run: |
                 v=$(sw_vers -productVersion)
-                test "${v%%.*}" = "${RUNNER#macos-}"
+                test "${v%%.*}" = "${RUNNER##*-}"
         -   name: verdict
             env:
                 MINGOS_WORDS: ${{ secrets.WORD_LIST }}
@@ -1434,7 +1461,7 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 	rows := []struct {
 		name  string
 		edits []edit
-		want  string // what the breach must be reported as: code(where), or a code alone when its detail is a reason
+		want  string // what the breach must be reported as: code(where), or a code alone when its detail is a reason; "" for no breach at all
 	}{
 		{"no merge_group trigger", []edit{{"  merge_group:\n", ""}}, "trigger_missing(merge_group)"},
 		{"no pull_request trigger", []edit{{"  pull_request:\n  merge_group:\n", "  merge_group:\n"}}, "trigger_missing(pull_request)"},
@@ -1442,7 +1469,7 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"paths-ignore on merge_group", []edit{{"  merge_group:\n", "  merge_group:\n    paths-ignore:\n      - docs/**\n"}}, "paths_filter(merge_group)"},
 		{"pull_request_target as well", []edit{{"  merge_group:\n", "  merge_group:\n  pull_request_target:\n"}}, "pull_request_target(on)"},
 		{"no Windows", []edit{{", windows-2025]", "]"}}, "label_missing(windows-2025)"},
-		{"macOS 14 instead of 27", []edit{{"macos-27,", "macos-14,"}}, "label_missing(macos-27)"},
+		{"macOS 14 instead of 27", []edit{{"xcode-27,", "macos-14,"}}, "label_missing(xcode-27)"},
 		{"no Linux on arm", []edit{{" ubuntu-24.04-arm,", ""}}, "label_missing(ubuntu-24.04-arm)"},
 		{"runs-on names no matrix key", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: ${{ matrix.runner }}"}}, "runs_on_unreadable(test)"},
 		{"test job without a time limit", []edit{{"    timeout-minutes: 45\n", ""}}, "no_timeout(test)"},
@@ -1480,7 +1507,7 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"continue-on-error by expression", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: ${{ matrix.os == 'windows-2025' }}\n"}}, "continue_on_error(test)"},
 		{"Windows listed but excluded", []edit{{"        os: [macos-15", "        exclude:\n          - os: windows-2025\n        os: [macos-15"}}, "runs_on_unreadable(test)"},
 		{"Linux on arm only, no x64", []edit{{" ubuntu-24.04, ubuntu-24.04-arm,", " ubuntu-24.04-arm,"}}, "label_missing(ubuntu-24.04)"},
-		{"the larger macOS 27 machine", []edit{{"macos-27,", "macos-27-xlarge,"}}, "label_missing(macos-27)"},
+		{"the larger macOS 27 machine", []edit{{"xcode-27,", "xcode-27-xlarge,"}}, "label_missing(xcode-27)"},
 		{"set -n: the script read, nothing run", []edit{{"          printf '%s\\n'", "          set -n\n          printf '%s\\n'"}}, "verdict_step_shape"},
 		{"the list written into the step summary by printf", []edit{{"> \"$RUNNER_TEMP/words.txt\"", "> \"$GITHUB_STEP_SUMMARY\""}, {"MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\"", "MINGOS_FORBIDDEN_WORDS_FILE=\"$GITHUB_STEP_SUMMARY\""}}, "verdict_step_shape"},
 		{"the list written out of RUNNER_TEMP with ..", []edit{{"> \"$RUNNER_TEMP/words.txt\"", "> \"$RUNNER_TEMP/../words.txt\""}, {"MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\"", "MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/../words.txt\""}}, "verdict_step_shape"},
@@ -1491,8 +1518,8 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"the secret's variable echoed in another step", []edit{{"          got=\"$(sw_vers", "          echo \"$WORDS\"\n          got=\"$(sw_vers"}}, "list_touched_elsewhere(.jobs.test.steps[2].run)"},
 		{"secrets: inherit", []edit{{"    timeout-minutes: 5\n", "    timeout-minutes: 5\n    secrets: inherit\n"}}, "secret_outside_verdict_env(.jobs.gate.secrets)"},
 		{"PowerShell tracing", []edit{{"          got=\"$(sw_vers", "          Set-PSDebug -Trace 1\n          got=\"$(sw_vers"}}, "set_x(.jobs.test.steps[2].run)"},
-		{"the large macOS 27 machine", []edit{{"macos-27,", "macos-27-large,"}}, "label_missing(macos-27)"},
-		{"the Intel macOS 27", []edit{{"macos-27,", "macos-27-intel,"}}, "label_missing(macos-27)"},
+		{"a macos-27 prefix of another machine", []edit{{"xcode-27,", "macos-27-large,"}}, "label_missing(xcode-27)"},
+		{"the Intel macOS 27", []edit{{"xcode-27,", "macos-27-intel,"}}, "label_missing(xcode-27)"},
 		{"a self-hosted machine", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: [self-hosted, macos-15]"}}, "label_self_hosted(test)"},
 		{"SHELLOPTS in the workflow's env", []edit{{"permissions:\n", "env:\n  SHELLOPTS: noexec\npermissions:\n"}}, "shell_env(.env.SHELLOPTS)"},
 		{"SHELLOPTS in the verdict step's env", []edit{{"          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", "          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n          SHELLOPTS: xtrace\n"}}, "shell_env(.jobs.test.steps[3].env.SHELLOPTS)"},
@@ -1502,6 +1529,25 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"another commit checked out", []edit{{"      - uses: actions/checkout@v5\n", "      - uses: actions/checkout@v5\n        with:\n          ref: main\n"}}, "test_job_steps"},
 		{"a step moving HEAD before the verdict", []edit{{"      - name: verdict\n", "      - run: git checkout -q HEAD~1\n      - name: verdict\n"}}, "test_job_steps"},
 		{"Go for another architecture", []edit{{"          cache: false\n", "          cache: false\n          architecture: x64\n"}}, "go_setup_input(test.steps[1].architecture)"},
+		// Written otherwise and still keeping every promise: no breach.
+		{"macos-27 should GitHub publish it", []edit{{"xcode-27,", "macos-27,"}}, ""},
+		{"the macOS check first", []edit{{"      - name: the macOS major version is the label's\n        if: runner.os == 'macOS'\n        shell: bash\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ] || { echo \"macOS $got on $LABEL\"; exit 1; }\n", ""}, {"    steps:\n      - uses: actions/checkout@v5\n", "    steps:\n      - if: runner.os == 'macOS'\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ]\n      - uses: actions/checkout@v5\n"}}, ""},
+		{"setup-go before checkout", []edit{{"      - uses: actions/checkout@v5\n", ""}, {"          cache: false\n", "          cache: false\n      - uses: actions/checkout@v5\n"}}, ""},
+		{"bash from the workflow's defaults", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"permissions:\n", "defaults:\n  run:\n    shell: bash\npermissions:\n"}}, ""},
+		{"the macOS 27 machine in a job of its own, without the version check", []edit{{"xcode-27, ", ""}, {"  gate:\n", "  mac27:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, mac27]"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.mac27.result }}\" = success ]"}}, "mac_no_version_check(mac27)"},
+		{"the machines as one runs-on list", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]"}}, "runs_on_unreadable(test)"},
+		{"a plain step after the verdict", []edit{{"  gate:\n", "      - run: go env\n  gate:\n"}}, "test_job_steps"},
+		{"the macOS check after the verdict", []edit{{"      - name: the macOS major version is the label's\n        if: runner.os == 'macOS'\n        shell: bash\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ] || { echo \"macOS $got on $LABEL\"; exit 1; }\n", ""}, {"  gate:\n", "      - if: runner.os == 'macOS'\n        run: sw_vers -productVersion\n  gate:\n"}}, "test_job_steps"},
+		{"setup-go twice", []edit{{"      - name: verdict\n", "      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n"}}, "test_job_steps"},
+		{"a lookalike checkout", []edit{{"actions/checkout@v5", "someone/actions/checkout@v5"}}, "test_job_steps"},
+		{"the verdict reads another list file", []edit{{"MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool", "MINGOS_FORBIDDEN_WORDS_FILE=\"docs/words.txt\" go tool"}}, "verdict_step_shape"},
+		{"the export names another file", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n", "          export MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/other.txt\"\n          go tool mingos-test verdict HEAD\n"}}, "verdict_step_shape"},
+		{"a second printf of the secret", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=", "          printf '%s' \"$WORDS\" > \"$RUNNER_TEMP/again.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE="}}, "verdict_step_shape"},
+		{"BASHOPTS in a job's env", []edit{{"    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      BASHOPTS: extdebug\n"}}, "shell_env(.jobs.test.env.BASHOPTS)"},
+		{"ENV in the workflow's env", []edit{{"permissions:\n", "env:\n  ENV: /tmp/x\npermissions:\n"}}, "shell_env(.env.ENV)"},
+		{"a shell tracing by option name", []edit{{"        shell: bash\n        env:\n          WORDS", "        shell: bash -o xtrace {0}\n        env:\n          WORDS"}}, "set_x(.jobs.test.steps[3].shell)"},
+		{"sh -x running a script", []edit{{"          got=\"$(sw_vers", "          sh -x ./check.sh\n          got=\"$(sw_vers"}}, "set_x(.jobs.test.steps[2].run)"},
+		{"the shell from the job's defaults, not bash", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"    timeout-minutes: 45\n", "    timeout-minutes: 45\n    defaults:\n      run:\n        shell: pwsh\n"}}, "verdict_step_shape"},
 		{"test job skipped by if", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    if: github.event_name == 'merge_group'\n"}}, "test_job_has_if(test)"},
 		{"verdict step skipped for forks", []edit{{"      - name: verdict\n", "      - name: verdict\n        if: github.event.pull_request.head.repo.fork == false\n"}}, "verdict_step_has_if(test.steps[3])"},
 		{"test job may fail", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: true\n"}}, "continue_on_error(test)"},
@@ -1545,6 +1591,12 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 				t.Fatalf("readYAML(breach): %v", err)
 			}
 			got := judgeWorkflow(wf, goVersion)
+			if r.want == "" {
+				if len(got) != 0 {
+					t.Errorf("judgeWorkflow(%s) = %q; this way of writing keeps every promise and must pass", r.name, got)
+				}
+				return
+			}
 			if !slices.ContainsFunc(got, func(p string) bool {
 				return p == r.want || (!strings.Contains(r.want, "(") && codeOf(p) == r.want)
 			}) {
