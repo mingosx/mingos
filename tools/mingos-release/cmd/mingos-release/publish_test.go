@@ -775,29 +775,42 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesAtTheLastMoment(t *testing.T) {
 // known is reported as not known — indeterminate — not as not done; a
 // claimed fact only where it happened): the call that makes the release
 // public may take effect and still fail on the way back.
-// Oracle: the fake GitHub makes the release public, then answers that
-// call with HTTP 502. publish --yes is refused with publish_indeterminate
-// (not a code that says nothing was done); the release is public. Run
-// again: already_published, converged on head, gh receiving no write call
-// on the rerun.
+// Oracle: the fake GitHub makes the release public, then fails that call —
+// with HTTP 502 in one row, with a connection reset (no HTTP status) in
+// the other. publish --yes either finds out (reads the release back, sees
+// it public and as built, reports published) or is refused with
+// publish_indeterminate — never with a code that says nothing was done.
+// Run again: already_published, converged on head, gh receiving no write
+// call on the rerun.
 //
 //mingos:tier 2
 func TestPublishWhoseReplyIsLostReportsItAsUnknownAndARerunFindsItDone(t *testing.T) {
-	w := newWorld(t, "plain")
-	s := w.gh()
-	s.Faults.LosePublishReply = true
-	w.saveGH(s)
-	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "publish_indeterminate")
-	w.noUnsupported(w.calls())
-	start := len(w.calls())
-	obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
-	if o := str(t, obj, "outcome"); o != "already_published" {
-		t.Errorf("the rerun's outcome is %q; want already_published", o)
+	for _, mode := range []string{"502", "reset"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newWorld(t, "plain")
+			s := w.gh()
+			s.Faults.LosePublishReply = mode
+			w.saveGH(s)
+			r := w.run(w.env(), "publish", w.seed.head, "--yes")
+			if r.code == 0 {
+				if o := str(t, r.ok(t), "outcome"); o != "published" {
+					t.Errorf("outcome %q; want published, or publish_indeterminate", o)
+				}
+			} else {
+				r.errorObject(t, "publish_indeterminate")
+			}
+			w.noUnsupported(w.calls())
+			start := len(w.calls())
+			obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
+			if o := str(t, obj, "outcome"); o != "already_published" {
+				t.Errorf("the rerun's outcome is %q; want already_published", o)
+			}
+			if ws := writes(w.calls()[start:]); len(ws) != 0 {
+				t.Errorf("the rerun made write calls: %v", ws)
+			}
+			w.converged("plain", "v0.1.0", w.seed.head)
+		})
 	}
-	if ws := writes(w.calls()[start:]); len(ws) != 0 {
-		t.Errorf("the rerun made write calls: %v", ws)
-	}
-	w.converged("plain", "v0.1.0", w.seed.head)
 }
 
 // Intent 怎么做「重跑收敛……已公开且全对报本已达成、已公开却对不上拒绝、不去改它」; 测什么「已公开且全对 → 本已达成；已公开却

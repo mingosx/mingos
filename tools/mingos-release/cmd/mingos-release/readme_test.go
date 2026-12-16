@@ -143,18 +143,23 @@ func (p *releasePage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // userShell is the shell a person on this system pastes README's steps
-// into: zsh on macOS, bash on Linux — without start-up files.
+// into, interactive as a terminal's is: zsh on macOS, bash on Linux —
+// without start-up files. Interactive matters: an interactive zsh does not
+// take # as a comment (INTERACTIVE_COMMENTS is off), so `check && # note`
+// leaves the next line to run whatever the check said (seen 2026-12-16,
+// zsh on macOS 27.2).
 func userShell() []string {
 	if runtime.GOOS == "darwin" {
-		return []string{"/bin/zsh", "-f"}
+		return []string{"/bin/zsh", "-f", "-i"}
 	}
-	return []string{"/bin/bash", "--noprofile", "--norc"}
+	return []string{"/bin/bash", "--noprofile", "--norc", "-i"}
 }
 
-// runSteps runs one run of README's blocks in the user's shell as they are
-// pasted: within a block every line runs whatever the one before did (no
-// errexit — a block pasted into a terminal, or handed to an AI as one
-// command, runs on); between blocks the run stops when a block's last
+// runSteps runs one run of README's blocks as they are pasted: the blocks'
+// lines are typed into one interactive shell on its standard input (see
+// userShell), so within a block every line runs whatever the one before
+// did (no errexit — a block pasted into a terminal, or handed to an AI as
+// one command, runs on); between blocks the run stops when a block's last
 // command failed, as a person stops before pasting the next block after
 // an error. The releases page is served by page; a fresh home, an empty
 // working directory, the network closed to everything but the page.
@@ -166,18 +171,21 @@ func runSteps(t *testing.T, w *world, dir string, run []string, pageURL string) 
 			t.Fatal(err)
 		}
 	}
-	driver := ""
+	typed := ""
 	for j, block := range run {
-		p := filepath.Join(scripts, fmt.Sprintf("block%d.sh", j))
-		w.write(p, strings.ReplaceAll(block, releasesURL, pageURL+"/"))
-		driver += fmt.Sprintf(". '%s' || exit %d\n", p, 100+j)
+		typed += strings.ReplaceAll(block, releasesURL, pageURL+"/")
+		if !strings.HasSuffix(typed, "\n") {
+			typed += "\n"
+		}
+		typed += fmt.Sprintf("[ $? -eq 0 ] || exit %d\n", 100+j)
 	}
-	driverPath := filepath.Join(scripts, "driver.sh")
-	w.write(driverPath, driver)
+	typed += "exit 0\n"
+	w.write(filepath.Join(scripts, "typed.txt"), typed)
 	sh := userShell()
-	cmd := exec.Command(sh[0], append(sh[1:], driverPath)...)
+	cmd := exec.Command(sh[0], sh[1:]...)
+	cmd.Stdin = strings.NewReader(typed)
 	cmd.Dir = cwd
-	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TMPDIR=" + w.tmp, "LC_ALL=C", "no_proxy=127.0.0.1,localhost", "NO_PROXY=127.0.0.1,localhost"}
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TMPDIR=" + w.tmp, "LC_ALL=C", "PS1=", "PROMPT=", "no_proxy=127.0.0.1,localhost", "NO_PROXY=127.0.0.1,localhost"}
 	for _, k := range proxyVars {
 		cmd.Env = append(cmd.Env, k+"="+closedProxy)
 	}
@@ -191,8 +199,8 @@ func runSteps(t *testing.T, w *world, dir string, run []string, pageURL string) 
 // protection this version has).
 // Oracle: README's shell steps run as written on this machine, in the
 // shell a person here uses (zsh on macOS, bash on Linux), each run of
-// blocks (see readmeRuns) sourced in one shell as pasted (see runSteps: no
-// errexit within a block). The
+// blocks (see readmeRuns) typed into one interactive shell as pasted (see
+// runSteps: no errexit within a block). The
 // downloads come from a local server standing for the releases page —
 // README's https://github.com/mingosx/mingos/releases/ rewritten to its
 // http://127.0.0.1 address; it answers with 302 redirects as GitHub does
@@ -291,8 +299,9 @@ func sampleReadme(curlFlags string) string {
 // Oracle: on a sample README with a block per system in one section,
 // readmeRuns finds exactly one run for this machine, three in all; that
 // run installs the reference release of head from the local releases page
-// and leaves a root answering head's commit; the same README without
-// curl's -L (redirects not followed) fails.
+// and leaves a root answering head's commit; against a page whose installer
+// SHA256SUMS does not vouch for, the same run fails without starting it;
+// the same README without curl's -L (redirects not followed) fails.
 //
 //mingos:tier 2
 func TestHarnessReadmeOracleAcceptsARightReadmeAndRefusesOneThatIgnoresRedirects(t *testing.T) {
@@ -317,5 +326,25 @@ func TestHarnessReadmeOracleAcceptsARightReadmeAndRefusesOneThatIgnoresRedirects
 	bad, _ := readmeRuns(sampleReadme("-fsSO"), plat)
 	if _, err, _ := runSteps(t, w, filepath.Join(w.root, "sample-bad"), bad[0], srv.URL); err == nil {
 		t.Errorf("a README whose curl does not follow redirects passed")
+	}
+
+	// The right sample against an installer SHA256SUMS does not vouch for:
+	// the run fails and never starts it.
+	marker := filepath.Join(w.root, "sample-unverified-ran")
+	page.mu.Lock()
+	good := page.files
+	tampered := map[string][]byte{}
+	for n, d := range good {
+		tampered[n] = d
+	}
+	tampered["mingos-install_"+plat] = []byte("#!/bin/sh\n: > '" + marker + "'\n")
+	page.files = tampered
+	page.mu.Unlock()
+	_, err, home = runSteps(t, w, filepath.Join(w.root, "sample-tampered"), runs[0], srv.URL)
+	page.mu.Lock()
+	page.files = good
+	page.mu.Unlock()
+	if err == nil || exists(marker) || exists(filepath.Join(home, ".local", "bin", "mingos")) {
+		t.Errorf("the right sample against a tampered installer: err %v, installer ran %v; want a failure and no run", err, exists(marker))
 	}
 }

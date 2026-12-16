@@ -87,9 +87,11 @@
 //     before GitHub creates the tag: as when another session pushes after
 //     the tool's last look at main (no re-check can see it; only naming the
 //     commit, or a tag already on it, keeps the tag right). The other
-//     faults fire once (per name); lose_publish_reply — the call that makes
-//     a release public takes effect and then answers HTTP 502, as when the
-//     reply is lost on the way back (the caller cannot tell it happened).
+//     faults fire once (per name); lose_publish_reply "502" or "reset" — the
+//     call that makes a release public takes effect and then fails, with
+//     HTTP 502 or with a connection reset (no HTTP status at all), as when
+//     the reply is lost on the way back (the caller cannot tell it
+//     happened).
 //   - An update (PATCH) of a draft that does not name tag_name takes the
 //     draft off its tag: it is left on its untagged-… placeholder and is
 //     published under that name, as GitHub does (gh's edit.go always sends
@@ -155,7 +157,7 @@ type Faults struct {
 	Corrupt          []string `json:"corrupt,omitempty"`
 	NullDigest       []string `json:"null_digest,omitempty"`
 	AdvanceMain      bool     `json:"advance_main,omitempty"`
-	LosePublishReply bool     `json:"lose_publish_reply,omitempty"`
+	LosePublishReply string   `json:"lose_publish_reply,omitempty"`
 }
 
 type State struct {
@@ -530,10 +532,13 @@ func publish(r *Release, latest bool) {
 	r.Draft = false
 	r.Published = now()
 	markLatest(r, latest)
-	if st.Faults.LosePublishReply {
+	if mode := st.Faults.LosePublishReply; mode != "" {
 		// The release is public; the reply is lost on the way back.
-		st.Faults.LosePublishReply = false
+		st.Faults.LosePublishReply = ""
 		save()
+		if mode == "reset" {
+			fail(1, "Patch \"https://api.github.com/repos/%s/releases/%d\": read tcp 192.0.2.10:52044->140.82.112.6:443: read: connection reset by peer", st.Repo, r.ID)
+		}
 		apiError(502, "Bad Gateway", "https://docs.github.com/rest")
 	}
 }

@@ -51,7 +51,7 @@ type ghFaults struct {
 	Corrupt          []string `json:"corrupt,omitempty"`
 	NullDigest       []string `json:"null_digest,omitempty"`
 	AdvanceMain      bool     `json:"advance_main,omitempty"`
-	LosePublishReply bool     `json:"lose_publish_reply,omitempty"`
+	LosePublishReply string   `json:"lose_publish_reply,omitempty"`
 }
 
 type ghState struct {
