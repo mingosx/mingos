@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -92,6 +93,17 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 	}
 	if w.holdsToken("http.extraheader=AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:something-else-entirely"))) {
 		t.Errorf("the token check sees the token where there is none")
+	}
+
+	// The account condition alone: the right sequence but for the account
+	// read is flagged for that and nothing else.
+	v := newWorld(t, "plain")
+	v.ghByHand("release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", v.seed.head, "--title", "v0.1.0", "--notes", "notes")
+	v.ghByHand(append([]string{"release", "upload", "v0.1.0", "-R", repoName}, paths...)...)
+	v.ghByHand("release", "view", "v0.1.0", "-R", repoName, "--json", "assets")
+	v.ghByHand("release", "edit", "v0.1.0", "-R", repoName, "--draft=false", "--latest")
+	if p := sequenceProblems(v.calls()); len(p) != 1 || !strings.Contains(p[0], "account") {
+		t.Errorf("without the account read, sequenceProblems says %q; want exactly the account problem", p)
 	}
 
 	u := newWorld(t, "plain")

@@ -24,7 +24,11 @@
 //     owner write — logged with token_ok false. Any other token: "gh: Bad
 //     credentials (HTTP 401)", exit 1. Every call is logged with the login
 //     it ran as (account). gh api user answers {"login": …} for the token's
-//     account; gh auth status names it, as the real one does.
+//     account. gh auth status (no flags) lists, as the real one does, the
+//     environment's account as active and then every account stored in
+//     the keyring (keyring) — on his machine the machine account and his
+//     own — so its text names the machine account whichever token is in
+//     the environment; its flags (--json …) are not copied.
 //   - gh release create <tag> [files…] -R … [--draft[=bool]] [--target X]
 //     [-t T] [-n N | -F file|-] [--latest[=bool]] [--verify-tag]
 //     [--generate-notes] [-p]. With files and not --draft it does what gh
@@ -41,8 +45,9 @@
 //     branch's head when there is none), as GitHub does; a tag already
 //     there is left as it is (target_commitish: "Unused if the Git tag
 //     already exists"). A target that is an abbreviated SHA is refused with
-//     422 when the tag would be created from it (gh's --target: "branch or
-//     full commit SHA"). Prints the html_url.
+//     422 when the tag would be created from it — an inference from gh's
+//     --target help ("branch or full commit SHA"), not seen on GitHub.
+//     Prints the html_url.
 //   - Latest: a release made public becomes the latest unless the call
 //     says otherwise (--latest=false, make_latest "false"), as GitHub's
 //     make_latest "Defaults to true for newly published releases"; a draft
@@ -151,7 +156,8 @@ type State struct {
 	TokenSHA    string            `json:"token_sha256"`
 	Login       string            `json:"login"`        // the account of token_sha256
 	OtherTokens map[string]string `json:"other_tokens"` // sha256 of a token → its account
-	StoredName  string            `json:"stored_name"`  // the account of the stored login
+	StoredName  string            `json:"stored_name"`  // the account of the stored login, the active one
+	Keyring     []string          `json:"keyring"`      // every account gh has stored, the active first
 	NextID      int64             `json:"next_id"`
 	Uploaded    int               `json:"uploaded"` // successful asset uploads so far
 	Releases    []*Release        `json:"releases"`
@@ -218,16 +224,23 @@ func run() (code int) {
 		return 0
 	case "auth":
 		if len(args) > 1 && args[1] == "status" {
+			if len(args) > 2 {
+				return unsupported() // --json, --show-token, --active … are not copied
+			}
 			call.Op = "auth status"
 			auth()
 			source := "GH_TOKEN"
 			if os.Getenv("GH_TOKEN") == "" {
 				source = "GITHUB_TOKEN"
 			}
-			if os.Getenv("GH_TOKEN") == "" && os.Getenv("GITHUB_TOKEN") == "" {
-				source = "keyring"
+			envToken := os.Getenv("GH_TOKEN") != "" || os.Getenv("GITHUB_TOKEN") != ""
+			fmt.Fprintln(&stdout, "github.com")
+			if envToken {
+				fmt.Fprintf(&stdout, "  ✓ Logged in to github.com account %s (%s)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: ghp_************************************\n", call.Account, source)
 			}
-			fmt.Fprintf(&stdout, "github.com\n  ✓ Logged in to github.com account %s (%s)\n  - Active account: true\n  - Git operations protocol: https\n", call.Account, source)
+			for i, login := range st.Keyring {
+				fmt.Fprintf(&stdout, "\n  ✓ Logged in to github.com account %s (keyring)\n  - Active account: %v\n  - Git operations protocol: https\n  - Token: gho_************************************\n", login, !envToken && i == 0)
+			}
 			return 0
 		}
 	case "release":
@@ -1111,6 +1124,10 @@ func api(args []string) int {
 	call.Write = method != "GET"
 	call.Op = "api " + method
 	auth()
+	if strings.Trim(f.pos[0], "/") == "graphql" {
+		call.Write = false
+		return unsupported()
+	}
 	endpoint := strings.TrimPrefix(f.pos[0], "/")
 	endpoint = strings.TrimPrefix(endpoint, "https://api.github.com/")
 	if strings.Contains(endpoint, "{owner}") || strings.Contains(endpoint, "{repo}") {

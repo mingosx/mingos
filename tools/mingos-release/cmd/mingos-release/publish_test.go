@@ -44,7 +44,9 @@ func (w *world) dirty() {
 // and by --yes — main_out_of_sync with details local and remote naming the
 // two true shas — gh receives no write call (nor one the stand-in does not
 // know) and the remote's refs are as before. The last row keeps every
-// premise: it publishes, gh receiving write calls (the positive control).
+// premise and names head by a 12-digit short sha: it publishes, converged
+// on head — the tag on head, created from the full sha (the positive
+// control).
 //
 //mingos:tier 2
 func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
@@ -91,8 +93,8 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 		{"an empty token", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(tokenVar+"=", "GITHUB_TOKEN"), "", ""
 		}, "no_token"},
-		{"every premise holds", func(w *world) (string, []string, string, string) {
-			return w.seed.head, w.env(), "", ""
+		{"every premise holds (the commit named by a short sha)", func(w *world) (string, []string, string, string) {
+			return w.seed.head[:12], w.env(), "", ""
 		}, ""},
 	}
 	for _, r := range rows {
@@ -103,9 +105,7 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 			if r.code == "" {
 				w.run(env, "publish", commit, "--yes").ok(t)
 				w.noUnsupported(w.calls())
-				if len(writes(w.calls())) == 0 {
-					t.Errorf("a publish that went through made no write call to gh")
-				}
+				w.converged("plain", "v0.1.0", w.seed.head)
 				return
 			}
 			var results []result
@@ -374,11 +374,8 @@ func sequenceProblems(calls []ghCall) []string {
 	if len(ws) == 0 {
 		return []string{"no write call to gh"}
 	}
-	firstWrite := slices.IndexFunc(calls, func(c ghCall) bool { return c.Write })
-	if !slices.ContainsFunc(calls[:firstWrite], func(c ghCall) bool {
-		return (c.Op == "api user" || c.Op == "auth status") && c.Exit == 0 && c.TokenOK
-	}) {
-		out = append(out, "no read of the token's account (gh api user, gh auth status) before the first write ([裁] 2026-12-16 17:04)")
+	if p := accountReadFirst(calls); p != "" {
+		out = append(out, p)
 	}
 	if first := ws[0]; !(first.Op == "create" || first.Op == "api create") || !draftFlag(first) {
 		out = append(out, fmt.Sprintf("the first write is %q; want the release created as a draft", first.Args))
@@ -402,7 +399,7 @@ func sequenceProblems(calls []ghCall) []string {
 		return append(out, "no asset was added before the release was made public")
 	}
 	if !slices.ContainsFunc(calls[lastAdd+1:pub], func(c ghCall) bool {
-		return !c.Write && c.Exit == 0 && c.Op != "version" && c.Op != "auth status"
+		return !c.Write && c.Exit == 0 && c.Op != "version" && !readsAccount(c) && c.Op != "auth status"
 	}) {
 		out = append(out, fmt.Sprintf("no read of the release between the last upload (call %d) and publishing (call %d): the server's fingerprints were not checked", lastAdd, pub))
 	}

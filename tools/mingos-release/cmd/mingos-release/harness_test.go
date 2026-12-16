@@ -674,6 +674,8 @@ type world struct {
 	tmp    string
 	// otherToken is a valid token of another account (see initGitHub).
 	otherToken string
+	// runs is where each run of the tool began in gh's call log.
+	runs []int
 }
 
 func newWorld(t *testing.T, variant string) *world {
@@ -796,6 +798,9 @@ func (w *world) runWith(o runOpts, env []string, args ...string) result {
 	if bin == "" {
 		bin = shared.tool
 	}
+	if bin == shared.tool && exists(w.ghStatePath()) {
+		w.runs = append(w.runs, len(w.calls()))
+	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = w.local
 	if o.dir != "" {
@@ -850,8 +855,10 @@ func (w *world) run(env []string, args ...string) result { return w.runWith(runO
 func (w *world) noTokenIn(r result) {
 	w.t.Helper()
 	for _, s := range [][]byte{r.stdout, r.stderr} {
-		if bytes.Contains(s, []byte(w.token)) {
-			w.t.Errorf("the tool printed the token")
+		for _, tok := range []string{w.token, w.otherToken} {
+			if bytes.Contains(s, []byte(tok)) {
+				w.t.Errorf("the tool printed a token it was given")
+			}
 		}
 	}
 }
