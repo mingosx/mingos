@@ -537,8 +537,23 @@ func TestAReleaseDirectoryHoldingMoreThanThisPlatformInstalls(t *testing.T) {
 	rel := built(t, "A")
 	w := newWorld(t)
 	src := copyRelease(t, rel)
-	for _, name := range []string{"mingos_linux_amd64", "mingos-install_linux_amd64", "mingos_windows_amd64.exe", "mingos-install_windows_amd64.exe"} {
-		w.writeFile(filepath.Join(src, name), "a build for another platform: "+name+"\n", 0o755)
+	// Two platforms other than this machine's (first run on the hosted
+	// linux/amd64 machine: a fixed linux_amd64 there overwrote this
+	// platform's own installer with a fake); names written out by hand.
+	others := 0
+	for _, p := range []string{"linux_amd64", "windows_amd64", "darwin_arm64", "linux_arm64"} {
+		if p == plat || others == 2 {
+			continue
+		}
+		others++
+		ext := ""
+		if strings.HasPrefix(p, "windows_") {
+			ext = ".exe"
+		}
+		for _, prog := range []string{rootProg, installerProg} {
+			name := prog + "_" + p + ext
+			w.writeFile(filepath.Join(src, name), "a build for another platform: "+name+"\n", 0o755)
+		}
 	}
 	if err := writeSums(src); err != nil {
 		t.Fatal(err)

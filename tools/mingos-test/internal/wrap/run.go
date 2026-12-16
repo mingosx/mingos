@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"time"
 
 	"github.com/mingosx/mingos/shared/cli"
@@ -41,7 +41,7 @@ type wrapper struct {
 	cfg  Config
 	pkg  Package
 	args []string
-	tmp  string // this test program's TMPDIR
+	tmp  string // this test program's temporary directory
 }
 
 func prepare(configPath, wd string, args []string) (*wrapper, error) {
@@ -75,17 +75,7 @@ func prepare(configPath, wd string, args []string) (*wrapper, error) {
 // abort, whichever comes first; the program's process group is collected
 // in every case.
 func (w *wrapper) run(parent []string) proc.Status {
-	env := testseal.Environ(func(k string) (string, bool) {
-		if k == "TMPDIR" {
-			return w.tmp, true
-		}
-		for i := len(parent) - 1; i >= 0; i-- {
-			if name, v, _ := strings.Cut(parent[i], "="); name == k {
-				return v, true
-			}
-		}
-		return "", false
-	})
+	env := testseal.EnvironFor(runtime.GOOS, w.tmp, testseal.Lookup(runtime.GOOS, parent))
 	// go passes no -test.run (mingos-test gives it none); this one selects
 	// exactly the package's selected tests.
 	cmd := exec.Command(w.args[0], append(w.args[1:], "-test.run="+w.pkg.Run)...)

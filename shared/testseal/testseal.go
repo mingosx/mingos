@@ -1,12 +1,15 @@
 // Package testseal is the sealing module every test package goes through:
 // its TestMain calls Main (or Run) before any code under test runs.
 //
-// The seal rebuilds the test process's environment from one whitelist
-// (Environ, also used by mingos-test's -exec layer when it starts a test
-// process), points HOME at a path that cannot be created, so a test that
-// reaches for the real home fails loudly instead of writing there, and pins
-// the time zone. Run then checks reality — HOME really cannot be created —
-// before letting any test run.
+// The seal rebuilds the test process's environment from one whitelist and
+// one table of what each system needs (EnvironFor, also used by
+// mingos-test's -exec layer when it starts a test process and by its
+// verdict for the pass record's key), points the home variables — HOME,
+// and on Windows USERPROFILE and LOCALAPPDATA too — at a path that cannot
+// be created, so a test that reaches for the real home fails loudly
+// instead of writing there, and pins the time zone. Run then checks
+// reality — none of the home variables can be created — before letting
+// any test run.
 //
 // Run also refuses a whole-tree go test typed directly (go test ./...):
 // the whole tree runs through go tool mingos-test, which starts every test
@@ -23,27 +26,30 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mingosx/mingos/shared/basedir"
 )
 
 // Runner is what Run needs from *testing.M.
 type Runner interface{ Run() int }
 
 // passThrough are the variables a test process keeps from the environment
-// it was started with; everything else is dropped.
+// it was started with, on every system; everything else is dropped but
+// what its system keeps (system.kept).
 //   - PATH: tests start tools (go, git) by name.
 //   - GOCACHE: when the starter names a build cache, tests that build with
 //     go reuse it (with no home, go has no default one to fall back on).
-//   - TMPDIR: the temporary area the starter gave this process.
 //   - GOCOVERDIR: go test -cover hands coverage output over through it.
 //   - MINGOS_FORBIDDEN_WORDS_FILE: the path of the word list the repository
 //     scan reads; its test stands behind a switch on this variable, and the
 //     list lives outside the public repository.
-var passThrough = []string{"PATH", "GOCACHE", "TMPDIR", "GOCOVERDIR", WordsVar}
+var passThrough = []string{"PATH", "GOCACHE", "GOCOVERDIR", WordsVar}
 
 // WordsVar names the variable holding the path of the private word list
 // (see passThrough).
@@ -52,15 +58,67 @@ const WordsVar = "MINGOS_FORBIDDEN_WORDS_FILE"
 // Zone is the time zone every test process runs in.
 const Zone = "UTC"
 
-// Home is the value HOME is rewritten to: a path below the null device,
-// which is not a directory, so nothing can ever be created under it.
-func Home() string { return filepath.Join(os.DevNull, "mingos-sealed-home") }
+// system is what a test process's environment is built of on one kind of
+// system, whichever system it is computed on.
+type system struct {
+	home     string   // the sealed home: a path below the null device, which is not a directory, so nothing can ever be created under it
+	homes    []string // variables naming the real home or a cache below it, all rewritten to home
+	temps    []string // variables naming the temporary directory, all pointed at the process's own
+	kept     []string // variables the system itself needs, kept as the starter gives them
+	foldCase bool     // names are told apart without regard to case
+}
 
-// Environ builds a test process's environment: the whitelisted variables
-// found through get, plus the pinned HOME and TZ.
-func Environ(get func(string) (string, bool)) []string {
-	env := []string{"HOME=" + Home(), "TZ=" + Zone}
-	for _, k := range passThrough {
+var (
+	unix = system{
+		home:  "/dev/null/mingos-sealed-home",
+		homes: []string{basedir.VarHome},
+		temps: []string{"TMPDIR"},
+	}
+	// On Windows the home is USERPROFILE (os.UserHomeDir) and the caches
+	// live below LOCALAPPDATA (os.UserCacheDir, go's build cache); HOME is
+	// sealed too, for the tools that read it (git). The temporary directory
+	// is TMP, then TEMP (os.TempDir). SystemRoot is the Windows directory,
+	// which system libraries need to load.
+	windows = system{
+		home:     `NUL\mingos-sealed-home`,
+		homes:    []string{basedir.VarHome, "USERPROFILE", basedir.VarLocalAppData},
+		temps:    []string{"TEMP", "TMP"},
+		kept:     []string{"SystemRoot"},
+		foldCase: true,
+	}
+)
+
+// systemOf is the table of the system goos (a runtime.GOOS value): Windows,
+// or the Unix systems (macOS and Linux) the others are taken for.
+func systemOf(goos string) system {
+	if goos == "windows" {
+		return windows
+	}
+	return unix
+}
+
+// Home is the value the home variables are rewritten to on this system.
+func Home() string { return systemOf(runtime.GOOS).home }
+
+// TempVars are the variables that name a test process's temporary
+// directory on the system goos: each test process gets its own.
+func TempVars(goos string) []string { return slices.Clone(systemOf(goos).temps) }
+
+// EnvironFor builds the environment of a test process on the system goos
+// (a runtime.GOOS value), whichever system it is computed on: tmp is the
+// temporary directory that process is given — the system's temporary-
+// directory variables point at it — and get reads the starter's
+// environment.
+func EnvironFor(goos, tmp string, get func(string) (string, bool)) []string {
+	s := systemOf(goos)
+	env := []string{"TZ=" + Zone}
+	for _, k := range s.homes {
+		env = append(env, k+"="+s.home)
+	}
+	for _, k := range s.temps {
+		env = append(env, k+"="+tmp)
+	}
+	for _, k := range slices.Concat(passThrough, s.kept) {
 		if v, ok := get(k); ok {
 			env = append(env, k+"="+v)
 		}
@@ -68,9 +126,31 @@ func Environ(get func(string) (string, bool)) []string {
 	return env
 }
 
-// Seal rebuilds the process environment from the whitelist (so HOME can no
-// longer be created and variables the host injected are gone) and pins the
-// time zone.
+// Environ is EnvironFor on this system, for a process given this process's
+// temporary directory.
+func Environ(get func(string) (string, bool)) []string {
+	return EnvironFor(runtime.GOOS, os.TempDir(), get)
+}
+
+// Lookup reads a variable from env, a list of name=value entries, the way
+// a process on the system goos reads its own: the last entry of the name
+// counts, and on Windows a name matches whatever its case.
+func Lookup(goos string, env []string) func(string) (string, bool) {
+	fold := systemOf(goos).foldCase
+	return func(name string) (string, bool) {
+		for i := len(env) - 1; i >= 0; i-- {
+			k, v, ok := strings.Cut(env[i], "=")
+			if ok && (k == name || fold && strings.EqualFold(k, name)) {
+				return v, true
+			}
+		}
+		return "", false
+	}
+}
+
+// Seal rebuilds the process environment from the whitelist (so the home
+// variables can no longer be created and variables the host injected are
+// gone) and pins the time zone.
 func Seal() error {
 	env := Environ(os.LookupEnv)
 	os.Clearenv()
@@ -103,9 +183,11 @@ func Run(m Runner, seal func() error) int {
 		fmt.Fprintf(os.Stderr, "testseal: sealing failed, no test runs: %v\n", err)
 		return controlFailed
 	}
-	if err := homeUncreatable(os.Getenv("HOME")); err != nil {
-		fmt.Fprintf(os.Stderr, "testseal: positive control failed, no test runs: %v\n", err)
-		return controlFailed
+	for _, k := range systemOf(runtime.GOOS).homes {
+		if err := homeUncreatable(k, os.Getenv(k)); err != nil {
+			fmt.Fprintf(os.Stderr, "testseal: positive control failed, no test runs: %v\n", err)
+			return controlFailed
+		}
 	}
 	return m.Run()
 }
@@ -113,27 +195,27 @@ func Run(m Runner, seal func() error) int {
 // Main is Run(m, Seal) followed by os.Exit.
 func Main(m *testing.M) { os.Exit(Run(m, Seal)) }
 
-// homeUncreatable checks, without creating anything, that home is a path
-// nothing can be created under: walking up from it, the first thing that
-// exists is not a directory.
-func homeUncreatable(home string) error {
+// homeUncreatable checks, without creating anything, that the value home
+// of the variable name is a path nothing can be created under: walking up
+// from it, the first thing that exists is not a directory.
+func homeUncreatable(name, home string) error {
 	if home == "" {
-		return errors.New("HOME is empty")
+		return fmt.Errorf("%s is empty", name)
 	}
 	p := filepath.Clean(home)
 	for {
 		fi, err := os.Lstat(p)
 		switch {
 		case err == nil && fi.IsDir():
-			return fmt.Errorf("HOME %q can be created: %s is a directory", home, p)
+			return fmt.Errorf("%s %q can be created: %s is a directory", name, home, p)
 		case err == nil:
 			return nil // an existing non-directory blocks every path below it
 		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
-			return fmt.Errorf("HOME %q could not be checked: %w", home, err)
+			return fmt.Errorf("%s %q could not be checked: %w", name, home, err)
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return fmt.Errorf("HOME %q: no existing ancestor", home)
+			return fmt.Errorf("%s %q: no existing ancestor", name, home)
 		}
 		p = parent
 	}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -328,15 +329,18 @@ func (a *App) words() ([]byte, error) {
 }
 
 // testEnv is what the tests see of the caller's environment through the
-// sealing module's whitelist, but for TMPDIR (set afresh for every test
-// program) and the word list's path (its content counts instead).
+// sealing module, but for the temporary-directory variables (set afresh for
+// every test program) and the word list's path (its content counts
+// instead).
 func (a *App) testEnv() map[string]string {
 	env := map[string]string{}
-	for _, kv := range testseal.Environ(func(k string) (string, bool) { return lookup(a.Env, k) }) {
+	for _, kv := range testseal.EnvironFor(runtime.GOOS, "", testseal.Lookup(runtime.GOOS, a.Env)) {
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	delete(env, "TMPDIR")
+	for _, k := range testseal.TempVars(runtime.GOOS) {
+		delete(env, k)
+	}
 	delete(env, testseal.WordsVar)
 	return env
 }

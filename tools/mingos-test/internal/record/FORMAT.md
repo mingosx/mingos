@@ -91,7 +91,8 @@ hash however their values run together:
    `GOTOOLCHAIN=local`, before mingos-test adds what it sets afresh for
    each run;
 6. the number of variables the tests see from the sealing module's
-   whitelist (`TMPDIR` and the word list's path left out: the first is set
+   whitelist (the temporary-directory variables — `TMPDIR`, on Windows
+   `TEMP` and `TMP` — and the word list's path left out: the first are set
    afresh for each test program, the second counts by its content), then
    each name and value, sorted by name;
 7. whether the word list (`MINGOS_FORBIDDEN_WORDS_FILE`) was given: one

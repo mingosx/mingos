@@ -1,0 +1,72 @@
+# The gate: every change request and every merge-queue entry runs the whole
+# verdict on each hosted system; the required check is the job "gate" alone,
+# green only when every test job succeeded.
+name: ci
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+# A new push to a change request replaces the run still going for it; a
+# merge-queue run has a group of its own, so nothing replaces or holds it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # v7.1.0; the Go of docs/go-stack.md, nothing cached, nothing written
+      # into the working tree before the verdict
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # The label's last part is the macOS major version it stands for.
+      - name: macOS major version matches the label
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          LABEL: ${{ matrix.os }}
+        run: |
+          got="$(sw_vers -productVersion)"
+          echo "macOS $got on $LABEL"
+          [ "${got%%.*}" = "${LABEL##*-}" ] || { echo "::error::$LABEL runs macOS $got, not ${LABEL##*-}"; exit 1; }
+      # Without the secret (a fork's change request) the list is empty and
+      # the verdict is no pass.
+      - name: verdict
+        shell: bash
+        env:
+          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}
+        run: |
+          printf '%s\n' "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/forbidden-words.txt"
+          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" go tool mingos-test verdict HEAD
+
+  gate:
+    needs: [test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every test job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          [ -n "$RESULTS" ] || exit 1
+          for r in $RESULTS; do
+            [ "$r" = success ] || exit 1
+          done
