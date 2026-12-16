@@ -47,10 +47,11 @@ type ghRelease struct {
 }
 
 type ghFaults struct {
-	FailUploadAfter *int     `json:"fail_upload_after,omitempty"`
-	Corrupt         []string `json:"corrupt,omitempty"`
-	NullDigest      []string `json:"null_digest,omitempty"`
-	AdvanceMain     bool     `json:"advance_main,omitempty"`
+	FailUploadAfter  *int     `json:"fail_upload_after,omitempty"`
+	Corrupt          []string `json:"corrupt,omitempty"`
+	NullDigest       []string `json:"null_digest,omitempty"`
+	AdvanceMain      bool     `json:"advance_main,omitempty"`
+	LosePublishReply bool     `json:"lose_publish_reply,omitempty"`
 }
 
 type ghState struct {

@@ -771,6 +771,35 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesAtTheLastMoment(t *testing.T) {
 	w.converged("plain", "v0.1.0", w.seed.head)
 }
 
+// Intent 测什么「先建草稿发布……全对才公开」 and 开发标准「3.2」「1.3」(a result not
+// known is reported as not known — indeterminate — not as not done; a
+// claimed fact only where it happened): the call that makes the release
+// public may take effect and still fail on the way back.
+// Oracle: the fake GitHub makes the release public, then answers that
+// call with HTTP 502. publish --yes is refused with publish_indeterminate
+// (not a code that says nothing was done); the release is public. Run
+// again: already_published, converged on head, gh receiving no write call
+// on the rerun.
+//
+//mingos:tier 2
+func TestPublishWhoseReplyIsLostReportsItAsUnknownAndARerunFindsItDone(t *testing.T) {
+	w := newWorld(t, "plain")
+	s := w.gh()
+	s.Faults.LosePublishReply = true
+	w.saveGH(s)
+	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "publish_indeterminate")
+	w.noUnsupported(w.calls())
+	start := len(w.calls())
+	obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
+	if o := str(t, obj, "outcome"); o != "already_published" {
+		t.Errorf("the rerun's outcome is %q; want already_published", o)
+	}
+	if ws := writes(w.calls()[start:]); len(ws) != 0 {
+		t.Errorf("the rerun made write calls: %v", ws)
+	}
+	w.converged("plain", "v0.1.0", w.seed.head)
+}
+
 // Intent 怎么做「重跑收敛……已公开且全对报本已达成、已公开却对不上拒绝、不去改它」; 测什么「已公开且全对 → 本已达成；已公开却
 // 对不上 → 拒绝」.
 // Oracle: the fake GitHub already holds v0.1.0, public, tag on head, its

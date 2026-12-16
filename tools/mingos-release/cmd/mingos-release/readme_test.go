@@ -151,10 +151,13 @@ func userShell() []string {
 	return []string{"/bin/bash", "--noprofile", "--norc"}
 }
 
-// runSteps runs one run of README's blocks in the user's shell, errexit
-// on — any step that fails stops the run, as a person stops at an error —
-// with the releases page served by page, a fresh home, an empty working
-// directory and the network closed to everything but the page.
+// runSteps runs one run of README's blocks in the user's shell as they are
+// pasted: within a block every line runs whatever the one before did (no
+// errexit — a block pasted into a terminal, or handed to an AI as one
+// command, runs on); between blocks the run stops when a block's last
+// command failed, as a person stops before pasting the next block after
+// an error. The releases page is served by page; a fresh home, an empty
+// working directory, the network closed to everything but the page.
 func runSteps(t *testing.T, w *world, dir string, run []string, pageURL string) ([]byte, error, string) {
 	t.Helper()
 	home, cwd, scripts := filepath.Join(dir, "home"), filepath.Join(dir, "cwd"), filepath.Join(dir, "steps")
@@ -163,11 +166,11 @@ func runSteps(t *testing.T, w *world, dir string, run []string, pageURL string) 
 			t.Fatal(err)
 		}
 	}
-	driver := "set -e\n"
+	driver := ""
 	for j, block := range run {
 		p := filepath.Join(scripts, fmt.Sprintf("block%d.sh", j))
 		w.write(p, strings.ReplaceAll(block, releasesURL, pageURL+"/"))
-		driver += ". '" + p + "'\n"
+		driver += fmt.Sprintf(". '%s' || exit %d\n", p, 100+j)
 	}
 	driverPath := filepath.Join(scripts, "driver.sh")
 	w.write(driverPath, driver)
@@ -188,7 +191,8 @@ func runSteps(t *testing.T, w *world, dir string, run []string, pageURL string) 
 // protection this version has).
 // Oracle: README's shell steps run as written on this machine, in the
 // shell a person here uses (zsh on macOS, bash on Linux), each run of
-// blocks (see readmeRuns) sourced in one shell with errexit on. The
+// blocks (see readmeRuns) sourced in one shell as pasted (see runSteps: no
+// errexit within a block). The
 // downloads come from a local server standing for the releases page —
 // README's https://github.com/mingosx/mingos/releases/ rewritten to its
 // http://127.0.0.1 address; it answers with 302 redirects as GitHub does
@@ -273,9 +277,9 @@ func sampleReadme(curlFlags string) string {
 			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/mingos_" + plat + "\n" +
 			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/mingos-install_" + plat + "\n" +
 			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/SHA256SUMS\n" +
-			"shasum -a 256 -c --ignore-missing SHA256SUMS\n" +
-			"chmod +x mingos-install_" + plat + "\n" +
-			"./mingos-install_" + plat + " install --from \"$PWD\"\n```\n"
+			"shasum -a 256 -c --ignore-missing SHA256SUMS &&\n" +
+			"  chmod +x mingos-install_" + plat + " &&\n" +
+			"  ./mingos-install_" + plat + " install --from \"$PWD\"\n```\n"
 	}
 	return "# mingos\n\n## Install without the plugin\n\n### macOS\n\n" + block("darwin_arm64") +
 		"\n### Linux\n\n" + block("linux_amd64") + "\n" + block("linux_arm64") +

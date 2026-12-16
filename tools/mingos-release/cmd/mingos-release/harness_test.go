@@ -76,6 +76,8 @@ package main
 //     published_mismatch (the release is public and differs from the
 //     build); publish_incomplete (an upload failed or a server fingerprint
 //     differs or is missing: the release stays a draft; run again);
+//     publish_indeterminate (the call that makes the release public failed
+//     and whether it took effect is not known; run again to find out);
 //     confirmation_required (publish without --dry-run or --yes and nobody
 //     there; the hint names --yes). One more, only if the tool chooses to
 //     refuse rather than take over: stale_draft (a draft for the tag

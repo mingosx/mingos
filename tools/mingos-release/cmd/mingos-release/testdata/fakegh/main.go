@@ -87,7 +87,14 @@
 //     before GitHub creates the tag: as when another session pushes after
 //     the tool's last look at main (no re-check can see it; only naming the
 //     commit, or a tag already on it, keeps the tag right). The other
-//     faults fire once (per name).
+//     faults fire once (per name); lose_publish_reply — the call that makes
+//     a release public takes effect and then answers HTTP 502, as when the
+//     reply is lost on the way back (the caller cannot tell it happened).
+//   - An update (PATCH) of a draft that does not name tag_name takes the
+//     draft off its tag: it is left on its untagged-… placeholder and is
+//     published under that name, as GitHub does (gh's edit.go always sends
+//     tag_name for that reason; cli/cli#5422). gh release edit sends it, as
+//     the real gh does.
 //   - Uploads run one at a time, in the order given; the real gh runs five
 //     at once and retries a 5xx itself. Of several drafts with one tag
 //     name, view finds the first made; the real gh's pick is undefined.
@@ -144,10 +151,11 @@ type Release struct {
 }
 
 type Faults struct {
-	FailUploadAfter *int     `json:"fail_upload_after,omitempty"`
-	Corrupt         []string `json:"corrupt,omitempty"`
-	NullDigest      []string `json:"null_digest,omitempty"`
-	AdvanceMain     bool     `json:"advance_main,omitempty"`
+	FailUploadAfter  *int     `json:"fail_upload_after,omitempty"`
+	Corrupt          []string `json:"corrupt,omitempty"`
+	NullDigest       []string `json:"null_digest,omitempty"`
+	AdvanceMain      bool     `json:"advance_main,omitempty"`
+	LosePublishReply bool     `json:"lose_publish_reply,omitempty"`
 }
 
 type State struct {
@@ -522,6 +530,12 @@ func publish(r *Release, latest bool) {
 	r.Draft = false
 	r.Published = now()
 	markLatest(r, latest)
+	if st.Faults.LosePublishReply {
+		// The release is public; the reply is lost on the way back.
+		st.Faults.LosePublishReply = false
+		save()
+		apiError(502, "Bad Gateway", "https://docs.github.com/rest")
+	}
 }
 
 // shortSHA says whether s looks like an abbreviated commit SHA.
@@ -1287,6 +1301,13 @@ func apiCreate(params map[string]any) int {
 func apiUpdate(r *Release, params map[string]any) int {
 	if v, ok := strParam(params, "tag_name"); ok {
 		r.Tag = v
+	} else if r.Draft {
+		// GitHub drops a draft's pending tag when an update does not name
+		// it: the draft is left on its untagged-… placeholder, and is
+		// published under it (gh's own edit.go: "If we don't provide any tag
+		// name, the API will remove the current tag from the release"; the
+		// gh maintainers confirmed it as GitHub's behaviour, cli/cli#5422).
+		r.Tag = r.Untagged
 	}
 	if v, ok := strParam(params, "target_commitish"); ok {
 		r.Target = v

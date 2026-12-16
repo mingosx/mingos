@@ -11,7 +11,7 @@ import (
 // The error codes this harness fixes (see the header of harness_test.go);
 // --help must list each.
 var fixedCodes = []string{"usage", "unknown_commit", "no_word_list", "no_token", "wrong_account", "main_out_of_sync", "not_main_head",
-	"verdict_failed", "forbidden_content", "tag_taken", "published_mismatch", "publish_incomplete", "confirmation_required"}
+	"verdict_failed", "forbidden_content", "tag_taken", "published_mismatch", "publish_incomplete", "publish_indeterminate", "confirmation_required"}
 
 // Intent 测什么「两个子命令各过命令接口的六类场景……码表进帮助」; 开发标准「3.5」(--version first, on
 // stdout, exit 0, no side effect, before every gate).
