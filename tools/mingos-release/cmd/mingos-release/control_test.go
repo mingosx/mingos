@@ -1,0 +1,81 @@
+//go:build unix
+
+package main
+
+import (
+	"bytes"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// ghByHand runs the world's gh (the fake, through its wrapper) the way the
+// tool would, with the token in the environment.
+func (w *world) ghByHand(args ...string) {
+	w.t.Helper()
+	cmd := exec.Command(filepath.Join(w.bin, "gh"), args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", tokenVar + "=" + w.token}
+	cmd.Dir = w.root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		w.t.Fatalf("gh %q: %v\n%s", args, err, out)
+	}
+}
+
+// The oracles' own controls (测试标准「1.6」: a check must be seen to accept the
+// right thing before its refusals mean anything; 「1.4」: the stand-in reacts
+// as the real gh does). Nothing of the tool runs here: the release is the
+// harness's own build of head, and the fake GitHub is driven by hand.
+// Oracle: the reference release passes every product check the build tests
+// apply (nine files, build information, no home path, SHA256SUMS that the
+// real shasum -c accepts in the directory); driving gh in the intent's
+// order — create a draft, upload the nine files, read the release, make it
+// public and latest — leaves sequenceProblems nothing to say and converged
+// satisfied; creating the release with the files and without --draft (gh
+// then publishes right after its own uploads, with no read in between) is
+// flagged by sequenceProblems.
+//
+//mingos:tier 2
+func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T) {
+	w := newWorld(t, "plain")
+	files := referenceFiles(t, "plain", w.seed.head)
+	dir := filepath.Join(w.root, "reference-release")
+	for n, d := range files {
+		w.write(filepath.Join(dir, n), string(d))
+	}
+	if n := names(dirFiles(t, dir)); !slices.Equal(n, wantNames) {
+		t.Fatalf("the reference release holds %q; want %q", n, wantNames)
+	}
+	for _, n := range wantNames {
+		if n == sumsName {
+			continue
+		}
+		checkProgram(t, n, files[n], w.seed.head)
+		for _, p := range w.homePaths() {
+			if bytes.Contains(files[n], []byte(p)) {
+				t.Errorf("the reference %s holds %q", n, p)
+			}
+		}
+	}
+	sumsCheck(t, dir)
+
+	var paths []string
+	for _, n := range wantNames {
+		paths = append(paths, filepath.Join(dir, n))
+	}
+	w.ghByHand("release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", w.seed.head, "--title", "v0.1.0", "--notes", "notes")
+	w.ghByHand(append([]string{"release", "upload", "v0.1.0", "-R", repoName}, paths...)...)
+	w.ghByHand("release", "view", "v0.1.0", "-R", repoName, "--json", "assets")
+	w.ghByHand("release", "edit", "v0.1.0", "-R", repoName, "--draft=false", "--latest")
+	if p := sequenceProblems(w.calls()); len(p) != 0 {
+		t.Errorf("the right sequence is flagged: %q", p)
+	}
+	w.converged("plain", "v0.1.0", w.seed.head)
+	w.noTokenInArgs()
+
+	u := newWorld(t, "plain")
+	u.ghByHand(append([]string{"release", "create", "v0.1.0", "-R", repoName, "--target", u.seed.head, "--latest", "--notes", "notes"}, paths...)...)
+	if p := sequenceProblems(u.calls()); len(p) == 0 {
+		t.Errorf("creating and publishing in one gh call, with no read before publishing, is not flagged")
+	}
+}

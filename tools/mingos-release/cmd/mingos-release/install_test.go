@@ -1,0 +1,49 @@
+//go:build (darwin && arm64) || (linux && (amd64 || arm64))
+
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+// Intent 测什么「发布格式……共用一份」:「build 出的目录交给真的安装程序 `install --from`，在假家目录里装得上」;
+// 怎么做「发布格式（平台表、文件名、`SHA256SUMS` 的读写、标签写法）挪进新建的 `install/contract`，发版工具与
+// 安装程序共用一份」. Only on the systems a release holds a program for.
+// Oracle: the tool builds head into the fixed release directory; this
+// machine's installer from that directory, started as a first install is
+// (`<dir>/mingos-install_<goos>_<goarch> install --from <dir>`) in another
+// fake home with PATH /usr/bin:/bin, exits 0; the root it put at
+// <home>/.local/bin/mingos answers --version with head's commit.
+//
+//mingos:tier 2
+func TestTheBuiltReleaseInstallsWithTheRealInstaller(t *testing.T) {
+	w := newWorld(t, "plain")
+	w.run(w.env(), "build", w.seed.head).ok(t)
+	dir := w.releaseDir()
+	plat := runtime.GOOS + "_" + runtime.GOARCH
+
+	customer := filepath.Join(w.root, "customer")
+	if err := os.MkdirAll(customer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + customer, "PATH=/usr/bin:/bin", "TMPDIR=" + w.tmp}
+	r := w.runWith(runOpts{bin: filepath.Join(dir, "mingos-install_"+plat), dir: customer}, env, "install", "--from", dir)
+	if r.code != 0 {
+		t.Fatalf("the release's installer exited %d\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
+	}
+	out, err := exec.Command(filepath.Join(customer, ".local", "bin", "mingos"), "--version").Output()
+	if err != nil {
+		t.Fatalf("the installed root's --version: %v", err)
+	}
+	var id struct {
+		Commit string `json:"commit"`
+	}
+	if err := json.Unmarshal(out, &id); err != nil || id.Commit != w.seed.head {
+		t.Errorf("the installed root says %s; want commit %s", out, w.seed.head)
+	}
+}
