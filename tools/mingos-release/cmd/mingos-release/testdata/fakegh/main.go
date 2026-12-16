@@ -91,7 +91,8 @@
 //     call that makes a release public takes effect and then fails, with
 //     HTTP 502 or with a connection reset (no HTTP status at all), as when
 //     the reply is lost on the way back (the caller cannot tell it
-//     happened).
+//     happened); "refused" — the same call fails with HTTP 502 before it
+//     takes effect (the release stays a draft).
 //   - An update (PATCH) of a draft that does not name tag_name takes the
 //     draft off its tag: it is left on its untagged-… placeholder and is
 //     published under that name, as GitHub does (gh's edit.go always sends
@@ -510,6 +511,12 @@ func tagObject(tag string) (sha, typ string) {
 // publish makes a draft public: the tag is created at the target when it
 // is not there yet; it becomes the latest unless latest is false.
 func publish(r *Release, latest bool) {
+	if st.Faults.LosePublishReply == "refused" {
+		// The call fails before it takes effect: the release stays a draft.
+		st.Faults.LosePublishReply = ""
+		save()
+		apiError(502, "Bad Gateway", "https://docs.github.com/rest")
+	}
 	advanceMain()
 	if tagCommit(r.Tag) == "" {
 		target := r.Target

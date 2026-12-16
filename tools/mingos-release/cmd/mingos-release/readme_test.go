@@ -262,17 +262,30 @@ func TestReadmeInstallStepsInstallTheReleaseAsWritten(t *testing.T) {
 			page.mu.Lock()
 			page.files = good
 			page.mu.Unlock()
-			if err == nil {
-				t.Errorf("README's steps ended 0 with an installer SHA256SUMS does not vouch for\n--- output ---\n%s", out)
-			}
-			if exists(marker) {
-				t.Errorf("README's steps ran an installer before checking it against SHA256SUMS")
-			}
-			if exists(filepath.Join(home, ".local", "bin", "mingos")) {
-				t.Errorf("README's steps installed from a release that does not check out")
+			for _, p := range refusedTampered("README's steps", out, err, marker, home) {
+				t.Error(p)
 			}
 		})
 	}
+}
+
+// refusedTampered is the judgement on a run of README's steps against a
+// page whose installer SHA256SUMS does not vouch for: the run must fail
+// visibly, never start that installer (its marker absent), and install
+// nothing.
+// It returns what does not hold.
+func refusedTampered(what string, out []byte, err error, marker, home string) []string {
+	var p []string
+	if err == nil {
+		p = append(p, fmt.Sprintf("%s ended 0 with an installer SHA256SUMS does not vouch for\n--- output ---\n%s", what, out))
+	}
+	if exists(marker) {
+		p = append(p, what+" ran an installer before checking it against SHA256SUMS")
+	}
+	if exists(filepath.Join(home, ".local", "bin", "mingos")) {
+		p = append(p, what+" installed from a release that does not check out")
+	}
+	return p
 }
 
 // sampleReadme is a README of the shape the README test must accept: one
@@ -344,7 +357,10 @@ func TestHarnessReadmeOracleAcceptsARightReadmeAndRefusesOneThatIgnoresRedirects
 	page.mu.Lock()
 	page.files = good
 	page.mu.Unlock()
-	if err == nil || exists(marker) || exists(filepath.Join(home, ".local", "bin", "mingos")) {
-		t.Errorf("the right sample against a tampered installer: err %v, installer ran %v; want a failure and no run", err, exists(marker))
+	if p := refusedTampered("the right sample", nil, err, marker, home); len(p) != 0 {
+		t.Errorf("the right sample against a tampered installer is judged wrong: %q", p)
+	}
+	if p := refusedTampered("a lax run", nil, nil, filepath.Join(w.root, "no-marker-here"), filepath.Join(w.root, "no-home-here")); len(p) == 0 {
+		t.Errorf("refusedTampered lets a run that ended 0 against a tampered installer pass")
 	}
 }

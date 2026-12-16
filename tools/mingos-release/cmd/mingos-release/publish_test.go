@@ -775,37 +775,53 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesAtTheLastMoment(t *testing.T) {
 // known is reported as not known — indeterminate — not as not done; a
 // claimed fact only where it happened): the call that makes the release
 // public may take effect and still fail on the way back.
-// Oracle: the fake GitHub makes the release public, then fails that call —
-// with HTTP 502 in one row, with a connection reset (no HTTP status) in
-// the other. publish --yes either finds out (reads the release back, sees
-// it public and as built, reports published) or is refused with
-// publish_indeterminate — never with a code that says nothing was done.
-// Run again: already_published, converged on head, gh receiving no write
-// call on the rerun.
+// Oracle: the fake GitHub fails the call that makes the release public —
+// after it took effect, with HTTP 502 or with a connection reset (no HTTP
+// status); or before it took effect, with HTTP 502 (the release still a
+// draft). When it took effect, publish --yes either finds out (reads the
+// release back, sees it public and as built, reports published) or is
+// refused with publish_indeterminate — never with a code that says
+// nothing was done — and a rerun reports already_published with no write
+// call. When it did not, publish --yes is refused with
+// publish_indeterminate or publish_incomplete, never reports published
+// (the release is a draft), and a rerun reports published. Either way the
+// end is converged on head.
 //
 //mingos:tier 2
-func TestPublishWhoseReplyIsLostReportsItAsUnknownAndARerunFindsItDone(t *testing.T) {
-	for _, mode := range []string{"502", "reset"} {
+func TestPublishWhosePublishingCallFailsNeverMisreportsAndARerunSettlesIt(t *testing.T) {
+	for _, mode := range []string{"502", "reset", "refused"} {
 		t.Run(mode, func(t *testing.T) {
 			w := newWorld(t, "plain")
 			s := w.gh()
 			s.Faults.LosePublishReply = mode
 			w.saveGH(s)
 			r := w.run(w.env(), "publish", w.seed.head, "--yes")
-			if r.code == 0 {
+			switch {
+			case mode == "refused":
+				obj := r.one(t)
+				if code := str(t, obj, "code"); r.code == 0 || (code != "publish_indeterminate" && code != "publish_incomplete") {
+					t.Errorf("exit %d, %s; the release is still a draft: want publish_indeterminate or publish_incomplete", r.code, r.stdout)
+				} else {
+					r.errorObject(t, code)
+				}
+			case r.code == 0:
 				if o := str(t, r.ok(t), "outcome"); o != "published" {
 					t.Errorf("outcome %q; want published, or publish_indeterminate", o)
 				}
-			} else {
+			default:
 				r.errorObject(t, "publish_indeterminate")
 			}
 			w.noUnsupported(w.calls())
 			start := len(w.calls())
 			obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
-			if o := str(t, obj, "outcome"); o != "already_published" {
-				t.Errorf("the rerun's outcome is %q; want already_published", o)
+			want := "already_published"
+			if mode == "refused" {
+				want = "published"
 			}
-			if ws := writes(w.calls()[start:]); len(ws) != 0 {
+			if o := str(t, obj, "outcome"); o != want {
+				t.Errorf("the rerun's outcome is %q; want %s", o, want)
+			}
+			if ws := writes(w.calls()[start:]); mode != "refused" && len(ws) != 0 {
 				t.Errorf("the rerun made write calls: %v", ws)
 			}
 			w.converged("plain", "v0.1.0", w.seed.head)
