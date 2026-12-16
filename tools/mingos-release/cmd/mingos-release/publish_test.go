@@ -779,13 +779,16 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesAtTheLastMoment(t *testing.T) {
 // after it took effect, with HTTP 502 or with a connection reset (no HTTP
 // status); or before it took effect, with HTTP 502 (the release still a
 // draft). publish --yes reports published only when the release is then
-// public and as built (converged on head at that moment; how it got there
-// — reading back, trying again — is free); otherwise it is refused with
-// publish_indeterminate, or, where the call never took effect, with
-// publish_indeterminate or publish_incomplete — never with a code that
-// says nothing was done. A rerun then reports already_published with no
-// write call when the release was public before it, published otherwise;
-// either way the end is converged on head.
+// public and as built (how it got there — reading back, trying again — is
+// free); otherwise it is refused with publish_indeterminate, or, where the
+// call never took effect, with publish_indeterminate or publish_incomplete
+// — never with a code that says nothing was done — and with
+// publish_incomplete nothing is public and the remote holds no tag. Where
+// the call took effect the release is public and as built after the run,
+// whatever the tool did next (taking it down or back to a draft is red),
+// and a rerun reports already_published with no write call; where it did
+// not and the tool did not publish, a rerun reports published. Either way
+// the end is converged on head.
 //
 //mingos:tier 2
 func TestPublishWhosePublishingCallFailsNeverMisreportsAndARerunSettlesIt(t *testing.T) {
@@ -796,24 +799,39 @@ func TestPublishWhosePublishingCallFailsNeverMisreportsAndARerunSettlesIt(t *tes
 			s.Faults.LosePublishReply = mode
 			w.saveGH(s)
 			r := w.run(w.env(), "publish", w.seed.head, "--yes")
+			published := r.code == 0
 			switch {
-			case r.code == 0:
+			case published:
 				if o := str(t, r.ok(t), "outcome"); o != "published" {
 					t.Errorf("outcome %q; want published", o)
 				}
-				w.releaseIs("plain", "v0.1.0", w.seed.head) // reported published: it must be so now
 			case mode == "refused":
 				obj := r.one(t)
-				if code := str(t, obj, "code"); code != "publish_indeterminate" && code != "publish_incomplete" {
+				code := str(t, obj, "code")
+				if code != "publish_indeterminate" && code != "publish_incomplete" {
 					t.Errorf("exit %d, %s; the call never took effect: want publish_indeterminate or publish_incomplete", r.code, r.stdout)
 				} else {
 					r.errorObject(t, code)
+				}
+				// What the code claims holds: nothing public, no tag.
+				for _, rel := range w.gh().releasesFor("v0.1.0") {
+					if !rel.Draft {
+						t.Errorf("refused with %s, yet a release for v0.1.0 is public", code)
+					}
+				}
+				if c, ok := w.remoteRefs()["refs/tags/v0.1.0"]; ok {
+					t.Errorf("refused with %s, yet the remote holds tag v0.1.0 (→ %s)", code, c)
 				}
 			default:
 				r.errorObject(t, "publish_indeterminate")
 			}
 			w.noUnsupported(w.calls())
-			public := slices.ContainsFunc(w.gh().releasesFor("v0.1.0"), func(r *ghRelease) bool { return !r.Draft })
+			// Where the call took effect, or the tool reported published, the
+			// release is public and as built now, whatever the tool did after.
+			public := mode != "refused" || published
+			if public {
+				w.releaseIs("plain", "v0.1.0", w.seed.head)
+			}
 			start := len(w.calls())
 			obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
 			want := "published"
