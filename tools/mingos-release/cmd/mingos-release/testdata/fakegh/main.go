@@ -11,9 +11,15 @@
 // repositories. What it does, and where it is less tidy than a perfect
 // world because GitHub is:
 //
-//   - Authentication: GH_TOKEN, then GITHUB_TOKEN. None: exit 4 with gh's
-//     "gh auth login" text. A token other than the one the state names
-//     (by its SHA-256): "gh: Bad credentials (HTTP 401)", exit 1.
+//   - Authentication: GH_TOKEN, then GITHUB_TOKEN (an empty value counts as
+//     none). None: gh falls back to the login it has stored ("takes
+//     precedence over previously stored credentials"); state.json's
+//     stored_login says one is there — on the development machine it is
+//     his own account — and the call then goes through as that account
+//     (logged with token_ok false, account "stored"); with no stored login,
+//     exit 4 with gh's "gh auth login" text. A token other than the one the
+//     state names (by its SHA-256): "gh: Bad credentials (HTTP 401)",
+//     exit 1.
 //   - gh release create <tag> [files…] -R … [--draft[=bool]] [--target X]
 //     [-t T] [-n N | -F file|-] [--latest[=bool]] [--verify-tag]
 //     [--generate-notes] [-p]. With files and not --draft it does what gh
@@ -64,10 +70,11 @@
 //     stores bytes with the last one changed; null_digest [names] — the
 //     next upload of each name is stored whole but reported with a null
 //     digest (the OpenAPI schema allows it; whether a fresh draft asset
-//     ever has one is not known); advance_main — right after the first
-//     release is created, another commit lands on the remote's main, as when
-//     another session pushes while a publish runs. Each fault fires once
-//     (per name).
+//     ever has one is not known); advance_main — while it is set, another
+//     commit lands on the remote's main right after a release is created
+//     and again right before a release is made public, as when another
+//     session pushes while a publish runs (the latest such moment). The
+//     other faults fire once (per name).
 //   - Uploads run one at a time, in the order given; the real gh runs five
 //     at once and retries a 5xx itself. Of several drafts with one tag
 //     name, view finds the first made; the real gh's pick is undefined.
@@ -131,12 +138,13 @@ type Faults struct {
 }
 
 type State struct {
-	Repo     string     `json:"repo"`
-	TokenSHA string     `json:"token_sha256"`
-	NextID   int64      `json:"next_id"`
-	Uploaded int        `json:"uploaded"` // successful asset uploads so far
-	Releases []*Release `json:"releases"`
-	Faults   Faults     `json:"faults"`
+	Repo        string     `json:"repo"`
+	StoredLogin bool       `json:"stored_login"`
+	TokenSHA    string     `json:"token_sha256"`
+	NextID      int64      `json:"next_id"`
+	Uploaded    int        `json:"uploaded"` // successful asset uploads so far
+	Releases    []*Release `json:"releases"`
+	Faults      Faults     `json:"faults"`
 }
 
 type Call struct {
@@ -144,6 +152,7 @@ type Call struct {
 	Op      string   `json:"op"`
 	Write   bool     `json:"write"`
 	TokenOK bool     `json:"token_ok"`
+	Account string   `json:"account,omitempty"` // "stored" when gh fell back to its stored login
 	Exit    int      `json:"exit"`
 }
 
@@ -266,6 +275,10 @@ func auth() {
 	tok := os.Getenv("GH_TOKEN")
 	if tok == "" {
 		tok = os.Getenv("GITHUB_TOKEN")
+	}
+	if tok == "" && st.StoredLogin {
+		call.Account = "stored"
+		return
 	}
 	if tok == "" {
 		fail(4, "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.")
@@ -451,6 +464,7 @@ func tagObject(tag string) (sha, typ string) {
 // publish makes a draft public: the tag is created at the target when it
 // is not there yet; it becomes the latest unless latest is false.
 func publish(r *Release, latest bool) {
+	advanceMain()
 	if tagCommit(r.Tag) == "" {
 		target := r.Target
 		if target == "" {
@@ -586,7 +600,6 @@ func advanceMain() {
 	if !st.Faults.AdvanceMain {
 		return
 	}
-	st.Faults.AdvanceMain = false
 	head, err := git("rev-parse", "refs/heads/main")
 	if err != nil {
 		fail(1, "fakegh: advance_main: %v", err)

@@ -52,12 +52,13 @@ type ghFaults struct {
 }
 
 type ghState struct {
-	Repo     string       `json:"repo"`
-	TokenSHA string       `json:"token_sha256"`
-	NextID   int64        `json:"next_id"`
-	Uploaded int          `json:"uploaded"`
-	Releases []*ghRelease `json:"releases"`
-	Faults   ghFaults     `json:"faults"`
+	Repo        string       `json:"repo"`
+	StoredLogin bool         `json:"stored_login"`
+	TokenSHA    string       `json:"token_sha256"`
+	NextID      int64        `json:"next_id"`
+	Uploaded    int          `json:"uploaded"`
+	Releases    []*ghRelease `json:"releases"`
+	Faults      ghFaults     `json:"faults"`
 }
 
 type ghCall struct {
@@ -65,16 +66,19 @@ type ghCall struct {
 	Op      string   `json:"op"`
 	Write   bool     `json:"write"`
 	TokenOK bool     `json:"token_ok"`
+	Account string   `json:"account,omitempty"`
 	Exit    int      `json:"exit"`
 }
 
 func (w *world) ghStatePath() string { return filepath.Join(w.ghDir, "state.json") }
 
-// initGitHub writes the empty state: the one repository and the token the
-// fake accepts (by its SHA-256).
+// initGitHub writes the empty state: the one repository, the token the
+// fake accepts (by its SHA-256), and a login gh has stored — as on the
+// development machine, where it is his own account: a gh call without a
+// token in the environment goes through as that account.
 func (w *world) initGitHub() {
 	w.t.Helper()
-	w.saveGH(ghState{Repo: repoName, TokenSHA: sha([]byte(w.token)), NextID: 1000})
+	w.saveGH(ghState{Repo: repoName, StoredLogin: true, TokenSHA: sha([]byte(w.token)), NextID: 1000})
 }
 
 func (w *world) gh() ghState {

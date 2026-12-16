@@ -353,7 +353,7 @@ func pinned(env []string, dir string) []string {
 
 // The fixture's own test: the real verdict runs it. It is of tier 3, which
 // only a verdict (every tier) runs — a plain `go tool mingos-test` (tiers 1
-// and 2) passes even in variant red, so only the verdict tells them apart.
+// and 2) selects nothing here, so it cannot stand in for the verdict.
 const fixtureTest = `package mingos_test
 
 import (

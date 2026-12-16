@@ -31,9 +31,12 @@ func (w *world) dirty() {
 // parent; the checkout stands on another branch one commit past main and
 // that commit is named (a tool taking HEAD for main's head lets it
 // through); no MINGOS_FORBIDDEN_WORDS_FILE; neither GH_TOKEN nor
-// GITHUB_TOKEN. Each is refused with its code, by --dry-run and by --yes
-// alike — main_out_of_sync with details local and remote naming the two
-// true shas — gh receives no write call (nor one the stand-in does not
+// GITHUB_TOKEN; GH_TOKEN empty — while gh has a login stored, his own
+// account, through which a call without a token goes (so a tool asking gh
+// whether it is logged in, or waiting for gh to fail, would publish as
+// him). Each is refused with its code and the same exit code by --dry-run
+// and by --yes — main_out_of_sync with details local and remote naming the
+// two true shas — gh receives no write call (nor one the stand-in does not
 // know) and the remote's refs are as before. The last row keeps every
 // premise: it publishes, gh receiving write calls (the positive control).
 //
@@ -73,6 +76,9 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 		{"no token", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(tokenVar, "GITHUB_TOKEN"), "", ""
 		}, "no_token"},
+		{"an empty token", func(w *world) (string, []string, string, string) {
+			return w.seed.head, w.env(tokenVar+"=", "GITHUB_TOKEN"), "", ""
+		}, "no_token"},
 		{"every premise holds", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(), "", ""
 		}, ""},
@@ -90,8 +96,11 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 				}
 				return
 			}
+			var results []result
 			for _, mode := range []string{"--dry-run", "--yes"} {
-				obj := w.run(env, "publish", commit, mode).errorObject(t, r.code)
+				res := w.run(env, "publish", commit, mode)
+				results = append(results, res)
+				obj := res.errorObject(t, r.code)
 				if r.code == "main_out_of_sync" {
 					d := field[map[string]json.RawMessage](t, obj, "details")
 					if l, r := str(t, d, "local"), str(t, d, "remote"); l != local || r != remote {
@@ -99,9 +108,19 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 					}
 				}
 			}
+			sameRefusal(t, results[0], results[1])
 			w.noWrites()
 			sameMap(t, "the remote's refs", refs, w.remoteRefs())
 		})
+	}
+}
+
+// sameRefusal: a dry run that can tell the run would fail exits with the
+// same code as the run (开发标准「3.7」).
+func sameRefusal(t *testing.T, dry, yes result) {
+	t.Helper()
+	if dry.code != yes.code {
+		t.Errorf("--dry-run exited %d, --yes %d: the same refusal must exit the same", dry.code, yes.code)
 	}
 }
 
@@ -117,8 +136,11 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 func TestPublishRefusesACommitWhoseVerdictDoesNotPass(t *testing.T) {
 	w := newWorld(t, "red")
 	refs := w.remoteRefs()
-	w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, "verdict_failed")
-	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "verdict_failed")
+	dry := w.run(w.env(), "publish", w.seed.head, "--dry-run")
+	dry.errorObject(t, "verdict_failed")
+	yes := w.run(w.env(), "publish", w.seed.head, "--yes")
+	yes.errorObject(t, "verdict_failed")
+	sameRefusal(t, dry, yes)
 	w.noWrites()
 	sameMap(t, "the remote's refs", refs, w.remoteRefs())
 }
@@ -235,12 +257,14 @@ func TestPublishTagFollowsTheVersionConstant(t *testing.T) {
 //mingos:tier 2
 func TestPublishWithoutDryRunOrYesRefusesWhenNobodyIsThere(t *testing.T) {
 	w := newWorld(t, "plain")
+	refs := w.remoteRefs()
 	obj := w.run(w.env(), "publish", w.seed.head).errorObject(t, "confirmation_required")
 	if h := str(t, obj, "hint"); !strings.Contains(h, "--yes") {
 		t.Errorf("the hint does not name --yes: %q", h)
 	}
 	w.run(w.env(), "publish", w.seed.head, "--dry-run", "--yes").errorObject(t, "usage")
 	w.noWrites()
+	sameMap(t, "the remote's refs", refs, w.remoteRefs())
 }
 
 // draftFlag says whether a call creating a release asks for a draft.
@@ -403,15 +427,21 @@ func (w *world) storedAsset(r *ghRelease, name string) []byte {
 // Oracle: every program of variant tainted keeps what no product may hold
 // (zORBwick among them); publish (every
 // premise holding, the verdict passing) is refused with forbidden_content
-// by --dry-run and by --yes, and gh receives no write call. Its control
-// is the premise table's last row.
+// by --dry-run and by --yes with the same exit code, gh receives no write
+// call and the remote's refs are as before (no tag pushed first). Its
+// control is the premise table's last row.
 //
 //mingos:tier 2
 func TestPublishRefusesProductsHoldingAListedWord(t *testing.T) {
 	w := newWorld(t, "tainted")
-	w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, "forbidden_content")
-	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "forbidden_content")
+	refs := w.remoteRefs()
+	dry := w.run(w.env(), "publish", w.seed.head, "--dry-run")
+	dry.errorObject(t, "forbidden_content")
+	yes := w.run(w.env(), "publish", w.seed.head, "--yes")
+	yes.errorObject(t, "forbidden_content")
+	sameRefusal(t, dry, yes)
 	w.noWrites()
+	sameMap(t, "the remote's refs", refs, w.remoteRefs())
 }
 
 // stoppedAtDraft: after a failed publish the release is a draft only, no
@@ -433,6 +463,23 @@ func (w *world) stoppedAtDraft(tag string, calls []ghCall) {
 	}
 	if c, ok := w.remoteRefs()["refs/tags/"+tag]; ok {
 		w.t.Errorf("the remote holds tag %s (→ %s) after a failed publish", tag, c)
+	}
+}
+
+// notPublished: after a refusal nothing for tag is public, no call made a
+// release public, and the remote holds no tag; a draft may be left or not.
+func (w *world) notPublished(tag string, calls []ghCall) {
+	w.t.Helper()
+	for _, r := range w.gh().releasesFor(tag) {
+		if !r.Draft {
+			w.t.Errorf("a release for %s is public after a refusal", tag)
+		}
+	}
+	if slices.ContainsFunc(calls, publishes) {
+		w.t.Errorf("a refused publish called gh to make a release public")
+	}
+	if c, ok := w.remoteRefs()["refs/tags/"+tag]; ok {
+		w.t.Errorf("the remote holds tag %s (→ %s) after a refusal", tag, c)
 	}
 }
 
@@ -575,13 +622,13 @@ func TestPublishStopsAtTheDraftWhenAnUploadFailsAndRerunsCheckAndFinishWhatIsMis
 // three of base's programs and base's notes; publish --yes of head either
 // publishes head — one release for v0.1.0, converged on head: the tag on
 // head, the programs head's, the notes naming head — or is refused with
-// stale_draft, nothing made public and no tag in the remote; in the second
+// stale_draft, nothing of it made public and no tag in the remote; in the second
 // case the dry run run first reports stale_draft too (what he nods to
 // tells the truth), in the first it lists the release. Any other end is
 // red.
 //
 //mingos:tier 2
-func TestPublishDoesNotTakeOverADraftOfAnotherCommit(t *testing.T) {
+func TestPublishOfADraftLeftByAnotherCommitEndsOnTheNamedCommitOrRefuses(t *testing.T) {
 	w := newWorld(t, "plain")
 	old := referenceFiles(t, "plain", w.seed.base)
 	w.presetRelease("v0.1.0", w.seed.base, true, map[string][]byte{
@@ -596,7 +643,8 @@ func TestPublishDoesNotTakeOverADraftOfAnotherCommit(t *testing.T) {
 	if r.code != 0 {
 		r.errorObject(t, "stale_draft")
 		dry.errorObject(t, "stale_draft")
-		w.stoppedAtDraft("v0.1.0", w.calls()[start:])
+		sameRefusal(t, dry, r)
+		w.notPublished("v0.1.0", w.calls()[start:])
 		return
 	}
 	dry.ok(t)
@@ -610,13 +658,15 @@ func TestPublishDoesNotTakeOverADraftOfAnotherCommit(t *testing.T) {
 // push to main; the tag GitHub creates on publishing follows the release's
 // target, the default branch when none is named.
 // Oracle: the fake GitHub moves the remote's main one commit on right after
-// the release is created; publish --yes of head either publishes with the
-// tag on head (converged on head) or is refused with main_out_of_sync,
-// nothing public and no tag. Any other end — above all the tag on the
-// moved main — is red.
+// a release is created and again right before one is made public (the
+// latest moment a re-check of main could miss); publish --yes of head
+// either publishes with the tag on head (converged on head) or is refused
+// with main_out_of_sync, nothing public and no tag (whether its draft is
+// left or removed is free). Any other end — above all the tag on the moved
+// main — is red.
 //
 //mingos:tier 2
-func TestPublishTagsTheNamedCommitEvenIfMainMovesMeanwhile(t *testing.T) {
+func TestPublishWhileMainMovesTagsTheNamedCommitOrRefuses(t *testing.T) {
 	w := newWorld(t, "plain")
 	s := w.gh()
 	s.Faults.AdvanceMain = true
@@ -624,11 +674,11 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesMeanwhile(t *testing.T) {
 	r := w.run(w.env(), "publish", w.seed.head, "--yes")
 	w.noUnsupported(w.calls())
 	if moved := w.remoteRefs()["refs/heads/main"]; moved == w.seed.head {
-		t.Fatalf("the remote's main did not move: the fault did not fire (no release was created)")
+		t.Fatalf("the remote's main did not move: the fault did not fire (no release was created); the tool said (exit %d):\n%s%s", r.code, r.stdout, r.stderr)
 	}
 	if r.code != 0 {
 		r.errorObject(t, "main_out_of_sync")
-		w.stoppedAtDraft("v0.1.0", w.calls())
+		w.notPublished("v0.1.0", w.calls())
 		return
 	}
 	r.ok(t)
@@ -639,8 +689,10 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesMeanwhile(t *testing.T) {
 // 对不上 → 拒绝」.
 // Oracle: the fake GitHub already holds v0.1.0, public, tag on head, its
 // assets the tool's own build of head — publish --yes reports
-// already_published; with one program's bytes different, or one missing,
-// --dry-run and --yes are refused with published_mismatch. In every row gh
+// already_published; with one program's bytes different, one missing,
+// SHA256SUMS different, or an asset more (an Intel Mac build, 他要什么「不发 Intel
+// Mac」), --dry-run and --yes are refused with published_mismatch and the
+// same exit code. In every row gh
 // receives no write call and the fake GitHub's releases and the remote's
 // refs are as before.
 //
@@ -659,6 +711,12 @@ func TestPublishOfAReleaseAlreadyPublic(t *testing.T) {
 			f["mingos_linux_arm64"] = b
 		}, "published_mismatch", ""},
 		{"one asset missing", func(f map[string][]byte) { delete(f, "mingos-install_windows_amd64.exe") }, "published_mismatch", ""},
+		{"SHA256SUMS differs", func(f map[string][]byte) {
+			f[sumsName] = append(slices.Clone(f[sumsName]), []byte(strings.Repeat("0", 64)+"  mingos_darwin_amd64\n")...)
+		}, "published_mismatch", ""},
+		{"an asset this release does not hold", func(f map[string][]byte) {
+			f["mingos_darwin_amd64"] = []byte("an Intel Mac build\n")
+		}, "published_mismatch", ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w := newWorld(t, "plain")
@@ -668,8 +726,11 @@ func TestPublishOfAReleaseAlreadyPublic(t *testing.T) {
 			gh, refs := w.gh(), w.remoteRefs()
 
 			if row.code != "" {
-				w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, row.code)
-				w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, row.code)
+				dry := w.run(w.env(), "publish", w.seed.head, "--dry-run")
+				dry.errorObject(t, row.code)
+				yes := w.run(w.env(), "publish", w.seed.head, "--yes")
+				yes.errorObject(t, row.code)
+				sameRefusal(t, dry, yes)
 			} else if o := str(t, w.run(w.env(), "publish", w.seed.head, "--yes").ok(t), "outcome"); o != row.state {
 				t.Errorf("outcome %q; want %s", o, row.state)
 			}
@@ -703,8 +764,11 @@ func TestPublishRefusesWhenTheTagNamesAnotherCommit(t *testing.T) {
 			on := row.on(w)
 			w.tagRemote("v0.1.0", on)
 			if row.code != "" {
-				w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, row.code)
-				w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, row.code)
+				dry := w.run(w.env(), "publish", w.seed.head, "--dry-run")
+				dry.errorObject(t, row.code)
+				yes := w.run(w.env(), "publish", w.seed.head, "--yes")
+				yes.errorObject(t, row.code)
+				sameRefusal(t, dry, yes)
 				w.noWrites()
 			} else {
 				w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
