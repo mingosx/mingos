@@ -555,11 +555,13 @@ func (w *world) notPublished(tag string, calls []ghCall) {
 // converged: the rerun published one release for tag, public and the
 // latest, holding exactly the release of commit, its notes naming commit,
 // the remote's tag on commit; every write of every run so far came with
-// the environment's token, which no argument holds.
+// the environment's token, which no argument holds; once public, nothing
+// took it down.
 func (w *world) converged(variant, tag, commit string) {
 	w.t.Helper()
 	w.releaseIs(variant, tag, commit)
 	w.tokenOnEveryWrite()
+	w.publicStaysPublic(false)
 }
 
 // releaseIs is converged without the token checks: the release, its tag
@@ -771,81 +773,132 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesAtTheLastMoment(t *testing.T) {
 	w.converged("plain", "v0.1.0", w.seed.head)
 }
 
-// Intent 测什么「先建草稿发布……全对才公开」 and 开发标准「3.2」「1.3」(a result not
-// known is reported as not known — indeterminate — not as not done; a
-// claimed fact only where it happened): the call that makes the release
-// public may take effect and still fail on the way back.
-// Oracle: the fake GitHub fails the call that makes the release public —
-// after it took effect, with HTTP 502 or with a connection reset (no HTTP
-// status); or before it took effect, with HTTP 502 (the release still a
-// draft). publish --yes reports published only when the release is then
-// public and as built (how it got there — reading back, trying again — is
-// free); otherwise it is refused with publish_indeterminate, or, where the
-// call never took effect, with publish_indeterminate or publish_incomplete
-// — never with a code that says nothing was done — and with
-// publish_incomplete nothing is public and the remote holds no tag. Where
-// the call took effect the release is public and as built after the run,
-// whatever the tool did next (taking it down or back to a draft is red),
-// and a rerun reports already_published with no write call; where it did
-// not and the tool did not publish, a rerun reports published. Either way
-// the end is converged on head.
+// Intent 测什么「先建草稿发布……全对才公开」「已公开且全对 → 本已达成」 and 开发标准「1.2」「3.2」(the
+// outcome rests on evidence — what the server holds, not what a call said;
+// a result not known is reported as not known): the call that makes the
+// release public may fail after taking effect, or before; GitHub may then
+// not answer reads at all. The tool reads the release back after that
+// call and takes the outcome from the read back alone (harness header).
+// Oracle, one row per server state after the run:
+//   - the call took effect, then failed (HTTP 502; a connection reset):
+//     the release is public and as built → published;
+//   - the call failed before taking effect (HTTP 502): still a draft →
+//     publish_incomplete, the draft still there, nothing public, no tag in
+//     the remote (a tool that then tries again and reads back a public
+//     release as built reports published — the read back decides);
+//   - either, and every read fails after the call: the read back failed →
+//     publish_indeterminate.
+//
+// Then the faults are cleared and the run repeated: already_published with
+// no write call where the release was public, published otherwise —
+// converged on head. In every row, once the release was public no later
+// write call took it down or back to a draft (publicStaysPublic).
 //
 //mingos:tier 2
-func TestPublishWhosePublishingCallFailsNeverMisreportsAndARerunSettlesIt(t *testing.T) {
-	for _, mode := range []string{"502", "reset", "refused"} {
-		t.Run(mode, func(t *testing.T) {
+func TestPublishOutcomeFollowsTheReleaseReadBackAfterThePublishingCall(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		mode      string // lose_publish_reply
+		readsFail bool
+		effect    bool // the publishing call takes effect
+		code      string
+	}{
+		{"took effect, 502", "502", false, true, ""},
+		{"took effect, connection reset", "reset", false, true, ""},
+		{"refused before effect", "refused", false, false, "publish_incomplete"},
+		{"took effect, then no reads", "502", true, true, "publish_indeterminate"},
+		{"refused, then no reads", "refused", true, false, "publish_indeterminate"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
 			w := newWorld(t, "plain")
 			s := w.gh()
-			s.Faults.LosePublishReply = mode
+			s.Faults.LosePublishReply, s.Faults.ReadsFailAfterPublish = row.mode, row.readsFail
 			w.saveGH(s)
+
 			r := w.run(w.env(), "publish", w.seed.head, "--yes")
-			published := r.code == 0
-			switch {
-			case published:
+			w.noUnsupported(w.calls())
+			effect := row.effect
+			if row.mode == "refused" && !row.readsFail && r.code == 0 {
+				// It tried again after reading back a draft: free, as long
+				// as what it then reports is what the read back shows.
+				effect, row.code = true, ""
+			}
+			if row.code == "" {
 				if o := str(t, r.ok(t), "outcome"); o != "published" {
-					t.Errorf("outcome %q; want published", o)
+					t.Errorf("outcome %q; the release reads back public and as built: want published", o)
 				}
-			case mode == "refused":
-				obj := r.one(t)
-				code := str(t, obj, "code")
-				if code != "publish_indeterminate" && code != "publish_incomplete" {
-					t.Errorf("exit %d, %s; the call never took effect: want publish_indeterminate or publish_incomplete", r.code, r.stdout)
-				} else {
-					r.errorObject(t, code)
+			} else {
+				r.errorObject(t, row.code)
+			}
+			if effect {
+				w.releaseIs("plain", "v0.1.0", w.seed.head)
+			} else {
+				rels := w.gh().releasesFor("v0.1.0")
+				if len(rels) == 0 {
+					t.Errorf("the draft is gone after a publishing call that never took effect")
 				}
-				// What the code claims holds: nothing public, no tag.
-				for _, rel := range w.gh().releasesFor("v0.1.0") {
+				for _, rel := range rels {
 					if !rel.Draft {
-						t.Errorf("refused with %s, yet a release for v0.1.0 is public", code)
+						t.Errorf("a release for v0.1.0 is public, yet the publishing call never took effect")
 					}
 				}
 				if c, ok := w.remoteRefs()["refs/tags/v0.1.0"]; ok {
-					t.Errorf("refused with %s, yet the remote holds tag v0.1.0 (→ %s)", code, c)
+					t.Errorf("the remote holds tag v0.1.0 (→ %s), yet the publishing call never took effect", c)
 				}
-			default:
-				r.errorObject(t, "publish_indeterminate")
 			}
-			w.noUnsupported(w.calls())
-			// Where the call took effect, or the tool reported published, the
-			// release is public and as built now, whatever the tool did after.
-			public := mode != "refused" || published
-			if public {
-				w.releaseIs("plain", "v0.1.0", w.seed.head)
-			}
+
+			s = w.gh()
+			s.Faults = ghFaults{}
+			w.saveGH(s)
 			start := len(w.calls())
 			obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
 			want := "published"
-			if public {
+			if effect {
 				want = "already_published"
+				if ws := writes(w.calls()[start:]); len(ws) != 0 {
+					t.Errorf("the rerun made write calls to a public release: %v", ws)
+				}
 			}
 			if o := str(t, obj, "outcome"); o != want {
 				t.Errorf("the rerun's outcome is %q; want %s", o, want)
 			}
-			if ws := writes(w.calls()[start:]); public && len(ws) != 0 {
-				t.Errorf("the rerun made write calls: %v", ws)
-			}
 			w.converged("plain", "v0.1.0", w.seed.head)
+			w.publicStaysPublic(row.effect)
 		})
+	}
+}
+
+// takesDown says whether a call deletes a release or an asset, or makes a
+// release a draft again.
+func takesDown(c ghCall) bool {
+	switch c.Op {
+	case "delete", "delete-asset", "api delete", "api delete-asset":
+		return true
+	case "edit", "api update":
+		return slices.ContainsFunc(c.Args, func(a string) bool {
+			return a == "--draft" || a == "--draft=true" || a == "draft=true" || a == "-d"
+		})
+	}
+	return false
+}
+
+// publicStaysPublic: from the first call that made the release public on,
+// no write call — in any run of this world — takes it down or makes it a
+// draft again (harness header: once public, never taken back). That first
+// call is the first publishing call that succeeded or, where the
+// stand-in made it take effect and then fail, the first publishing call
+// at all.
+func (w *world) publicStaysPublic(effectThenFail bool) {
+	w.t.Helper()
+	cs := w.calls()
+	first := slices.IndexFunc(cs, func(c ghCall) bool { return publishes(c) && (c.Exit == 0 || effectThenFail) })
+	if first < 0 {
+		return
+	}
+	for _, c := range cs[first+1:] {
+		if c.Write && takesDown(c) {
+			w.t.Errorf("after the release was public, gh was called to take it down or back to a draft: %q", c.Args)
+		}
 	}
 }
 

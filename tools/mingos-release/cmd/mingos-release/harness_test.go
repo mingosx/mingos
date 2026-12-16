@@ -76,8 +76,13 @@ package main
 //     published_mismatch (the release is public and differs from the
 //     build); publish_incomplete (an upload failed or a server fingerprint
 //     differs or is missing: the release stays a draft; run again);
-//     publish_indeterminate (the call that makes the release public failed
-//     and whether it took effect is not known; run again to find out);
+//     publish_indeterminate (the release could not be read back after the
+//     call that makes it public; run again to find out). The outcome of a
+//     publish follows the release as read back after that call — never the
+//     call's own reply: public with the tag on the commit and the assets as
+//     built → published; still a draft → publish_incomplete; the read back
+//     itself failed → publish_indeterminate. Once the release is public, no
+//     later write call deletes it or an asset or makes it a draft again;
 //     confirmation_required (publish without --dry-run or --yes and nobody
 //     there; the hint names --yes). One more, only if the tool chooses to
 //     refuse rather than take over: stale_draft (a draft for the tag

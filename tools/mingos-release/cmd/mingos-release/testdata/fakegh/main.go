@@ -92,7 +92,10 @@
 //     HTTP 502 or with a connection reset (no HTTP status at all), as when
 //     the reply is lost on the way back (the caller cannot tell it
 //     happened); "refused" — the same call fails with HTTP 502 before it
-//     takes effect (the release stays a draft).
+//     takes effect (the release stays a draft); reads_fail_after_publish —
+//     once a call that would make a release public has been made, every
+//     read (release view, release list, api GET) fails with HTTP 502, as
+//     when GitHub is down right after it, until the test clears it.
 //   - An update (PATCH) of a draft that does not name tag_name takes the
 //     draft off its tag: it is left on its untagged-… placeholder and is
 //     published under that name, as GitHub does (gh's edit.go always sends
@@ -159,6 +162,11 @@ type Faults struct {
 	NullDigest       []string `json:"null_digest,omitempty"`
 	AdvanceMain      bool     `json:"advance_main,omitempty"`
 	LosePublishReply string   `json:"lose_publish_reply,omitempty"`
+	// ReadsFailAfterPublish: once a call that would make a release public
+	// has been made, every read fails with HTTP 502 until the test clears
+	// it (PublishTried records that the call was made).
+	ReadsFailAfterPublish bool `json:"reads_fail_after_publish,omitempty"`
+	PublishTried          bool `json:"publish_tried,omitempty"`
 }
 
 type State struct {
@@ -475,6 +483,22 @@ func release(sub string, args []string) int {
 	return unsupported()
 }
 
+// readGate fails a read while reads_fail_after_publish holds.
+func readGate() {
+	if st.Faults.ReadsFailAfterPublish && st.Faults.PublishTried {
+		apiError(502, "Bad Gateway", "https://docs.github.com/rest")
+	}
+}
+
+// publishTried records that a call that would make a release public was
+// made (for reads_fail_after_publish).
+func publishTried() {
+	if st.Faults.ReadsFailAfterPublish && !st.Faults.PublishTried {
+		st.Faults.PublishTried = true
+		save()
+	}
+}
+
 func notReadable(f flags) {
 	if f.has("jq") || f.has("template") {
 		call.Op = "unsupported"
@@ -511,6 +535,7 @@ func tagObject(tag string) (sha, typ string) {
 // publish makes a draft public: the tag is created at the target when it
 // is not there yet; it becomes the latest unless latest is false.
 func publish(r *Release, latest bool) {
+	publishTried()
 	advanceMain()
 	if tagCommit(r.Tag) == "" {
 		target := r.Target
@@ -971,6 +996,7 @@ func view(f flags) int {
 	notReadable(f)
 	auth()
 	repoFrom(f)
+	readGate()
 	var r *Release
 	if len(f.pos) > 0 {
 		r = find(f.pos[0])
@@ -1003,6 +1029,7 @@ func list(f flags) int {
 	notReadable(f)
 	auth()
 	repoFrom(f)
+	readGate()
 	exclude, _ := f.boolOpt("exclude-drafts")
 	var rows []map[string]any
 	rels := append([]*Release(nil), st.Releases...)
@@ -1147,6 +1174,9 @@ func api(args []string) int {
 	call.Write = method != "GET"
 	call.Op = "api " + method
 	auth()
+	if method == "GET" && strings.Trim(f.pos[0], "/") != "user" {
+		readGate()
+	}
 	if strings.Trim(f.pos[0], "/") == "graphql" {
 		call.Write = false
 		return unsupported()
@@ -1309,7 +1339,10 @@ func apiCreate(params map[string]any) int {
 
 // refusedBeforeEffect fires the lose_publish_reply "refused" fault: the
 // call that would make a release public fails before it changes anything.
+// It runs at the start of every such call, so it also records that one was
+// made.
 func refusedBeforeEffect() {
+	publishTried()
 	if st.Faults.LosePublishReply != "refused" {
 		return
 	}
