@@ -175,9 +175,11 @@ func (g GH) CreateDraft(ctx context.Context, tag string, p Page) (Release, error
 	return r, err
 }
 
-// UpdateDraft sets a draft's page.
-func (g GH) UpdateDraft(ctx context.Context, id int64, p Page) error {
-	return g.api(ctx, nil, "PATCH", "/releases/"+strconv.FormatInt(id, 10), "-f", "target_commitish="+p.Target,
+// UpdateDraft sets a draft's page. Like every update it names the tag:
+// GitHub takes a draft off its tag when an update does not name it (gh's
+// own release edit always sends it, cli/cli#5422).
+func (g GH) UpdateDraft(ctx context.Context, id int64, tag string, p Page) error {
+	return g.api(ctx, nil, "PATCH", "/releases/"+strconv.FormatInt(id, 10), "-f", "tag_name="+tag, "-f", "target_commitish="+p.Target,
 		"-f", "name="+p.Title, "-f", "body="+p.Notes, "-F", "prerelease=false")
 }
 
@@ -196,12 +198,13 @@ func (g GH) Upload(ctx context.Context, tag string, paths []string) error {
 	return err
 }
 
-// Publish makes a draft public and the repository's latest release; GitHub
-// then makes its tag on the draft's target if the tag is not there yet.
-func (g GH) Publish(ctx context.Context, id int64) (Release, error) {
-	var r Release
-	err := g.api(ctx, &r, "PATCH", "/releases/"+strconv.FormatInt(id, 10), "-F", "draft=false", "-f", "make_latest=true")
-	return r, err
+// Publish asks GitHub to make a draft public, on tag, and the repository's
+// latest release; GitHub then makes the tag on the draft's target if it is
+// not there yet. Its reply is not read: whether the call took effect is
+// known only by reading the release back (a lost reply looks like a call
+// refused).
+func (g GH) Publish(ctx context.Context, id int64, tag string) error {
+	return g.api(ctx, nil, "PATCH", "/releases/"+strconv.FormatInt(id, 10), "-f", "tag_name="+tag, "-F", "draft=false", "-f", "make_latest=true")
 }
 
 // String names a release for a report.

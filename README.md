@@ -9,51 +9,54 @@ mingos 是明工作室「明OS」的代码：一组命令行组件，给 AI 编�
 ## Install without the plugin / 不经插件安装
 
 For a host without a plugin marketplace, a server with nobody at it, or
-anyone who wants to see each step. Three steps, in one block per system:
-download the root, the installer and `SHA256SUMS` of the latest release
-into a directory of their own; check them against `SHA256SUMS` (the check
-stops on any mismatch, before anything runs); let the installer install
-from that directory. The root lands in `~/.local/bin/mingos`; if that
-directory is not on PATH, the installer's output says so.
+anyone who wants to see each step. Three steps, chained in one command per
+system: download the root, the installer and `SHA256SUMS` of the latest
+release into a directory of their own; check them against `SHA256SUMS`;
+let the installer install from that directory. Each step runs only when
+the one before succeeded, so a failed download or a file that does not
+match `SHA256SUMS` stops the command before the installer is started.
+Paste the whole block at once. The root lands in `~/.local/bin/mingos`;
+if that directory is not on PATH, the installer's output says so.
 
-给没有插件市场的宿主、没人在场的服务器，或想看清每一步的人。三步，每个系统一段：把最新一版的根、安装程序和 `SHA256SUMS`
-下载到一个单独的目录；拿 `SHA256SUMS` 核对（对不上就停，什么都不会运行）；让安装程序从这个目录装。根装到
+给没有插件市场的宿主、没人在场的服务器，或想看清每一步的人。三步，每个系统串成一条命令：把最新一版的根、安装程序和
+`SHA256SUMS` 下载到一个单独的目录；拿 `SHA256SUMS` 核对；让安装程序从这个目录装。每一步只在上一步成功时才跑，
+所以下载失败、或文件和 `SHA256SUMS` 对不上，命令就停在安装程序启动之前。整段一次粘贴。根装到
 `~/.local/bin/mingos`；这个目录不在 PATH 上时，安装程序的输出会说。
 
 macOS (Apple silicon):
 
 ```sh
-mkdir -p ~/mingos-download && cd ~/mingos-download
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_darwin_arm64
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_darwin_arm64
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS
-shasum -a 256 -c --ignore-missing SHA256SUMS
-chmod +x mingos_darwin_arm64 mingos-install_darwin_arm64
-./mingos-install_darwin_arm64 install --from "$PWD"
+mkdir -p ~/mingos-download && cd ~/mingos-download &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_darwin_arm64 &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_darwin_arm64 &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS &&
+  shasum -a 256 -c --ignore-missing SHA256SUMS &&
+  chmod +x mingos_darwin_arm64 mingos-install_darwin_arm64 &&
+  ./mingos-install_darwin_arm64 install --from "$PWD"
 ```
 
 Linux (x86-64):
 
 ```sh
-mkdir -p ~/mingos-download && cd ~/mingos-download
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_linux_amd64
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_linux_amd64
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-chmod +x mingos_linux_amd64 mingos-install_linux_amd64
-./mingos-install_linux_amd64 install --from "$PWD"
+mkdir -p ~/mingos-download && cd ~/mingos-download &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_linux_amd64 &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_linux_amd64 &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS &&
+  sha256sum -c --ignore-missing SHA256SUMS &&
+  chmod +x mingos_linux_amd64 mingos-install_linux_amd64 &&
+  ./mingos-install_linux_amd64 install --from "$PWD"
 ```
 
 Linux (ARM64):
 
 ```sh
-mkdir -p ~/mingos-download && cd ~/mingos-download
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_linux_arm64
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_linux_arm64
-curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-chmod +x mingos_linux_arm64 mingos-install_linux_arm64
-./mingos-install_linux_arm64 install --from "$PWD"
+mkdir -p ~/mingos-download && cd ~/mingos-download &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_linux_arm64 &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_linux_arm64 &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS &&
+  sha256sum -c --ignore-missing SHA256SUMS &&
+  chmod +x mingos_linux_arm64 mingos-install_linux_arm64 &&
+  ./mingos-install_linux_arm64 install --from "$PWD"
 ```
 
 Two gaps of this version / 这一版的两个缺口:

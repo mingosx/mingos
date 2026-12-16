@@ -303,7 +303,7 @@ func decide(rel build.Release, tagged string, rels []github.Release) (*github.Re
 			diff = append(diff, fmt.Sprintf("the remote has no tag %s", rel.Tag))
 		}
 		if len(diff) > 0 {
-			return nil, Plan{}, nil, failure.New(failure.PublishedMismatch, map[string]any{"release": r.ID, "url": r.URL, "differences": diff},
+			return nil, Plan{}, nil, failure.New(failure.PublishedMismatch, map[string]any{"release": r.ID, "url": r.URL, "made_public": false, "differences": diff},
 				"%s is public and differs from the build of %s: %s", r, rel.Commit, strings.Join(diff, "; "))
 		}
 		return nil, Plan{}, &r, nil
@@ -382,7 +382,7 @@ func (e Env) write(ctx context.Context, rel build.Release, page github.Page, dra
 		}
 	case draft.Name != page.Title || draft.Body != page.Notes || draft.Target != page.Target || draft.Prerelease:
 		d = *draft
-		if err := e.GH.UpdateDraft(ctx, d.ID, page); err != nil {
+		if err := e.GH.UpdateDraft(ctx, d.ID, rel.Tag, page); err != nil {
 			return "", err
 		}
 	default:
@@ -408,21 +408,59 @@ func (e Env) write(ctx context.Context, rel build.Release, page github.Page, dra
 	if err != nil {
 		return "", err
 	}
-	if diff := planFor(&got, rel).differences(rel); len(diff) > 0 {
+	if diff := pageDifferences(got, rel, page); len(diff) > 0 {
 		return "", failure.New(failure.PublishIncomplete, map[string]any{"release": d.ID, "url": got.URL, "differences": diff},
-			"the draft %d does not hold the build as GitHub reports it: %s; it stays a draft", d.ID, strings.Join(diff, "; "))
+			"the draft %d is not what is to be published, as GitHub reports it: %s; it stays a draft", d.ID, strings.Join(diff, "; "))
 	}
 	if _, err := e.tagFree(ctx, rel); err != nil {
 		return "", err
 	}
-	pub, err := e.GH.Publish(ctx, d.ID)
+	return e.makePublic(ctx, d.ID, rel)
+}
+
+// makePublic makes the draft id public and judges the outcome by reading
+// the release back — never by the call's reply, which can be lost after
+// the call took effect: public and as built is published; still a draft
+// is publish_incomplete; not readable is publish_indeterminate. Once the
+// call is made nothing more is written: a public release is never changed.
+func (e Env) makePublic(ctx context.Context, id int64, rel build.Release) (string, error) {
+	callErr := e.GH.Publish(ctx, id, rel.Tag)
+	details := map[string]any{"release": id}
+	if callErr != nil {
+		details["call"] = callErr.Error()
+	}
+	got, err := e.GH.Get(ctx, id)
 	if err != nil {
-		return "", err
+		details["read_back"] = err.Error()
+		return "", failure.New(failure.PublishIndeterminate, details,
+			"the call making release %d public was made, and the release could not be read back: whether it is public is not known", id)
 	}
-	if err := e.published(ctx, pub, rel); err != nil {
-		return "", err
+	if got.Draft {
+		details["url"] = got.URL
+		return "", failure.New(failure.PublishIncomplete, details,
+			"the call making release %d public did not take effect: read back, it is still a draft; nothing is public", id)
 	}
-	return pub.URL, nil
+	return got.URL, e.published(ctx, got, rel)
+}
+
+// pageDifferences says how a draft, read back, differs from what is to be
+// published: on the tag, targeting the commit, still a draft, the page's
+// title and notes, the assets as built.
+func pageDifferences(got github.Release, rel build.Release, page github.Page) []string {
+	diff := planFor(&got, rel).differences(rel)
+	if got.Tag != rel.Tag {
+		diff = append(diff, fmt.Sprintf("it carries the tag %q, not %s", got.Tag, rel.Tag))
+	}
+	if got.Target != page.Target {
+		diff = append(diff, fmt.Sprintf("it targets %q, not %s", got.Target, page.Target))
+	}
+	if !got.Draft {
+		diff = append(diff, "it is no longer a draft")
+	}
+	if got.Name != page.Title || got.Body != page.Notes || got.Prerelease {
+		diff = append(diff, "its title, notes or prerelease mark are not the release's")
+	}
+	return diff
 }
 
 func incomplete(rel build.Release, what string, err error) error {
@@ -434,23 +472,25 @@ func incomplete(rel build.Release, what string, err error) error {
 	return failure.New(failure.PublishIncomplete, details, "%s: %v; the release stays a draft", what, err)
 }
 
-// published holds the release just made public to the build: public, its
-// assets the build's, the remote's tag on the commit.
+// published holds the release this run made public, as read back, to the
+// build: on the tag, its assets the build's, the remote's tag on the
+// commit. It is public whatever this says, and is not changed further.
 func (e Env) published(ctx context.Context, pub github.Release, rel build.Release) error {
 	diff := planFor(&pub, rel).differences(rel)
-	if pub.Draft {
-		diff = append(diff, "it is still a draft")
+	if pub.Tag != rel.Tag {
+		diff = append(diff, fmt.Sprintf("it carries the tag %q, not %s", pub.Tag, rel.Tag))
 	}
 	on, err := e.Git.RemoteTag(ctx, rel.Tag)
 	if err != nil {
-		return err
+		return failure.New(failure.PublishIndeterminate, map[string]any{"release": pub.ID, "url": pub.URL, "read_back": err.Error()},
+			"%s is public, and the remote's tag %s could not be read: whether it names the commit is not known", pub, rel.Tag)
 	}
 	if on != rel.Commit {
 		diff = append(diff, fmt.Sprintf("the remote's tag %s names %q, not the commit", rel.Tag, on))
 	}
 	if len(diff) > 0 {
-		return failure.New(failure.PublishedMismatch, map[string]any{"release": pub.ID, "url": pub.URL, "differences": diff},
-			"%s was made public and differs from the build: %s", pub, strings.Join(diff, "; "))
+		return failure.New(failure.PublishedMismatch, map[string]any{"release": pub.ID, "url": pub.URL, "made_public": true, "differences": diff},
+			"this run made %s public, and read back it differs from the build: %s", pub, strings.Join(diff, "; "))
 	}
 	return nil
 }
