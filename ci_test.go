@@ -1541,6 +1541,8 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"the macOS check first", []edit{{"      - name: the macOS major version is the label's\n        if: runner.os == 'macOS'\n        shell: bash\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ] || { echo \"macOS $got on $LABEL\"; exit 1; }\n", ""}, {"    steps:\n      - uses: actions/checkout@v5\n", "    steps:\n      - if: runner.os == 'macOS'\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ]\n      - uses: actions/checkout@v5\n"}}, ""},
 		{"setup-go before checkout", []edit{{"      - uses: actions/checkout@v5\n", ""}, {"          cache: false\n", "          cache: false\n      - uses: actions/checkout@v5\n"}}, ""},
 		{"bash from the workflow's defaults", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"permissions:\n", "defaults:\n  run:\n    shell: bash\npermissions:\n"}}, ""},
+		{"gate needs one test job of two", []edit{{"  gate:\n", "  other:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - run: sw_vers -productVersion\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.other.result }}\" = success ]"}}, "gate_needs_missing(other)"},
+		{"gate reads one result of two", []edit{{"  gate:\n", "  other:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - run: sw_vers -productVersion\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, other]"}}, "gate_no_result_check(other)"},
 		{"the macOS 27 machine in a job of its own, without the version check", []edit{{"xcode-27, ", ""}, {"  gate:\n", "  mac27:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, mac27]"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.mac27.result }}\" = success ]"}}, "mac_no_version_check(mac27)"},
 		{"the machines as one runs-on list", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]"}}, "runs_on_unreadable(test)"},
 		{"a plain step after the verdict", []edit{{"  gate:\n", "      - run: go env\n  gate:\n"}}, "test_job_steps"},
@@ -1671,7 +1673,7 @@ func TestCIWorkflowKeepsEachPromiseOfTheGate(t *testing.T) {
 // .gitattributes (system and global configuration shut out).
 //   - Every path this repository tracks, and a few kinds it may track later,
 //     is asked of git check-attr in this repository, so attribute files
-//     below the root count too: text must be unset and eol unspecified —
+//     below the root count too: text must be unset (under -text an eol has no effect, review r5 低1) —
 //     「对全部文件」, not a sample (review r1 中4: `* -text` plus `*.mod text`
 //     passed a sample and would check go.mod out as CRLF on Windows).
 //   - Files of several kinds and places are committed, then checked out again
@@ -1733,7 +1735,7 @@ func TestGitattributesKeepsCheckoutsByteForByteUnderAutocrlf(t *testing.T) {
 		return dir
 	}
 
-	t.Run("every tracked path has no text and no eol", func(t *testing.T) {
+	t.Run("every tracked path has text unset", func(t *testing.T) {
 		ls := exec.Command(toolPath("git", "/usr/bin/git"), "-C", root, "ls-files", "-z")
 		ls.Env = gitEnv("") // the repository's own git directory; ls-files only reads
 		tracked, err := ls.Output()
@@ -1750,7 +1752,7 @@ func TestGitattributesKeepsCheckoutsByteForByteUnderAutocrlf(t *testing.T) {
 		paths = append(paths, "a.bat", "a.ps1", "a.sh", "a.yaml", "a.sum", "LICENSE", "deep/er/x.go")
 		// Asked of this repository itself, so every attribute file in it —
 		// the root one and any below (review r2 中5) — has its say.
-		ca := exec.Command(toolPath("git", "/usr/bin/git"), "-C", root, "check-attr", "-z", "--stdin", "text", "eol")
+		ca := exec.Command(toolPath("git", "/usr/bin/git"), "-C", root, "check-attr", "-z", "--stdin", "text")
 		ca.Env = gitEnv("")
 		ca.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 		out, err := ca.Output()
@@ -1758,13 +1760,13 @@ func TestGitattributesKeepsCheckoutsByteForByteUnderAutocrlf(t *testing.T) {
 			t.Fatalf("git check-attr: %v", err)
 		}
 		fields := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
-		if len(fields) != 3*2*len(paths) {
-			t.Fatalf("git check-attr gave %d fields for %d paths and 2 attributes; want %d", len(fields), len(paths), 3*2*len(paths))
+		if len(fields) != 3*len(paths) {
+			t.Fatalf("git check-attr gave %d fields for %d paths; want %d", len(fields), len(paths), 3*len(paths))
 		}
 		for i := 0; i < len(fields); i += 3 {
 			path, attr, info := fields[i], fields[i+1], fields[i+2]
-			if (attr == "text" && info != "unset") || (attr == "eol" && info != "unspecified") {
-				t.Errorf("with the repository's attribute files, %s has %s %s; want text unset and eol unspecified for every file", path, attr, info)
+			if attr != "text" || info != "unset" {
+				t.Errorf("with the repository's attribute files, %s has %s %s; want text unset for every file", path, attr, info)
 			}
 		}
 	})
