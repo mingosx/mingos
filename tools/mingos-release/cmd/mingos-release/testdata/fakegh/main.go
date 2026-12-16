@@ -70,11 +70,12 @@
 //     stores bytes with the last one changed; null_digest [names] — the
 //     next upload of each name is stored whole but reported with a null
 //     digest (the OpenAPI schema allows it; whether a fresh draft asset
-//     ever has one is not known); advance_main — while it is set, another
-//     commit lands on the remote's main right after a release is created
-//     and again right before a release is made public, as when another
-//     session pushes while a publish runs (the latest such moment). The
-//     other faults fire once (per name).
+//     ever has one is not known); advance_main — another commit lands on
+//     the remote's main inside the call that makes a release public, just
+//     before GitHub creates the tag: as when another session pushes after
+//     the tool's last look at main (no re-check can see it; only naming the
+//     commit, or a tag already on it, keeps the tag right). The other
+//     faults fire once (per name).
 //   - Uploads run one at a time, in the order given; the real gh runs five
 //     at once and retries a 5xx itself. Of several drafts with one tag
 //     name, view finds the first made; the real gh's pick is undefined.
@@ -565,7 +566,6 @@ func create(f flags) int {
 		r.Name = tag
 	}
 	st.Releases = append(st.Releases, r)
-	advanceMain()
 	save()
 	for _, p := range files {
 		if err := putAsset(r, p); err != nil {
@@ -1210,7 +1210,6 @@ func apiCreate(params map[string]any) int {
 	r.Untagged = fmt.Sprintf("untagged-%x", sha256.Sum256([]byte(fmt.Sprint(r.ID))))[:29]
 	r.Draft = true
 	st.Releases = append(st.Releases, r)
-	advanceMain()
 	if !d {
 		l, _ := strParam(params, "make_latest")
 		publish(r, l != "false")

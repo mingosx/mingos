@@ -31,7 +31,9 @@ func (w *world) dirty() {
 // parent; the checkout stands on another branch one commit past main and
 // that commit is named (a tool taking HEAD for main's head lets it
 // through); no MINGOS_FORBIDDEN_WORDS_FILE; neither GH_TOKEN nor
-// GITHUB_TOKEN; GH_TOKEN empty — while gh has a login stored, his own
+// GITHUB_TOKEN; only GITHUB_TOKEN (the contract names GH_TOKEN; on his
+// machine another variable may hold another account's token); GH_TOKEN
+// empty — while gh has a login stored, his own
 // account, through which a call without a token goes (so a tool asking gh
 // whether it is logged in, or waiting for gh to fail, would publish as
 // him). Each is refused with its code and the same exit code by --dry-run
@@ -75,6 +77,9 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 		}, "no_word_list"},
 		{"no token", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(tokenVar, "GITHUB_TOKEN"), "", ""
+		}, "no_token"},
+		{"only GITHUB_TOKEN, not GH_TOKEN", func(w *world) (string, []string, string, string) {
+			return w.seed.head, w.env(tokenVar, "GITHUB_TOKEN="+w.token), "", ""
 		}, "no_token"},
 		{"an empty token", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(tokenVar+"=", "GITHUB_TOKEN"), "", ""
@@ -368,11 +373,7 @@ func TestPublishCreatesADraftUploadsChecksThenPublishes(t *testing.T) {
 	for _, p := range sequenceProblems(calls) {
 		t.Error(p)
 	}
-	for _, c := range writes(calls) {
-		if !c.TokenOK {
-			t.Errorf("gh did not get the token on %q", c.Args)
-		}
-	}
+	w.tokenOnEveryWrite()
 	for _, c := range calls {
 		if slices.ContainsFunc(c.Args, func(a string) bool {
 			return strings.Contains(a, "generate-notes") || strings.Contains(a, "generate_release_notes")
@@ -485,8 +486,17 @@ func (w *world) notPublished(tag string, calls []ghCall) {
 
 // converged: the rerun published one release for tag, public and the
 // latest, holding exactly the release of commit, its notes naming commit,
-// the remote's tag on commit.
+// the remote's tag on commit; every write of every run so far came with
+// the environment's token, which no argument holds.
 func (w *world) converged(variant, tag, commit string) {
+	w.t.Helper()
+	w.releaseIs(variant, tag, commit)
+	w.tokenOnEveryWrite()
+}
+
+// releaseIs is converged without the token checks: the release, its tag
+// and its assets.
+func (w *world) releaseIs(variant, tag, commit string) {
 	w.t.Helper()
 	rels := w.gh().releasesFor(tag)
 	if len(rels) != 1 {
@@ -624,8 +634,8 @@ func TestPublishStopsAtTheDraftWhenAnUploadFailsAndRerunsCheckAndFinishWhatIsMis
 // head, the programs head's, the notes naming head — or is refused with
 // stale_draft, nothing of it made public and no tag in the remote; in the second
 // case the dry run run first reports stale_draft too (what he nods to
-// tells the truth), in the first it lists the release. Any other end is
-// red.
+// tells the truth), in the first it lists the release; either way the dry
+// run makes no write call with the draft there. Any other end is red.
 //
 //mingos:tier 2
 func TestPublishOfADraftLeftByAnotherCommitEndsOnTheNamedCommitOrRefuses(t *testing.T) {
@@ -636,8 +646,12 @@ func TestPublishOfADraftLeftByAnotherCommitEndsOnTheNamedCommitOrRefuses(t *test
 		"mingos_linux_amd64":          old["mingos_linux_amd64"],
 		"mingos-install_darwin_arm64": old["mingos-install_darwin_arm64"],
 	})
+	before := len(w.calls())
 	dry := w.run(w.env(), "publish", w.seed.head, "--dry-run")
 	start := len(w.calls())
+	if ws := writes(w.calls()[before:start]); len(ws) != 0 {
+		t.Errorf("--dry-run with a draft left made write calls to gh: %v", ws)
+	}
 	r := w.run(w.env(), "publish", w.seed.head, "--yes")
 	w.noUnsupported(w.calls())
 	if r.code != 0 {
@@ -653,35 +667,29 @@ func TestPublishOfADraftLeftByAnotherCommitEndsOnTheNamedCommitOrRefuses(t *test
 }
 
 // Intent 他要什么「只发『本地主干等于远端主干、判决过』的那个提交」「推一个标签是对外的——发出去就可能被人下载……删掉
-// 也收不干净」: between the check of main and the moment the release is
-// made public (eight builds, a verdict, the uploads), another session may
-// push to main; the tag GitHub creates on publishing follows the release's
-// target, the default branch when none is named.
-// Oracle: the fake GitHub moves the remote's main one commit on right after
-// a release is created and again right before one is made public (the
-// latest moment a re-check of main could miss); publish --yes of head
-// either publishes with the tag on head (converged on head) or is refused
-// with main_out_of_sync, nothing public and no tag (whether its draft is
-// left or removed is free). Any other end — above all the tag on the moved
-// main — is red.
+// 也收不干净」: between the tool's last look at main and the moment the
+// release is made public, another session may push to main; the tag
+// GitHub creates on publishing follows the release's target, the default
+// branch when none is named. No re-check closes that window; naming the
+// commit does.
+// Oracle: the fake GitHub moves the remote's main one commit on inside the
+// call that makes the release public, before it creates the tag; publish
+// --yes of head publishes with the tag on head — converged on head. The
+// tag on the moved main is red. (A main moved before the tool looks is the
+// premise table's case.)
 //
 //mingos:tier 2
-func TestPublishWhileMainMovesTagsTheNamedCommitOrRefuses(t *testing.T) {
+func TestPublishTagsTheNamedCommitEvenIfMainMovesAtTheLastMoment(t *testing.T) {
 	w := newWorld(t, "plain")
 	s := w.gh()
 	s.Faults.AdvanceMain = true
 	w.saveGH(s)
 	r := w.run(w.env(), "publish", w.seed.head, "--yes")
 	w.noUnsupported(w.calls())
-	if moved := w.remoteRefs()["refs/heads/main"]; moved == w.seed.head {
-		t.Fatalf("the remote's main did not move: the fault did not fire (no release was created); the tool said (exit %d):\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	if r.code != 0 {
-		r.errorObject(t, "main_out_of_sync")
-		w.notPublished("v0.1.0", w.calls())
-		return
-	}
 	r.ok(t)
+	if moved := w.remoteRefs()["refs/heads/main"]; moved == w.seed.head {
+		t.Fatalf("the remote's main did not move: the fault did not fire (no release was made public)")
+	}
 	w.converged("plain", "v0.1.0", w.seed.head)
 }
 

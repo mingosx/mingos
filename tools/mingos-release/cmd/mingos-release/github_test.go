@@ -7,10 +7,12 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -142,6 +144,41 @@ func (w *world) noUnsupported(cs []ghCall) {
 	}
 }
 
+// tokenOnEveryWrite: every write call gh received so far, in every run of
+// this world, came with the token from the environment (the fake falls
+// back to the stored login — his own account — otherwise), and no
+// argument of gh or git holds the token in any recoverable form.
+func (w *world) tokenOnEveryWrite() {
+	w.t.Helper()
+	for _, c := range writes(w.calls()) {
+		if !c.TokenOK {
+			w.t.Errorf("gh did not get the token from the environment on %q (account %q)", c.Args, c.Account)
+		}
+	}
+	w.noTokenInArgs()
+}
+
+// holdsToken says whether s holds the token as it is or inside a base64
+// run (as in an Authorization: Basic header), standard or URL alphabet.
+func (w *world) holdsToken(s string) bool {
+	if strings.Contains(s, w.token) {
+		return true
+	}
+	for _, run := range base64Runs.FindAllString(s, -1) {
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			if d, err := enc.DecodeString(strings.TrimRight(run, "=")); err == nil && strings.Contains(string(d), w.token) {
+				return true
+			}
+			if d, err := enc.DecodeString(run); err == nil && strings.Contains(string(d), w.token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var base64Runs = regexp.MustCompile(`[A-Za-z0-9+/_-]{16,}={0,2}`)
+
 // noWrites: gh received no write call and no call the stand-in does not
 // know (which might have been one).
 func (w *world) noWrites() {
@@ -160,7 +197,7 @@ func (w *world) tokenInArgs() (found []string, toolGit int) {
 	w.t.Helper()
 	for _, c := range w.calls() {
 		for _, a := range c.Args {
-			if strings.Contains(a, w.token) {
+			if w.holdsToken(a) {
 				found = append(found, fmt.Sprintf("gh %q", c.Args))
 			}
 		}
@@ -177,7 +214,7 @@ func (w *world) tokenInArgs() (found []string, toolGit int) {
 		if filepath.Base(strings.TrimSpace(parent)) == "mingos-release" {
 			toolGit++
 		}
-		if strings.Contains(args, w.token) {
+		if w.holdsToken(args) {
 			found = append(found, "git "+args)
 		}
 	}
