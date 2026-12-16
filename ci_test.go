@@ -534,11 +534,11 @@ func renderYAML(n *yNode) string {
 // 27 那个标签（首跑前核名字）、`ubuntu-24.04`、`ubuntu-24.04-arm`、`windows-2025`」.
 // The hosted macOS 27 machine is published as `xcode-27` (actions/
 // runner-images README, read 2026-12-17: "Xcode 27 | arm64 | `xcode-27` or
-// `xcode-27-xlarge`"; review r3 高1); `macos-27` is taken too, should GitHub
-// publish it under that name. Labels are matched whole: the larger and the
-// Intel machines (-large, -xlarge, -intel) are other machines and do not
-// count (review r1 拿不准4).
-var hostedLabels = [][]string{{"macos-15"}, {"macos-26"}, {"xcode-27", "macos-27"}, {"ubuntu-24.04"}, {"ubuntu-24.04-arm"}, {"windows-2025"}}
+// `xcode-27-xlarge`"; review r3 高1); no `macos-27` is published (review r4
+// 中1), so it is refused like any other label of no hosted machine. Labels
+// are matched whole: the larger and the Intel machines (-large, -xlarge,
+// -intel) are other machines and do not count (review r1 拿不准4).
+var hostedLabels = [][]string{{"macos-15"}, {"macos-26"}, {"xcode-27"}, {"ubuntu-24.04"}, {"ubuntu-24.04-arm"}, {"windows-2025"}}
 
 func labelPresent(want []string, have []string) bool {
 	for _, h := range have {
@@ -1529,8 +1529,15 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"another commit checked out", []edit{{"      - uses: actions/checkout@v5\n", "      - uses: actions/checkout@v5\n        with:\n          ref: main\n"}}, "test_job_steps"},
 		{"a step moving HEAD before the verdict", []edit{{"      - name: verdict\n", "      - run: git checkout -q HEAD~1\n      - name: verdict\n"}}, "test_job_steps"},
 		{"Go for another architecture", []edit{{"          cache: false\n", "          cache: false\n          architecture: x64\n"}}, "go_setup_input(test.steps[1].architecture)"},
-		// Written otherwise and still keeping every promise: no breach.
-		{"macos-27 should GitHub publish it", []edit{{"xcode-27,", "macos-27,"}}, ""},
+		{"macos-27, a label no hosted machine has", []edit{{"xcode-27,", "macos-27,"}}, "label_missing(xcode-27)"},
+		{"xcode-26 instead of xcode-27", []edit{{"xcode-27,", "xcode-26,"}}, "label_missing(xcode-27)"},
+		{"checkout twice", []edit{{"      - uses: actions/checkout@v5\n", "      - uses: actions/checkout@v5\n      - uses: actions/checkout@v5\n"}}, "test_job_steps"},
+		{"the verdict twice", []edit{{"      - name: verdict\n", "      - shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n      - name: verdict\n"}}, "test_job_steps"},
+		{"the macOS check twice", []edit{{"      - name: verdict\n", "      - if: runner.os == 'macOS'\n        run: sw_vers -productVersion\n      - name: verdict\n"}}, "test_job_steps"},
+		{"the job's defaults override the workflow's bash", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"permissions:\n", "defaults:\n  run:\n    shell: bash\npermissions:\n"}, {"    timeout-minutes: 45\n", "    timeout-minutes: 45\n    defaults:\n      run:\n        shell: pwsh\n"}}, "verdict_step_shape"},
+		{"a self-hosted machine in the matrix", []edit{{", windows-2025]", ", windows-2025, self-hosted]"}}, "label_self_hosted(test)"},
+		// The next three rows (want "") are written otherwise and still keep
+		// every promise: no breach. The rows after them are breaches again.
 		{"the macOS check first", []edit{{"      - name: the macOS major version is the label's\n        if: runner.os == 'macOS'\n        shell: bash\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ] || { echo \"macOS $got on $LABEL\"; exit 1; }\n", ""}, {"    steps:\n      - uses: actions/checkout@v5\n", "    steps:\n      - if: runner.os == 'macOS'\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ]\n      - uses: actions/checkout@v5\n"}}, ""},
 		{"setup-go before checkout", []edit{{"      - uses: actions/checkout@v5\n", ""}, {"          cache: false\n", "          cache: false\n      - uses: actions/checkout@v5\n"}}, ""},
 		{"bash from the workflow's defaults", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"permissions:\n", "defaults:\n  run:\n    shell: bash\npermissions:\n"}}, ""},
