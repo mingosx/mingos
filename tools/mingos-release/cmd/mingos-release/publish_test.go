@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -235,20 +236,43 @@ func checkPage(t *testing.T, r *ghRelease) {
 
 // Intent 测什么「标签是 `v<版本>`，版本只读代码里的常量」:「标签等于 `v` 加版本常量……跑前跑后仓库源码不变」;
 // 怎么做「工具不改源码（改版本是一次普通提交）」.
-// Oracle: in variant v020 the version constants read 0.2.0 (plain's read
-// 0.1.0, whose dry run says v0.1.0): the dry run's tag is v0.2.0, its
-// notes hold it, and the main checkout is as before.
+// Oracle: the version is the one the named commit carries, whatever the
+// main checkout holds — in variant v020 the constants read 0.2.0 (plain's
+// read 0.1.0, whose dry run says v0.1.0): the dry run's tag is v0.2.0;
+// in plain, with the main checkout's working files changed (not
+// committed) to read 0.9.0, the tag is v0.1.0. The notes hold the tag, the
+// main checkout is as before.
 //
 //mingos:tier 2
 func TestPublishTagFollowsTheVersionConstant(t *testing.T) {
-	w := newWorld(t, "v020")
-	checkout := w.tree(w.local)
-	obj := w.run(w.env(), "publish", w.seed.head, "--dry-run").ok(t)
-	if tag := str(t, obj, "tag"); tag != "v0.2.0" {
-		t.Errorf("tag %s; want v0.2.0", tag)
+	for _, row := range []struct{ variant, uncommitted, want string }{
+		{"v020", "", "v0.2.0"},
+		{"plain", "0.9.0", "v0.1.0"},
+	} {
+		t.Run(row.variant, func(t *testing.T) {
+			w := newWorld(t, row.variant)
+			if row.uncommitted != "" {
+				n := 0
+				for rel, data := range shared.files {
+					if strings.HasSuffix(rel, ".go") && bytes.Contains(data, []byte(`"0.1.0"`)) &&
+						(strings.HasPrefix(rel, "root/") || strings.HasPrefix(rel, "install/") || strings.HasPrefix(rel, "shared/")) {
+						w.write(filepath.Join(w.local, filepath.FromSlash(rel)), string(bytes.ReplaceAll(data, []byte(`"0.1.0"`), []byte(`"`+row.uncommitted+`"`))))
+						n++
+					}
+				}
+				if n == 0 {
+					t.Fatalf(`no Go source holds "0.1.0" to change in the main checkout`)
+				}
+			}
+			checkout := w.tree(w.local)
+			obj := w.run(w.env(), "publish", w.seed.head, "--dry-run").ok(t)
+			if tag := str(t, obj, "tag"); tag != row.want {
+				t.Errorf("tag %s; want %s", tag, row.want)
+			}
+			checkNotes(t, str(t, obj, "notes"), row.want, w.seed.head)
+			sameMap(t, "the main checkout", checkout, w.tree(w.local))
+		})
 	}
-	checkNotes(t, str(t, obj, "notes"), "v0.2.0", w.seed.head)
-	sameMap(t, "the main checkout", checkout, w.tree(w.local))
 }
 
 // Intent 测什么「真发之前给他看的就是它」:「既没带 `--yes` 也没带 `--dry-run`、无人在场 → 拒绝并写明要加什么」;
@@ -562,7 +586,8 @@ func TestPublishStopsAtTheDraftWhenAServerFingerprintIsWrongAndARerunFinishes(t 
 // Oracle: the fake GitHub fails the fourth upload with HTTP 502, leaving
 // an empty asset in state "starter" (as GitHub's documentation says an
 // upstream failure may): publish --yes reports publish_incomplete and
-// stops at the draft. The second run meets a server that stores every
+// stops at the draft; a dry run over that draft makes no write call. The
+// second run meets a server that stores every
 // file it uploads with its last byte changed: it too reports
 // publish_incomplete and makes nothing public (the check holds on the
 // rerun path as well). The third run publishes, converged on head. Neither
@@ -594,6 +619,12 @@ func TestPublishStopsAtTheDraftWhenAnUploadFailsAndRerunsCheckAndFinishWhatIsMis
 	}
 	if len(right) == 0 {
 		t.Fatalf("the interrupted run left no program uploaded right; the fault fires on the fourth upload")
+	}
+
+	before := len(w.calls())
+	w.run(w.env(), "publish", w.seed.head, "--dry-run").ok(t)
+	if ws := writes(w.calls()[before:]); len(ws) != 0 {
+		t.Errorf("--dry-run over the interrupted run's draft made write calls to gh: %v", ws)
 	}
 
 	second := len(w.calls())
@@ -664,6 +695,8 @@ func TestPublishOfADraftLeftByAnotherCommitEndsOnTheNamedCommitOrRefuses(t *test
 	dry.ok(t)
 	r.ok(t)
 	w.converged("plain", "v0.1.0", w.seed.head)
+	rel := w.gh().releasesFor("v0.1.0")[0]
+	checkListing(t, "the dry run's listing over another commit's draft", files(t, dry.one(t)), "plain", w.seed.head, w.storedAsset(rel, sumsName))
 }
 
 // Intent 他要什么「只发『本地主干等于远端主干、判决过』的那个提交」「推一个标签是对外的——发出去就可能被人下载……删掉
