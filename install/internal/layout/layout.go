@@ -1,6 +1,6 @@
 // Package layout says where the installer puts its files, below the base
-// directories shared/basedir gives, and how the files of a release
-// directory are named.
+// directories shared/basedir gives; the files of a release directory are
+// named by the release format, install/contract.
 //
 // The spelling of each family of systems is plain data (Unix, Windows), so
 // either can be checked on any system; a file per system picks the one in
@@ -10,6 +10,7 @@ package layout
 import (
 	"path/filepath"
 
+	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 )
@@ -31,7 +32,7 @@ func Unix() Spelling {
 		Installer: []string{"mingos", "programs", "mingos-install"},
 		Receipt:   []string{"mingos", "install", "receipt.json"},
 		Lock:      []string{"mingos", "install.lock"},
-		Release:   []string{"mingos", "release"},
+		Release:   format.FixedDir(),
 	}
 }
 
@@ -43,18 +44,14 @@ func Windows() Spelling {
 		Installer: []string{"mingos", "programs", "mingos-install.exe"},
 		Receipt:   []string{"mingos", "install", "receipt.json"},
 		Lock:      []string{"mingos", "install.lock"},
-		Release:   []string{"mingos", "release"},
+		Release:   format.FixedDir(),
 	}
 }
 
 // ReleaseName is the file name of program built for goos and goarch in a
-// release directory: <program>_<goos>_<goarch>, with .exe on Windows.
+// release directory, as the release format (install/contract) names it.
 func ReleaseName(program, goos, goarch string) string {
-	name := program + "_" + goos + "_" + goarch
-	if goos == "windows" {
-		name += ".exe"
-	}
-	return name
+	return format.FileName(program, goos, goarch)
 }
 
 // TempName is the one temporary file the installer writes next to target

@@ -57,6 +57,7 @@ import (
 	"strings"
 	"time"
 
+	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -73,7 +74,7 @@ const (
 
 // RootName is the root's program name, as its identity says it (root/contract
 // FORMAT.md): the start of its file name in a release directory.
-const RootName = "mingos"
+const RootName = format.RootName
 
 // Clock is where the installer reads the time, sleeps and sets timers.
 type Clock struct {
@@ -99,8 +100,8 @@ type Config struct {
 func Want(module, goos, goarch string) release.Want {
 	return release.Want{
 		GOOS: goos, GOARCH: goarch,
-		Root:      release.Program{Name: RootName, Package: module + "/root/cmd/mingos"},
-		Installer: release.Program{Name: program.Name, Package: module + "/install/cmd/mingos-install"},
+		Root:      release.Program{Name: format.Root.Name, Package: module + "/" + format.Root.Package},
+		Installer: release.Program{Name: format.Installer.Name, Package: module + "/" + format.Installer.Package},
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/receipt"
@@ -216,7 +217,7 @@ func identify(role receipt.Role, out []byte) (name, commit string, err error) {
 		id, err := contract.DecodeIdentity(line)
 		return id.Program, id.Commit, err
 	}
-	id, err := program.DecodeIdentity(line)
+	id, err := format.DecodeIdentity(line)
 	return id.Program, id.Commit, err
 }
 

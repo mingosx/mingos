@@ -43,6 +43,9 @@ again before trusting a line. `go tool mingos-test` is the entry; see
 - `git rev-parse --show-toplevel --path-format=absolute --git-common-dir --show-prefix` answers all three in one call, one line each in that order, real paths (`/private/tmp`, not `/tmp`, on macOS); the prefix line is empty at the top of the working tree and ends in `/` below it; in a linked worktree the common directory is the main repository's `.git` (git 2.56.1, read by mingos-test built with Go 1.27.4; measured 2026-12-15).
 - `git rev-parse --verify --end-of-options <name>^{commit}` takes a full or short id, a branch or a tag and gives the full commit id, an annotated tag peeled to its commit; an unknown name fails with `fatal: Needed a single revision` (git 2.56.1, read by mingos-test built with Go 1.27.4; measured 2026-12-15).
 
+- `git ls-remote --exit-code <remote> refs/tags/<tag>` lists an annotated tag's own object only; its commit shows when `refs/tags/<tag>^{}` is named as well (a second line); with no ref matching, exit 2 and nothing on stdout. Patterns match the tail of a ref name, so the release tool compares the names it gets exactly (git 2.56.1, read by mingos-release built with Go 1.27.4; measured 2026-12-16 on a bare clone).
+- `gh api --paginate` prints each page of a JSON array answer as an array of its own, one after the other; `--slurp` wraps them in one outer array (gh 2.106.1, read in `gh api --help` on 2026-12-16; mingos-release, built with Go 1.27.4, decodes a stream of arrays).
+
 ## Processes and the system / 进程与系统
 
 - `os.Environ` drops duplicate keys, keeping the first; the environment the kernel hands a process keeps every copy (`ps -E` on macOS, /proc/self/environ on Linux), so a program that hands on an environment removes stale copies itself (Go 1.27.4, measured 2026-12-15).

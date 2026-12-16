@@ -11,7 +11,6 @@
 package release
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"debug/buildinfo"
@@ -20,14 +19,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"github.com/mingosx/mingos/install/internal/layout"
+	"github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/program"
 )
 
 // SumsName is the file of the fingerprints.
-const SumsName = "SHA256SUMS"
+const SumsName = contract.SumsName
 
 // Program is one of the two programs a release holds.
 type Program struct {
@@ -87,36 +85,17 @@ func Take(dir string, want Want) (Release, error) {
 	return r, nil
 }
 
-// readSums reads SHA256SUMS: one "<hex> <mode><name>" line per file, the
-// mode a space (text) or * (binary). Every line must have that form.
+// readSums reads SHA256SUMS in the release format's way (contract.ParseSums):
+// every line must have its form.
 func readSums(dir string) (map[string]string, error) {
 	p := filepath.Join(dir, SumsName)
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return nil, sumsUnread(dir, p, err)
 	}
-	sums := map[string]string{}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for n := 1; sc.Scan(); n++ {
-		line := sc.Text()
-		if line == "" {
-			continue
-		}
-		sum, rest, ok := strings.Cut(line, " ")
-		if !ok || len(sum) != sha256.Size*2 || len(rest) < 2 || (rest[0] != ' ' && rest[0] != '*') {
-			return nil, damaged(dir, "%s line %d is not \"<sha256> <name>\": %q", SumsName, n, line)
-		}
-		if _, err := hex.DecodeString(sum); err != nil {
-			return nil, damaged(dir, "%s line %d: %q is not a hex SHA-256", SumsName, n, sum)
-		}
-		name := rest[1:]
-		if _, twice := sums[name]; twice {
-			return nil, damaged(dir, "%s names %s twice", SumsName, name)
-		}
-		sums[name] = strings.ToLower(sum)
-	}
-	if err := sc.Err(); err != nil {
-		return nil, damaged(dir, "%s: %v", SumsName, err)
+	sums, err := contract.ParseSums(data)
+	if err != nil {
+		return nil, damaged(dir, "%v", err)
 	}
 	return sums, nil
 }
@@ -142,7 +121,7 @@ func sumsUnread(dir, p string, err error) error {
 // nor line is not in this release; one without the other, or whose bytes
 // do not give its line's fingerprint, is damaged.
 func take(dir string, want Want, prog Program, sums map[string]string) (File, error) {
-	name := layout.ReleaseName(prog.Name, want.GOOS, want.GOARCH)
+	name := contract.FileName(prog.Name, want.GOOS, want.GOARCH)
 	p := filepath.Join(dir, name)
 	data, err := os.ReadFile(p)
 	line, listed := sums[name]

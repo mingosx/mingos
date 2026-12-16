@@ -5,26 +5,21 @@
 package program
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"runtime/debug"
 
+	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 )
 
 // Name is the installer's program name: the "program" of every output and
 // the start of its file name in a release directory.
-const Name = "mingos-install"
+const Name = format.InstallerName
 
 // Identity is what every output of the installer says about the installer
-// itself; --version prints it alone.
-type Identity struct {
-	Program  string `json:"program"` // always Name
-	Version  string `json:"version"`
-	Commit   string `json:"commit"`   // the commit it was built from; "" when the build recorded none
-	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
-}
+// itself; --version prints it alone. Other programs read it, so its one
+// definition is the published one (install/contract).
+type Identity = format.Identity
 
 // NewIdentity is the installer's identity: its version constant and what
 // the build recorded about its source.
@@ -43,18 +38,6 @@ func NewIdentity(version string, info *debug.BuildInfo) Identity {
 		}
 	}
 	return id
-}
-
-// DecodeIdentity reads an installer's --version output: one JSON object.
-func DecodeIdentity(data []byte) (Identity, error) {
-	var id *Identity
-	if err := json.Unmarshal(data, &id); err != nil {
-		return Identity{}, err
-	}
-	if id == nil {
-		return Identity{}, errors.New("the identity is null, not a JSON object")
-	}
-	return *id, nil
 }
 
 // Code is an error code of the installer, the "code" of its error objects.
