@@ -68,6 +68,15 @@ func Environ(get func(string) (string, bool)) []string {
 	return env
 }
 
+// EnvironFor builds the environment of a test process on the system goos
+// (a runtime.GOOS value), whichever system it is computed on: tmp is the
+// temporary directory that process is given — the system's temporary-
+// directory variables point at it — and get reads the starter's
+// environment.
+func EnvironFor(goos, tmp string, get func(string) (string, bool)) []string {
+	return nil
+}
+
 // Seal rebuilds the process environment from the whitelist (so HOME can no
 // longer be created and variables the host injected are gone) and pins the
 // time zone.
