@@ -511,12 +511,6 @@ func tagObject(tag string) (sha, typ string) {
 // publish makes a draft public: the tag is created at the target when it
 // is not there yet; it becomes the latest unless latest is false.
 func publish(r *Release, latest bool) {
-	if st.Faults.LosePublishReply == "refused" {
-		// The call fails before it takes effect: the release stays a draft.
-		st.Faults.LosePublishReply = ""
-		save()
-		apiError(502, "Bad Gateway", "https://docs.github.com/rest")
-	}
 	advanceMain()
 	if tagCommit(r.Tag) == "" {
 		target := r.Target
@@ -804,6 +798,9 @@ func edit(f flags) int {
 	}
 	if len(f.opts) == 0 || (len(f.opts) == 1 && f.has("repo")) {
 		fail(1, "use flags to specify properties to edit")
+	}
+	if d, set := f.boolOpt("draft"); set && !d && r.Draft {
+		refusedBeforeEffect()
 	}
 	if v, _ := f.boolOpt("verify-tag"); v && f.get("tag") != "" && tagCommit(f.get("tag")) == "" {
 		fail(1, "tag %s doesn't exist in the repo %s, aborting due to --verify-tag flag", f.get("tag"), st.Repo)
@@ -1310,7 +1307,21 @@ func apiCreate(params map[string]any) int {
 	return 0
 }
 
+// refusedBeforeEffect fires the lose_publish_reply "refused" fault: the
+// call that would make a release public fails before it changes anything.
+func refusedBeforeEffect() {
+	if st.Faults.LosePublishReply != "refused" {
+		return
+	}
+	st.Faults.LosePublishReply = ""
+	save()
+	apiError(502, "Bad Gateway", "https://docs.github.com/rest")
+}
+
 func apiUpdate(r *Release, params map[string]any) int {
+	if d, ok := params["draft"].(bool); ok && !d && r.Draft {
+		refusedBeforeEffect()
+	}
 	if v, ok := strParam(params, "tag_name"); ok {
 		r.Tag = v
 	} else if r.Draft {

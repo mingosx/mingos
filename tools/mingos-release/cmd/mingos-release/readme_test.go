@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -314,10 +315,12 @@ func sampleReadme(curlFlags string) string {
 // run installs the reference release of head from the local releases page
 // and leaves a root answering head's commit; against a page whose installer
 // SHA256SUMS does not vouch for, the same run fails without starting it;
-// the same README without curl's -L (redirects not followed) fails.
+// the same README without curl's -L (redirects not followed) fails; the
+// judgement on tampered runs (refusedTampered) speaks on each of its three
+// conditions alone.
 //
 //mingos:tier 2
-func TestHarnessReadmeOracleAcceptsARightReadmeAndRefusesOneThatIgnoresRedirects(t *testing.T) {
+func TestHarnessReadmeOracleJudgesRightAndWrongReadmes(t *testing.T) {
 	setup(t)
 	plat := runtime.GOOS + "_" + runtime.GOARCH
 	runs, all := readmeRuns(sampleReadme("-fsSLO"), plat)
@@ -360,7 +363,22 @@ func TestHarnessReadmeOracleAcceptsARightReadmeAndRefusesOneThatIgnoresRedirects
 	if p := refusedTampered("the right sample", nil, err, marker, home); len(p) != 0 {
 		t.Errorf("the right sample against a tampered installer is judged wrong: %q", p)
 	}
-	if p := refusedTampered("a lax run", nil, nil, filepath.Join(w.root, "no-marker-here"), filepath.Join(w.root, "no-home-here")); len(p) == 0 {
-		t.Errorf("refusedTampered lets a run that ended 0 against a tampered installer pass")
+	// Each of refusedTampered's three conditions alone makes it speak.
+	ranMarker := filepath.Join(w.root, "judge-ran")
+	w.write(ranMarker, "")
+	installedHome := filepath.Join(w.root, "judge-home")
+	w.write(filepath.Join(installedHome, ".local", "bin", "mingos"), "")
+	failed := errors.New("exit status 101")
+	for name, args := range map[string]struct {
+		err          error
+		marker, home string
+	}{
+		"ended 0":          {nil, filepath.Join(w.root, "none"), filepath.Join(w.root, "none")},
+		"ran it":           {failed, ranMarker, filepath.Join(w.root, "none")},
+		"installed a root": {failed, filepath.Join(w.root, "none"), installedHome},
+	} {
+		if p := refusedTampered(name, nil, args.err, args.marker, args.home); len(p) != 1 {
+			t.Errorf("refusedTampered on a run that only %s says %q; want exactly that", name, p)
+		}
 	}
 }
