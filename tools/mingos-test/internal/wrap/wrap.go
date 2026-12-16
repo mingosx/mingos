@@ -1,7 +1,8 @@
 // Package wrap is the -exec layer: go test starts it in place of each test
 // program, in the package's source directory. It starts the test program
-// with only the sealed environment (testseal.Environ), its own temporary
-// directory and stdin on the null device, in a process group of its own;
+// with only the sealed environment of its system (testseal.EnvironFor), its
+// own temporary directory and stdin on the null device, in a process group
+// of its own;
 // it times the program against the package's limit and at the limit kills
 // the whole group; and it always collects the group when the program ends.
 //
@@ -32,7 +33,7 @@ const EnvConfig = "MINGOS_TEST_EXEC_CONFIG"
 // Config is what every wrapper of one run reads.
 type Config struct {
 	Records  string             `json:"records"`  // directory for the wrappers' records
-	Tmp      string             `json:"tmp"`      // parent of each test program's TMPDIR
+	Tmp      string             `json:"tmp"`      // parent of each test program's temporary directory
 	Packages map[string]Package `json:"packages"` // by the real path of the package directory
 }
 
