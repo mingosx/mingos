@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/mingosx/mingos/root/contract"
@@ -21,12 +22,26 @@ func TestMain(m *testing.M) { testseal.Main(m) }
 type dir struct {
 	t    *testing.T
 	path string
-	prog string // an absolute program path; the registry never touches it
+	bin  string // where the programs the manifests name would be; the registry never touches them
 }
+
+// program is an absolute path a good manifest may name on this system: on
+// Windows a program is an .exe (contract: program_not_exe), so the samples
+// carry it there (first run on the hosted Windows machine: without it every
+// good sample was set aside as program_not_exe). What each test checks is
+// unchanged.
+func program(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, name)
+}
+
+func (d *dir) prog(name string) string { return program(d.bin, name) }
 
 func newDir(t *testing.T) *dir {
 	base := t.TempDir()
-	d := &dir{t: t, path: filepath.Join(base, "components"), prog: filepath.Join(base, "bin", "comp")}
+	d := &dir{t: t, path: filepath.Join(base, "components"), bin: filepath.Join(base, "bin")}
 	if err := os.MkdirAll(d.path, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -87,13 +102,13 @@ func sameWords(got, want []registry.Word) bool {
 // word; nothing set aside, no conflict.
 func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 	d := newDir(t)
-	d.manifest("alpha", d.prog+"a", "x", "y")
-	d.manifest("beta", d.prog+"b", "z")
+	d.manifest("alpha", d.prog("compa"), "x", "y")
+	d.manifest("beta", d.prog("compb"), "z")
 	r := d.load()
 	want := []registry.Word{
-		{Name: "x", Description: "x of alpha", Component: "alpha", Program: d.prog + "a"},
-		{Name: "y", Description: "y of alpha", Component: "alpha", Program: d.prog + "a"},
-		{Name: "z", Description: "z of beta", Component: "beta", Program: d.prog + "b"},
+		{Name: "x", Description: "x of alpha", Component: "alpha", Program: d.prog("compa")},
+		{Name: "y", Description: "y of alpha", Component: "alpha", Program: d.prog("compa")},
+		{Name: "z", Description: "z of beta", Component: "beta", Program: d.prog("compb")},
 	}
 	if !sameWords(r.Words, want) {
 		t.Errorf("Words = %+v\nwant %+v", r.Words, want)
@@ -136,16 +151,16 @@ func TestMissingOrEmptyDirectoryHoldsNoComponentsButAnUnreadableOneIsAnError(t *
 // code; the good manifest's word still there.
 func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
 	d := newDir(t)
-	d.manifest("good", d.prog, "ok")
+	d.manifest("good", d.prog("comp"), "ok")
 	good := fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": %q, "words": [{"name": "half", "description": "h"}]}`,
-		contract.FormatVersion, contract.FormatVersion, d.prog)
+		contract.FormatVersion, contract.FormatVersion, d.prog("comp"))
 	d.write("cut.json", good[:len(good)/2])
 	d.write("newer.json", fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": %q, "words": []}`,
-		contract.FormatVersion+1, contract.FormatVersion+1, d.prog))
+		contract.FormatVersion+1, contract.FormatVersion+1, d.prog("comp")))
 	d.manifest("relative", "bin/comp", "rel")
-	d.manifest("badword", d.prog, "Bad")
+	d.manifest("badword", d.prog("comp"), "Bad")
 	// Plan 第 1 样「词与组件名的字符集」: the component's name is the file name.
-	d.manifest("My-Comp", d.prog, "fine")
+	d.manifest("My-Comp", d.prog("comp"), "fine")
 	d.write("README.txt", "not a manifest, ignored")
 	// A manifest that cannot be read at all (here a directory with the
 	// name of one) is set aside like the others, not a reason to give up
@@ -184,8 +199,8 @@ func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
 // not forwardable; the other component's other word still is.
 func TestAWordTwoComponentsClaimIsAConflictAndTheRestStillWorks(t *testing.T) {
 	d := newDir(t)
-	d.manifest("beta", d.prog+"b", "dup")
-	d.manifest("alpha", d.prog+"a", "dup", "solo")
+	d.manifest("beta", d.prog("compb"), "dup")
+	d.manifest("alpha", d.prog("compa"), "dup", "solo")
 	r := d.load()
 	if len(r.Conflicts) != 1 || r.Conflicts[0].Word != "dup" || !reflect.DeepEqual(r.Conflicts[0].Components, []string{"alpha", "beta"}) {
 		t.Errorf("Conflicts = %+v; want one: dup, claimed by alpha and beta", r.Conflicts)
@@ -206,7 +221,7 @@ func TestLinkedManifestsAreReadAndADeadLinkIsSetAside(t *testing.T) {
 	elsewhere := t.TempDir()
 	if err := os.WriteFile(filepath.Join(elsewhere, "real.json"), []byte(fmt.Sprintf(
 		`{"min_reader_version": %d, "min_writer_version": %d, "program": %q, "words": [{"name": "linked", "description": "l"}]}`,
-		contract.FormatVersion, contract.FormatVersion, d.prog)), 0o644); err != nil {
+		contract.FormatVersion, contract.FormatVersion, d.prog("comp"))), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(elsewhere, "real.json"), filepath.Join(d.path, "linked.json")); err != nil {
@@ -228,7 +243,7 @@ func TestLinkedManifestsAreReadAndADeadLinkIsSetAside(t *testing.T) {
 // Oracle: a manifest whose program does not exist loads like any other.
 func TestAMissingProgramDoesNotBreakItsManifest(t *testing.T) {
 	d := newDir(t)
-	d.manifest("ghost", filepath.Join(t.TempDir(), "no", "such", "program"), "boo")
+	d.manifest("ghost", program(filepath.Join(t.TempDir(), "no", "such"), "program"), "boo")
 	r := d.load()
 	if len(r.Broken) != 0 || len(r.Words) != 1 || r.Words[0].Name != "boo" {
 		t.Errorf("Load = %+v; want the word boo and nothing broken", r)
