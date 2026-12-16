@@ -24,11 +24,14 @@ const releasesURL = "https://github.com/mingosx/mingos/releases/"
 // readmeRuns cuts README's shell steps for installing without the plugin
 // out of its fenced code blocks (info string sh, bash, shell or zsh). A run
 // belongs to one "## " section: it starts at the section's first shell
-// block (preparation such as mkdir and cd included), must reach a block
+// block (preparation such as mkdir and cd included), goes through a block
 // that downloads from the releases page, and ends at the first block from
-// there that starts the installer with `install --from`. Runs that name a
-// platform of the release other than this machine's are left out (README
-// may give one per system); a run naming none picks the platform itself.
+// there that starts the installer with `install --from`. Blocks written
+// for another system — naming a platform of the release other than this
+// machine's, and not this machine's — are left out of this machine's run
+// (README may give a block per system); a block naming none, or this one,
+// is kept. A run left without its download or install block is another
+// system's: counted in all, not returned.
 func readmeRuns(readme, plat string) (runs [][]string, all int) {
 	type block struct {
 		text    string // "" for a block of another kind
@@ -65,32 +68,46 @@ func readmeRuns(readme, plat string) (runs [][]string, all int) {
 		cur.WriteString(line + "\n")
 	}
 	others := []string{"darwin_arm64", "linux_amd64", "linux_arm64", "windows_amd64"}
+	elsewhere := func(text string) bool {
+		if strings.Contains(text, plat) {
+			return false
+		}
+		for _, o := range others {
+			if strings.Contains(text, o) {
+				return true
+			}
+		}
+		return false
+	}
 	for i := 0; i < len(blocks); i++ {
 		if !strings.Contains(blocks[i].text, releasesURL) {
 			continue
+		}
+		all++
+		if elsewhere(blocks[i].text) {
+			continue // another system's download block: its run is not this machine's
 		}
 		start := i
 		for start > 0 && blocks[start-1].section == blocks[i].section {
 			start--
 		}
 		var run []string
-		for j := start; j < len(blocks); j++ {
-			if blocks[j].text == "" {
+		downloads, installs := false, false
+		for j := start; j < len(blocks) && blocks[j].section == blocks[i].section; j++ {
+			if blocks[j].text == "" || elsewhere(blocks[j].text) {
 				continue
 			}
 			run = append(run, blocks[j].text)
-			if j >= i && strings.Contains(blocks[j].text, "install --from") {
-				i = j
+			downloads = downloads || strings.Contains(blocks[j].text, releasesURL)
+			if downloads && strings.Contains(blocks[j].text, "install --from") {
+				installs = true
+				if j > i {
+					i = j
+				}
 				break
 			}
 		}
-		all++
-		text := strings.Join(run, "\n")
-		named := false
-		for _, o := range others {
-			named = named || strings.Contains(text, o)
-		}
-		if strings.Contains(text, plat) || !named {
+		if downloads && installs {
 			runs = append(runs, run)
 		}
 	}
@@ -100,7 +117,8 @@ func readmeRuns(readme, plat string) (runs [][]string, all int) {
 // releasePage stands for GitHub's release download paths: like GitHub,
 // releases/download/<tag>/<name> answers 302 to where the file lies, and
 // releases/latest/download/<name> answers 302 to the tag's path; a client
-// that does not follow redirects gets no file.
+// that does not follow redirects gets no file, and a tag other than the
+// release's (v plus the version constant) gets 404.
 type releasePage struct {
 	mu    sync.Mutex
 	files map[string][]byte
@@ -114,7 +132,7 @@ func (p *releasePage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(parts) == 3 && parts[0] == "latest" && parts[1] == "download":
 		http.Redirect(w, r, "/download/"+p.tag+"/"+parts[2], http.StatusFound)
-	case len(parts) == 3 && parts[0] == "download":
+	case len(parts) == 3 && parts[0] == "download" && parts[1] == p.tag:
 		http.Redirect(w, r, "/objects/"+parts[2], http.StatusFound)
 	case len(parts) == 2 && parts[0] == "objects" && p.files[parts[1]] != nil:
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -174,8 +192,9 @@ func runSteps(t *testing.T, w *world, dir string, run []string, pageURL string) 
 // downloads come from a local server standing for the releases page —
 // README's https://github.com/mingosx/mingos/releases/ rewritten to its
 // http://127.0.0.1 address; it answers with 302 redirects as GitHub does
-// and serves the tool's build of head, SHA256SUMS listing all eight
-// programs as the real release does. The network is closed to anything
+// and serves the harness's own build of head (this test does not depend on
+// the tool), SHA256SUMS listing all eight programs as the real release
+// does, only under v0.1.0 (a README naming another tag gets 404). The network is closed to anything
 // else (every proxy variable points at a closed local port), HOME is a
 // fresh fake home, PATH /usr/bin:/bin, the working directory empty. Each
 // run ends 0 and leaves the root at <home>/.local/bin/mingos answering
@@ -195,8 +214,7 @@ func TestReadmeInstallStepsInstallTheReleaseAsWritten(t *testing.T) {
 		t.Fatalf("README holds no shell steps for %s that download from %s and end with the installer's install --from (%d runs found for other systems)", plat, releasesURL, all)
 	}
 	w := newWorld(t, "plain")
-	w.run(w.env(), "build", w.seed.head).ok(t)
-	page := &releasePage{files: dirFiles(t, w.releaseDir()), tag: "v" + w.seed.version}
+	page := &releasePage{files: referenceFiles(t, "plain", w.seed.head), tag: "v" + w.seed.version}
 	srv := httptest.NewServer(page)
 	t.Cleanup(srv.Close)
 
@@ -242,5 +260,58 @@ func TestReadmeInstallStepsInstallTheReleaseAsWritten(t *testing.T) {
 				t.Errorf("README's steps installed from a release that does not check out")
 			}
 		})
+	}
+}
+
+// sampleReadme is a README of the shape the README test must accept: one
+// "## " section, a block per system, each preparing a download directory,
+// downloading three files, checking them, starting the installer. curlFlags
+// lets the control break it.
+func sampleReadme(curlFlags string) string {
+	block := func(plat string) string {
+		return "```sh\nmkdir -p ~/mingos-download && cd ~/mingos-download\n" +
+			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/mingos_" + plat + "\n" +
+			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/mingos-install_" + plat + "\n" +
+			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/SHA256SUMS\n" +
+			"shasum -a 256 -c --ignore-missing SHA256SUMS\n" +
+			"chmod +x mingos-install_" + plat + "\n" +
+			"./mingos-install_" + plat + " install --from \"$PWD\"\n```\n"
+	}
+	return "# mingos\n\n## Install without the plugin\n\n### macOS\n\n" + block("darwin_arm64") +
+		"\n### Linux\n\n" + block("linux_amd64") + "\n" + block("linux_arm64") +
+		"\n## License\n\n```sh\necho not a step\n```\n"
+}
+
+// The README test's own control (测试标准「1.6」: the check must be seen to
+// accept the right thing before its refusals mean anything).
+// Oracle: on a sample README with a block per system in one section,
+// readmeRuns finds exactly one run for this machine, three in all; that
+// run installs the reference release of head from the local releases page
+// and leaves a root answering head's commit; the same README without
+// curl's -L (redirects not followed) fails.
+//
+//mingos:tier 2
+func TestHarnessReadmeOracleAcceptsARightReadmeAndRefusesOneThatIgnoresRedirects(t *testing.T) {
+	setup(t)
+	plat := runtime.GOOS + "_" + runtime.GOARCH
+	runs, all := readmeRuns(sampleReadme("-fsSLO"), plat)
+	if len(runs) != 1 || all != 3 {
+		t.Fatalf("readmeRuns found %d runs for %s, %d in all; want 1 and 3", len(runs), plat, all)
+	}
+	w := newWorld(t, "plain")
+	page := &releasePage{files: referenceFiles(t, "plain", w.seed.head), tag: "v" + w.seed.version}
+	srv := httptest.NewServer(page)
+	t.Cleanup(srv.Close)
+	out, err, home := runSteps(t, w, filepath.Join(w.root, "sample-good"), runs[0], srv.URL)
+	if err != nil {
+		t.Fatalf("the right sample's steps failed: %v\n%s", err, out)
+	}
+	v, err := exec.Command(filepath.Join(home, ".local", "bin", "mingos"), "--version").Output()
+	if err != nil || !strings.Contains(string(v), w.seed.head) {
+		t.Errorf("after the right sample's steps the root says %s (%v); want commit %s", v, err, w.seed.head)
+	}
+	bad, _ := readmeRuns(sampleReadme("-fsSO"), plat)
+	if _, err, _ := runSteps(t, w, filepath.Join(w.root, "sample-bad"), bad[0], srv.URL); err == nil {
+		t.Errorf("a README whose curl does not follow redirects passed")
 	}
 }

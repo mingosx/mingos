@@ -33,7 +33,8 @@
 //   - Latest: a release made public becomes the latest unless the call
 //     says otherwise (--latest=false, make_latest "false"), as GitHub's
 //     make_latest "Defaults to true for newly published releases"; a draft
-//     is never latest.
+//     or a prerelease is never latest ("Drafts and prereleases cannot be set
+//     as latest").
 //   - Every release command needs -R/--repo or GH_REPO (the tool runs in a
 //     checkout whose remote is not GitHub, so gh cannot infer it).
 //   - gh release delete <tag> [-y] [--cleanup-tag]; gh release delete-asset
@@ -63,7 +64,10 @@
 //     stores bytes with the last one changed; null_digest [names] — the
 //     next upload of each name is stored whole but reported with a null
 //     digest (the OpenAPI schema allows it; whether a fresh draft asset
-//     ever has one is not known). Each fault fires once per name.
+//     ever has one is not known); advance_main — right after the first
+//     release is created, another commit lands on the remote's main, as when
+//     another session pushes while a publish runs. Each fault fires once
+//     (per name).
 //   - Uploads run one at a time, in the order given; the real gh runs five
 //     at once and retries a 5xx itself. Of several drafts with one tag
 //     name, view finds the first made; the real gh's pick is undefined.
@@ -123,6 +127,7 @@ type Faults struct {
 	FailUploadAfter *int     `json:"fail_upload_after,omitempty"`
 	Corrupt         []string `json:"corrupt,omitempty"`
 	NullDigest      []string `json:"null_digest,omitempty"`
+	AdvanceMain     bool     `json:"advance_main,omitempty"`
 }
 
 type State struct {
@@ -546,6 +551,7 @@ func create(f flags) int {
 		r.Name = tag
 	}
 	st.Releases = append(st.Releases, r)
+	advanceMain()
 	save()
 	for _, p := range files {
 		if err := putAsset(r, p); err != nil {
@@ -571,7 +577,30 @@ func markLatest(r *Release, latest bool) {
 			o.Latest = false
 		}
 	}
-	r.Latest = latest && !r.Draft
+	r.Latest = latest && !r.Draft && !r.Prerelease
+}
+
+// advanceMain fires the advance_main fault: a new commit, holding the same
+// tree, on top of the remote's main.
+func advanceMain() {
+	if !st.Faults.AdvanceMain {
+		return
+	}
+	st.Faults.AdvanceMain = false
+	head, err := git("rev-parse", "refs/heads/main")
+	if err != nil {
+		fail(1, "fakegh: advance_main: %v", err)
+	}
+	cmd := exec.Command(realGit, "--git-dir", remote, "commit-tree", head+"^{tree}", "-p", head, "-m", "pushed by another session meanwhile")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "HOME=" + stateDir,
+		"GIT_AUTHOR_NAME=other", "GIT_AUTHOR_EMAIL=other@example.invalid", "GIT_COMMITTER_NAME=other", "GIT_COMMITTER_EMAIL=other@example.invalid"}
+	out, err := cmd.Output()
+	if err != nil {
+		fail(1, "fakegh: advance_main: %v", err)
+	}
+	if _, err := git("update-ref", "refs/heads/main", strings.TrimSpace(string(out))); err != nil {
+		fail(1, "fakegh: advance_main: %v", err)
+	}
 }
 
 func removeRelease(r *Release) {
@@ -1168,6 +1197,7 @@ func apiCreate(params map[string]any) int {
 	r.Untagged = fmt.Sprintf("untagged-%x", sha256.Sum256([]byte(fmt.Sprint(r.ID))))[:29]
 	r.Draft = true
 	st.Releases = append(st.Releases, r)
+	advanceMain()
 	if !d {
 		l, _ := strParam(params, "make_latest")
 		publish(r, l != "false")

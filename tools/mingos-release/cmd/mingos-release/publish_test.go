@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -92,9 +93,9 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 			for _, mode := range []string{"--dry-run", "--yes"} {
 				obj := w.run(env, "publish", commit, mode).errorObject(t, r.code)
 				if r.code == "main_out_of_sync" {
-					d := field[map[string]string](t, obj, "details")
-					if d["local"] != local || d["remote"] != remote {
-						t.Errorf("%s: details local %q, remote %q; want local %s, remote %s", mode, d["local"], d["remote"], local, remote)
+					d := field[map[string]json.RawMessage](t, obj, "details")
+					if l, r := str(t, d, "local"), str(t, d, "remote"); l != local || r != remote {
+						t.Errorf("%s: details local %q, remote %q; want local %s, remote %s", mode, l, r, local, remote)
 					}
 				}
 			}
@@ -181,6 +182,27 @@ func checkNotes(t *testing.T, notes, tag, commit string) {
 		if strings.Contains(strings.ToLower(notes), word) {
 			t.Errorf("the notes hold a word of the list (%s):\n%s", word, notes)
 		}
+	}
+}
+
+// checkPage holds what a release shows on the public page besides its
+// notes to the same rule: the title holds neither "@" nor a word of the
+// list (head's message says "@quillfeather"; a title made from it is
+// caught); it is not a prerelease (GitHub never makes a prerelease the
+// latest, so releases/latest/download would not reach it — 怎么做「全对才公开并标成
+// 最新」).
+func checkPage(t *testing.T, r *ghRelease) {
+	t.Helper()
+	if strings.Contains(r.Name, "@") {
+		t.Errorf("the release's title holds an @: %q", r.Name)
+	}
+	for _, word := range []string{"quillfeather", "zorbwick"} {
+		if strings.Contains(strings.ToLower(r.Name), word) {
+			t.Errorf("the release's title holds a word of the list (%s): %q", word, r.Name)
+		}
+	}
+	if r.Prerelease {
+		t.Errorf("the release is a prerelease, which GitHub never makes the latest")
 	}
 }
 
@@ -353,6 +375,7 @@ func TestPublishCreatesADraftUploadsChecksThenPublishes(t *testing.T) {
 		t.Errorf("the release's notes\n%s\nare not the dry run's\n%s", r.Body, notes)
 	}
 	checkNotes(t, r.Body, "v0.1.0", w.seed.head)
+	checkPage(t, r)
 
 	after := w.remoteRefs()
 	if after["refs/tags/v0.1.0"] != w.seed.head {
@@ -377,14 +400,15 @@ func (w *world) storedAsset(r *ghRelease, name string) []byte {
 }
 
 // Intent 测什么「产物里出现词表里的词（假词表）→ 拒绝发布」.
-// Oracle: variant word's Windows installer keeps zORBwick; publish (every
+// Oracle: every program of variant tainted keeps what no product may hold
+// (zORBwick among them); publish (every
 // premise holding, the verdict passing) is refused with forbidden_content
 // by --dry-run and by --yes, and gh receives no write call. Its control
 // is the premise table's last row.
 //
 //mingos:tier 2
 func TestPublishRefusesProductsHoldingAListedWord(t *testing.T) {
-	w := newWorld(t, "word")
+	w := newWorld(t, "tainted")
 	w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, "forbidden_content")
 	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "forbidden_content")
 	w.noWrites()
@@ -432,6 +456,7 @@ func (w *world) converged(variant, tag, commit string) {
 		}
 	}
 	checkNotes(w.t, r.Body, tag, commit)
+	checkPage(w.t, r)
 	if c := w.remoteRefs()["refs/tags/"+tag]; c != commit {
 		w.t.Errorf("the remote's tag %s names %q; want %s", tag, c, commit)
 	}
@@ -534,8 +559,9 @@ func TestPublishStopsAtTheDraftWhenAnUploadFailsAndRerunsCheckAndFinishWhatIsMis
 			continue
 		}
 		for _, a := range c.Args {
-			if isAsset(a) && slices.Contains(right, filepath.Base(a)) {
-				t.Errorf("a rerun uploaded %s again, which the draft already held right: %q", filepath.Base(a), c.Args)
+			name := filepath.Base(strings.SplitN(a, "#", 2)[0])
+			if isAsset(a) && slices.Contains(right, name) {
+				t.Errorf("a rerun uploaded %s again, which the draft already held right: %q", name, c.Args)
 			}
 		}
 	}
@@ -549,8 +575,10 @@ func TestPublishStopsAtTheDraftWhenAnUploadFailsAndRerunsCheckAndFinishWhatIsMis
 // three of base's programs and base's notes; publish --yes of head either
 // publishes head — one release for v0.1.0, converged on head: the tag on
 // head, the programs head's, the notes naming head — or is refused with
-// stale_draft, nothing made public and no tag in the remote. Any other
-// end is red.
+// stale_draft, nothing made public and no tag in the remote; in the second
+// case the dry run run first reports stale_draft too (what he nods to
+// tells the truth), in the first it lists the release. Any other end is
+// red.
 //
 //mingos:tier 2
 func TestPublishDoesNotTakeOverADraftOfAnotherCommit(t *testing.T) {
@@ -561,12 +589,46 @@ func TestPublishDoesNotTakeOverADraftOfAnotherCommit(t *testing.T) {
 		"mingos_linux_amd64":          old["mingos_linux_amd64"],
 		"mingos-install_darwin_arm64": old["mingos-install_darwin_arm64"],
 	})
+	dry := w.run(w.env(), "publish", w.seed.head, "--dry-run")
 	start := len(w.calls())
 	r := w.run(w.env(), "publish", w.seed.head, "--yes")
 	w.noUnsupported(w.calls())
 	if r.code != 0 {
 		r.errorObject(t, "stale_draft")
+		dry.errorObject(t, "stale_draft")
 		w.stoppedAtDraft("v0.1.0", w.calls()[start:])
+		return
+	}
+	dry.ok(t)
+	r.ok(t)
+	w.converged("plain", "v0.1.0", w.seed.head)
+}
+
+// Intent 他要什么「只发『本地主干等于远端主干、判决过』的那个提交」「推一个标签是对外的——发出去就可能被人下载……删掉
+// 也收不干净」: between the check of main and the moment the release is
+// made public (eight builds, a verdict, the uploads), another session may
+// push to main; the tag GitHub creates on publishing follows the release's
+// target, the default branch when none is named.
+// Oracle: the fake GitHub moves the remote's main one commit on right after
+// the release is created; publish --yes of head either publishes with the
+// tag on head (converged on head) or is refused with main_out_of_sync,
+// nothing public and no tag. Any other end — above all the tag on the
+// moved main — is red.
+//
+//mingos:tier 2
+func TestPublishTagsTheNamedCommitEvenIfMainMovesMeanwhile(t *testing.T) {
+	w := newWorld(t, "plain")
+	s := w.gh()
+	s.Faults.AdvanceMain = true
+	w.saveGH(s)
+	r := w.run(w.env(), "publish", w.seed.head, "--yes")
+	w.noUnsupported(w.calls())
+	if moved := w.remoteRefs()["refs/heads/main"]; moved == w.seed.head {
+		t.Fatalf("the remote's main did not move: the fault did not fire (no release was created)")
+	}
+	if r.code != 0 {
+		r.errorObject(t, "main_out_of_sync")
+		w.stoppedAtDraft("v0.1.0", w.calls())
 		return
 	}
 	r.ok(t)

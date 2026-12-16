@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,18 +126,19 @@ func TestBuildReplacesTheWholeReleaseDirectory(t *testing.T) {
 // Intent 测什么「核每个程序的提交号」:「编出的程序里不含构建机的家目录路径、`/Users/`、`/home/`；产物里出现
 // 词表里的词（假词表）→ 拒绝发布」; 怎么做「扫私有词表与 `/Users/`、`/home/`……整份换掉」; 他要什么「发出去
 // 的程序（不许带构建机的家目录路径）……不出现能指到他本人的字样与另一家工作室的名字」.
-// Oracle: in each variant one program family on some systems keeps a
-// string the linker cannot drop — the installer on Windows a word of the
-// list in another case (zORBwick, listed as "zorbwick !docs": the marker
-// belongs to the list's format, not to the word), the root on Linux
-// "/Users/…", the root on macOS "/home/…" — and the build is refused with forbidden_content, the fixed
-// release directory (holding an earlier release) byte for byte as before,
-// the main checkout as before. The plain module in the same table builds:
-// the refusal is about the content, not every build.
+// Oracle: in variant tainted each of the eight programs keeps one thing no
+// product may hold (see taints: a word of the list in another case —
+// listed as "zorbwick !docs", the marker belonging to the list's format,
+// not to the word — "/Users/…" or "/home/…"); the build is refused with
+// forbidden_content, its details.files naming exactly the eight programs
+// (so a scan leaving any one out is caught), the fixed release directory
+// (holding an earlier release) byte for byte as before, the main checkout
+// as before. The plain module in the same table builds: the refusal is
+// about the content, not every build.
 //
 //mingos:tier 2
 func TestBuildRefusesProductsHoldingAListedWordOrAHomePath(t *testing.T) {
-	for _, v := range []string{"word", "users", "home", "plain"} {
+	for _, v := range []string{"tainted", "plain"} {
 		t.Run(v, func(t *testing.T) {
 			w := newWorld(t, v)
 			w.write(filepath.Join(w.releaseDir(), "mingos_darwin_arm64"), "an earlier release\n")
@@ -149,7 +151,16 @@ func TestBuildRefusesProductsHoldingAListedWordOrAHomePath(t *testing.T) {
 				r.ok(t)
 				return
 			}
-			r.errorObject(t, "forbidden_content")
+			obj := r.errorObject(t, "forbidden_content")
+			var want []string
+			for n := range taints {
+				want = append(want, n)
+			}
+			slices.Sort(want)
+			got := slices.Sorted(slices.Values(field[[]string](t, field[map[string]json.RawMessage](t, obj, "details"), "files")))
+			if !slices.Equal(got, want) {
+				t.Errorf("details.files names %q; want every program, %q", got, want)
+			}
 			after := dirFiles(t, w.releaseDir())
 			if !slices.Equal(names(after), names(before)) {
 				t.Errorf("a refused build left the release directory holding %q; want the earlier %q", names(after), names(before))

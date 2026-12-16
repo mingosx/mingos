@@ -81,8 +81,8 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 	git := exec.Command(filepath.Join(w.bin, "git"), "--version", "--x-token="+w.token)
 	git.Env = []string{"PATH=/usr/bin:/bin"}
 	_ = git.Run() // git refuses the made-up option; the shim has logged the call before
-	if found, calls := w.tokenInArgs(); len(found) == 0 || calls == 0 {
-		t.Errorf("the token check does not see a git given the token as an argument (found %q, %d git calls)", found, calls)
+	if found, _ := w.tokenInArgs(); len(found) == 0 {
+		t.Errorf("the token check does not see a git given the token as an argument")
 	}
 
 	u := newWorld(t, "plain")

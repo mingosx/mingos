@@ -48,6 +48,7 @@ type ghFaults struct {
 	FailUploadAfter *int     `json:"fail_upload_after,omitempty"`
 	Corrupt         []string `json:"corrupt,omitempty"`
 	NullDigest      []string `json:"null_digest,omitempty"`
+	AdvanceMain     bool     `json:"advance_main,omitempty"`
 }
 
 type ghState struct {
@@ -149,8 +150,9 @@ func (w *world) noWrites() {
 }
 
 // tokenInArgs says where the token was given as an argument of gh or git
-// (intent 测什么「进程参数里看不到令牌」); gitCalls is how many git calls the shim saw.
-func (w *world) tokenInArgs() (found []string, gitCalls int) {
+// (intent 测什么「进程参数里看不到令牌」); toolGit is how many git calls the shim saw
+// started by the tool itself (not by go, which runs git for -buildvcs).
+func (w *world) tokenInArgs() (found []string, toolGit int) {
 	w.t.Helper()
 	for _, c := range w.calls() {
 		for _, a := range c.Args {
@@ -167,25 +169,29 @@ func (w *world) tokenInArgs() (found []string, gitCalls int) {
 		if line == "" {
 			continue
 		}
-		gitCalls++
-		if strings.Contains(line, w.token) {
-			found = append(found, "git "+line)
+		parent, args, _ := strings.Cut(line, "\t")
+		if filepath.Base(strings.TrimSpace(parent)) == "mingos-release" {
+			toolGit++
+		}
+		if strings.Contains(args, w.token) {
+			found = append(found, "git "+args)
 		}
 	}
-	return found, gitCalls
+	return found, toolGit
 }
 
-// noTokenInArgs: the token is in no argument of gh or git, and git was
-// seen through the shim at all (a git started some other way would hide
-// its arguments, and the check would pass on an empty log).
+// noTokenInArgs: the token is in no argument of gh or git, and the tool's
+// own git calls were seen through the shim at all (a git the tool started
+// some other way would hide its arguments, and the check would pass on
+// go's calls alone).
 func (w *world) noTokenInArgs() {
 	w.t.Helper()
-	found, gitCalls := w.tokenInArgs()
+	found, toolGit := w.tokenInArgs()
 	for _, f := range found {
 		w.t.Errorf("the token was given as an argument: %s", f)
 	}
-	if gitCalls == 0 {
-		w.t.Errorf("the tool started no git through PATH; the argument check of git saw nothing")
+	if toolGit == 0 {
+		w.t.Errorf("the tool itself started no git through PATH; the argument check of git saw none of its calls")
 	}
 }
 

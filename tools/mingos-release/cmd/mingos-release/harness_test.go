@@ -28,8 +28,10 @@ package main
 //     call. Its surface and shapes follow gh 2.106.1 (see its own header).
 //     A world's tag lives in the bare repository: fakegh reads tags there and
 //     creates the tag there when a draft is published, as GitHub does.
-//   - git on PATH is a shim that logs its arguments, then runs the real git:
-//     the token must never be an argument of gh or git.
+//   - git on PATH is a shim that logs the name of the process that started
+//     it and its arguments, then runs the real git: the token must never be
+//     an argument of gh or git, and the tool's own git calls (started by
+//     mingos-release, not by go) must go through the shim.
 //   - The word list is the world's own file, in the format of the private
 //     list (repo_test.go: one word per line, case ignored, # comments, a
 //     " !docs" marker after a word): quillfeather, and zorbwick !docs.
@@ -68,7 +70,7 @@ package main
 //     local and remote: the two full shas); not_main_head (the commit named
 //     is not main's head); verdict_failed (the verdict did not pass);
 //     forbidden_content (a product holds a word of the list, /Users/ or
-//     /home/); tag_taken (the tag exists and names another commit);
+//     /home/; details.files names every such product); tag_taken (the tag exists and names another commit);
 //     published_mismatch (the release is public and differs from the
 //     build); publish_incomplete (an upload failed or a server fingerprint
 //     differs or is missing: the release stays a draft; run again);
@@ -349,7 +351,9 @@ func pinned(env []string, dir string) []string {
 	return append(slices.Clone(env), "GIT_DIR="+filepath.Join(dir, ".git"), "GIT_WORK_TREE="+dir)
 }
 
-// The fixture's own test: the real verdict runs it.
+// The fixture's own test: the real verdict runs it. It is of tier 3, which
+// only a verdict (every tier) runs — a plain `go tool mingos-test` (tiers 1
+// and 2) passes even in variant red, so only the verdict tells them apart.
 const fixtureTest = `package mingos_test
 
 import (
@@ -360,6 +364,9 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
+// TestFixture is the fixture's one test.
+//
+//mingos:tier 3
 func TestFixture(t *testing.T) {%s}
 `
 
@@ -378,15 +385,14 @@ type seedOnce struct {
 
 // variants are the module copies the tests use, each made once.
 //   - plain: the module as it is.
-//   - red: the fixture's test fails (the verdict does not pass).
-//   - v020: every "0.1.0" in the non-test Go sources of root/ and install/
-//     — the version constants, wherever they live — reads "0.2.0".
-//   - word, users, home: one program family on some systems carries, in a
-//     string it keeps, what no product may hold, so that a scan leaving out
-//     a program, a family or a system is caught: word — the installer on
-//     Windows only, a word of the list in mixed case (zORBwick, listed with
-//     " !docs"); users — the root on Linux only, "/Users/…"; home — the
-//     root on macOS only, "/home/…".
+//   - red: the fixture's test, of tier 3, fails (the verdict does not pass).
+//   - v020: every "0.1.0" in the non-test Go sources of root/, install/ and
+//     shared/ — the version constants, wherever they live — reads "0.2.0".
+//   - tainted: each of the eight programs keeps, in a string of its own
+//     (a file whose name picks that one system), one thing no product may
+//     hold — a word of the list in mixed case (zORBwick, listed with
+//     " !docs"), "/Users/…" or "/home/…" — so a scan leaving out any program
+//     is caught (see taints).
 var variants = map[string]struct {
 	failing bool
 	edit    func(files map[string][]byte) error
@@ -397,28 +403,37 @@ var variants = map[string]struct {
 	"v020": {version: "0.2.0", edit: func(files map[string][]byte) error {
 		n := 0
 		for p, data := range files {
-			if strings.HasSuffix(p, ".go") && (strings.HasPrefix(p, "root/") || strings.HasPrefix(p, "install/")) && bytes.Contains(data, []byte(`"0.1.0"`)) {
+			if strings.HasSuffix(p, ".go") && (strings.HasPrefix(p, "root/") || strings.HasPrefix(p, "install/") || strings.HasPrefix(p, "shared/")) && bytes.Contains(data, []byte(`"0.1.0"`)) {
 				files[p] = bytes.ReplaceAll(data, []byte(`"0.1.0"`), []byte(`"0.2.0"`))
 				n++
 			}
 		}
 		if n == 0 {
-			return fmt.Errorf(`no Go source of root/ or install/ holds "0.1.0": the fixture no longer finds the version constants`)
+			return fmt.Errorf(`no Go source of root/, install/ or shared/ holds "0.1.0": the fixture no longer finds the version constants`)
 		}
 		return nil
 	}},
-	"word":  {version: "0.1.0", edit: keeps("install/cmd/mingos-install/zz_kept_windows.go", "release made by "+"zORB"+"wick")},
-	"users": {version: "0.1.0", edit: keeps("root/cmd/mingos/zz_kept_linux.go", "/"+"Users/someone/src")},
-	"home":  {version: "0.1.0", edit: keeps("root/cmd/mingos/zz_kept_darwin.go", "/"+"home/someone/src")},
+	"tainted": {version: "0.1.0", edit: func(files map[string][]byte) error {
+		for prog, taint := range taints {
+			pkg, goos, goarch := programPackage(prog)
+			dir := strings.TrimPrefix(pkg, moduleImportPath+"/")
+			files[dir+"/zz_kept_"+goos+"_"+goarch+".go"] = []byte("package main\n\nimport \"os\"\n\nfunc init() {\n\tif len(os.Args) > 999 {\n\t\tprintln(" + fmt.Sprintf("%q", taint) + ")\n\t}\n}\n")
+		}
+		return nil
+	}},
 }
 
-// keeps adds to a main package a file (its name picks the systems) holding
-// a string the linker cannot drop.
-func keeps(file, s string) func(map[string][]byte) error {
-	return func(files map[string][]byte) error {
-		files[file] = []byte("package main\n\nimport \"os\"\n\nfunc init() {\n\tif len(os.Args) > 999 {\n\t\tprintln(" + fmt.Sprintf("%q", s) + ")\n\t}\n}\n")
-		return nil
-	}
+// taints is what each program of variant tainted keeps: every program one
+// thing, each kind in programs of both families and of several systems.
+var taints = map[string]string{
+	"mingos_darwin_arm64":              "release made by " + "zORB" + "wick",
+	"mingos_linux_amd64":               "/" + "Users/someone/src",
+	"mingos_linux_arm64":               "/" + "home/someone/src",
+	"mingos_windows_amd64.exe":         "built by " + "ZorbWick",
+	"mingos-install_darwin_arm64":      "/" + "home/someone/src",
+	"mingos-install_linux_amd64":       "made by " + "zorbWICK",
+	"mingos-install_linux_arm64":       "/" + "Users/someone/src",
+	"mingos-install_windows_amd64.exe": "/" + "home/someone/src",
 }
 
 // seedFor makes (once) the committed copy of a variant.
@@ -692,7 +707,7 @@ func newWorld(t *testing.T, variant string) *world {
 	w.write(w.words, fakeWords)
 	quietGo(t, w.home)
 	w.write(filepath.Join(w.bin, "gh"), "#!/bin/sh\nFAKEGH_STATE='"+w.ghDir+"' FAKEGH_REMOTE='"+w.remote+"' FAKEGH_GIT='"+gitBin()+"' exec '"+shared.fakegh+"' \"$@\"\n")
-	w.write(filepath.Join(w.bin, "git"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '"+w.gitLog+"'\nexec '"+gitBin()+"' \"$@\"\n")
+	w.write(filepath.Join(w.bin, "git"), "#!/bin/sh\nprintf '%s\\t%s\\n' \"$(ps -o comm= -p $PPID)\" \"$*\" >> '"+w.gitLog+"'\nexec '"+gitBin()+"' \"$@\"\n")
 	for _, p := range []string{filepath.Join(w.bin, "gh"), filepath.Join(w.bin, "git")} {
 		if err := os.Chmod(p, 0o755); err != nil {
 			t.Fatal(err)
@@ -899,6 +914,9 @@ func (r result) errorObject(t *testing.T, code string) map[string]json.RawMessag
 	obj := r.one(t)
 	if str(t, obj, "type") != "error" || str(t, obj, "code") != code {
 		t.Fatalf("exit %d with %s; want an error object with code %s", r.code, r.stdout, code)
+	}
+	if p, ok := obj["program"]; !ok || string(p) != `"mingos-release"` {
+		t.Errorf("the error object's program is %s; want mingos-release", p)
 	}
 	if code == "usage" {
 		if r.code != 2 {
