@@ -52,6 +52,9 @@ type Input struct {
 func Run(ctx context.Context, in Input) int {
 	o := output{id: in.Identity, w: in.Stdout, errw: in.Stderr}
 	req, err := Parse(in.Args)
+	if req.Command == CmdPublish {
+		o.run = publish.NewTrace() // an error before the publish proper has written nothing on GitHub
+	}
 	var usage *UsageError
 	switch {
 	case errors.As(err, &usage):
@@ -170,8 +173,9 @@ func without(env []string, names ...string) []string {
 // output writes the tool's one JSON object.
 type output struct {
 	id   Identity
-	w    io.Writer // stdout
-	errw io.Writer // stderr, only for a result that could not be written
+	w    io.Writer      // stdout
+	errw io.Writer      // stderr, only for a result that could not be written
+	run  *publish.Trace // for publish: what an error carries when the publish proper did not attach its own
 }
 
 func (o output) heading() head { return head{Name, o.id.Version} }
@@ -209,7 +213,11 @@ func (o output) fail(ctx context.Context, err error) int {
 	if e.Code == failure.Usage {
 		exit = cli.ExitUsage
 	}
-	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, failure.HintFor(e), e.Details), o.heading(), e.Run})
+	run := e.Run
+	if run == nil && o.run != nil {
+		run = o.run
+	}
+	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, failure.HintFor(e), e.Details), o.heading(), run})
 }
 
 func (o output) emit(readOnly bool, exit int, v any) int {

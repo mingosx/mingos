@@ -49,11 +49,12 @@ type Info struct {
 }
 
 // Table is every code with its meaning and the caller's next step. A
-// meaning says only what the run did and read before it stopped: where it
-// read the release, that reading is in the error's details or, for a
-// publish, its run — every write call the run made on GitHub, and the
-// release as the run last read it. No meaning asserts where a release on
-// GitHub stands.
+// meaning says only what the run did and read before it stopped; where it
+// read the release, that reading is in the error's details. A publish's
+// error carries run, every write call the run made on GitHub. No meaning,
+// and nothing in run, asserts where a release on GitHub stands now: the
+// hint points at the release page, or at running the same publish again,
+// which reads before it writes.
 var Table = []Info{
 	{Usage, "the command line is wrong (exit 2); nothing was run", "--help lists the commands and their options"},
 	{ConfirmationRequired, "publish was given neither --dry-run nor --yes; the run read and wrote nothing",
@@ -80,18 +81,18 @@ var Table = []Info{
 	{ForbiddenContent, "a program holds a word of the list, /Users/, /home/ or the build machine's home (details: files, findings); the run wrote nothing on GitHub and left the fixed release directory as it was",
 		"remove it from the code, commit, then build or publish that commit"},
 	{TagTaken, "the remote's tag names another commit (details: tag, names, as the run read them); the run stopped there, before any call making the release public — run.wrote lists what it wrote on GitHub before (nothing when it read this before any write)",
-		"raise the version constant in a commit of its own, then publish that commit"},
+		"raise the version constant in a commit of its own, then publish that commit; to see the release of the tag, read the release page"},
 	{SeveralDrafts, "the run read several drafts carrying the tag, so which one gh acts on is undefined (details.drafts); it wrote nothing on GitHub",
 		"delete the drafts that are not wanted on the release page, then run again"},
 	{PublishedMismatch, "the run read the release public and different from the build (details: url, differences, read) — read before any write (details.read before_any_write; the run wrote nothing on GitHub), or read back after the run's call making it public (after_the_publishing_call); after either reading it writes nothing more",
 		"look at the release page in details.url; when details.read is after_the_publishing_call and the only difference is the remote's tag, run the same publish again first: on GitHub it only reads on that path, and reports already_published once the tag is there"},
-	{PublishIncomplete, "the run stopped before it read the release back public as built: an upload failed (details.gh), the draft read back before the publishing call differs from what is to be published (details.differences), or the release read back after the publishing call is a draft; run says what it wrote and last read",
-		"run the same publish again: it reads where the release stands, keeps what is right and finishes the rest"},
-	{PublishIndeterminate, "the run made the call that makes the release public, and could not read the release, or its tag, back (details: call, read_back): the run knows nothing of whether it is public",
-		"run the same publish again: it reads where the release stands — already_published if it is public and as built, otherwise it finishes the draft"},
-	{GitFailed, "git failed in the main checkout or reading the remote (details: args, exit, stderr); for publish, run says what the run wrote on GitHub before and last read of the release",
+	{PublishIncomplete, "the run stopped before it read the release back public as built: an upload failed (details.gh), the draft read back before the publishing call differs from what is to be published (details.differences), or the release read back after the publishing call is a draft (details.url); run.wrote lists what it wrote",
+		"run the same publish again: it reads where the release stands first, keeps what is right and finishes the rest"},
+	{PublishIndeterminate, "the run made the call that makes the release public and could not read the outcome back whole (details: call, read_back, unread): with unread release, the release could not be read and the run knows nothing of whether it is public; with unread tag, the run read the release public and as built (details.url) and could not read the remote's tag",
+		"look at the release page, or run the same publish again: it reads first — already_published when the release is public, as built and its tag on the commit; published_mismatch when it is public and differs or its tag is not there yet; otherwise it finishes the draft"},
+	{GitFailed, "git failed in the main checkout or reading the remote (details: args, exit, stderr); for publish, run.wrote lists what the run wrote on GitHub before",
 		"fix what details.stderr says, then run the same command again: publish reads where the release stands before it writes"},
-	{GitHubFailed, "a gh call failed (details: args, exit, stderr, GitHub's own body when it sent one); run says what the run wrote on GitHub before it and last read of the release",
+	{GitHubFailed, "a gh call failed (details: args, exit, stderr, GitHub's own body when it sent one); run.wrote lists what the run wrote on GitHub, the failed call marked when it was a write",
 		"fix what details say, then run the same publish again: it reads where the release stands before it writes"},
 	{IOFailed, "reading or writing the file system failed (details: op, path, error — where the old release directory is left, when it is)", "fix what details.error says, then run again"},
 	{Internal, "a bug in the release tool (exit 4)", CrashHint},
@@ -106,7 +107,7 @@ type Error struct {
 	Message string
 	Hint    string // the next step for this case; "" for the table's
 	Details any    // nil when there are none
-	Run     any    // what the run did on GitHub and read of the release (a publish's); nil for other commands
+	Run     any    // a publish's write calls on GitHub (publish.Trace); nil for other commands
 }
 
 func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }

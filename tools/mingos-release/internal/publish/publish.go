@@ -42,40 +42,28 @@ type Env struct {
 	Input    build.Input // what the build checks against (its Commit is set here)
 	CloneEnv []string    // the environment of git in the clone
 	Tmp      string      // a directory of this run's own, removed after it
-	trace    *Trace      // what a publish wrote on GitHub and read of the release
+	trace    *Trace      // what a publish wrote on GitHub
 }
 
-// Trace is what one publish did on GitHub, as far as it got: every write
-// call it made, in order, and the release as it last read it. Every error
-// of a publish carries it, so what is said about GitHub after a failure
-// rests on what this run did and read, never on where the run stopped.
+// Trace is what one publish wrote on GitHub, as far as it got: every write
+// call it made, in order. It says nothing of where a release stands — a
+// call gh reported as failed may still have taken effect; to know that,
+// read the release page or run the same publish again (it reads first).
 type Trace struct {
-	Wrote []string     `json:"wrote"`        // each write call: what it asked, and "failed" when gh said so
-	Read  *ReleaseRead `json:"release_read"` // null: this run did not read the release
+	Wrote []string `json:"wrote"` // each write call: what it asked, marked when gh reported a failure
 }
 
-// ReleaseRead is the release for the tag as this run last read it.
-type ReleaseRead struct {
-	Found bool   `json:"found"` // false: no release carried the tag
-	ID    int64  `json:"id,omitempty"`
-	Draft bool   `json:"draft"`
-	Tag   string `json:"tag,omitempty"`
-	URL   string `json:"url,omitempty"`
-}
+// FailedMark ends a write call gh reported as failed.
+const FailedMark = "(gh reported a failure; that alone does not say it took no effect)"
+
+// NewTrace is the trace of a run that has written nothing on GitHub yet.
+func NewTrace() *Trace { return &Trace{Wrote: []string{}} }
 
 func (t *Trace) wrote(call string, err error) {
 	if err != nil {
-		call += " (failed)"
+		call += " " + FailedMark
 	}
 	t.Wrote = append(t.Wrote, call)
-}
-
-func (t *Trace) read(r *github.Release) {
-	if r == nil {
-		t.Read = &ReleaseRead{}
-		return
-	}
-	t.Read = &ReleaseRead{Found: true, ID: r.ID, Draft: r.Draft, Tag: r.Tag, URL: r.URL}
 }
 
 // Built is what build reports.
@@ -208,9 +196,9 @@ type Result struct {
 }
 
 // Publish publishes the commit name names, or with dryRun says what that
-// would write. An error carries the run's Trace.
+// would write. Every error carries the run's Trace.
 func Publish(ctx context.Context, e Env, name string, dryRun bool) (Result, error) {
-	e.trace = &Trace{Wrote: []string{}}
+	e.trace = NewTrace()
 	res, err := e.publish(ctx, name, dryRun)
 	var f *failure.Error
 	if errors.As(err, &f) {
@@ -250,7 +238,6 @@ func (e Env) publish(ctx context.Context, name string, dryRun bool) (Result, err
 		return Result{}, err
 	}
 	draft, plan, done, err := decide(rel, tagged, rels)
-	e.trace.read(readOf(rels))
 	switch {
 	case err != nil:
 		return Result{}, err
@@ -473,7 +460,6 @@ func (e Env) write(ctx context.Context, rel build.Release, page github.Page, dra
 	if err != nil {
 		return "", err
 	}
-	e.trace.read(&got)
 	if diff := pageDifferences(got, rel, page); len(diff) > 0 {
 		return "", failure.New(failure.PublishIncomplete, map[string]any{"release": d.ID, "url": got.URL, "differences": diff},
 			"read back before the call making it public, release %d is not what is to be published: %s; the run made no such call", d.ID, strings.Join(diff, "; "))
@@ -498,11 +484,10 @@ func (e Env) makePublic(ctx context.Context, id int64, rel build.Release) (strin
 	}
 	got, err := e.GH.Get(ctx, id)
 	if err != nil {
-		details["read_back"] = err.Error()
+		details["read_back"], details["unread"] = err.Error(), "release"
 		return "", failure.New(failure.PublishIndeterminate, details,
 			"the call making release %d public was made, and the release could not be read back: whether it is public is not known", id)
 	}
-	e.trace.read(&got)
 	if got.Draft {
 		details["url"] = got.URL
 		return "", failure.New(failure.PublishIncomplete, details,
@@ -553,7 +538,7 @@ func (e Env) published(ctx context.Context, pub github.Release, rel build.Releas
 	case err != nil && len(diff) > 0:
 		diff = append(diff, fmt.Sprintf("the remote's tag %s could not be read: %v", rel.Tag, err))
 	case err != nil:
-		return failure.New(failure.PublishIndeterminate, map[string]any{"release": pub.ID, "url": pub.URL, "read_back": err.Error()},
+		return failure.New(failure.PublishIndeterminate, map[string]any{"release": pub.ID, "url": pub.URL, "read_back": err.Error(), "unread": "tag"},
 			"%s reads back public and as built, and the remote's tag %s could not be read: whether it names the commit is not known", pub, rel.Tag)
 	case on != rel.Commit:
 		diff = append(diff, fmt.Sprintf("the remote's tag %s names %q, not the commit", rel.Tag, on))
@@ -576,18 +561,4 @@ An early version without a signature: SHA256SUMS lets you check that a download 
 早期版本，没有签名：SHA256SUMS 只能核对下载有没有损坏，核对不了有没有被人掉包。不经插件怎么装、怎么核对下载，见 README：https://github.com/%[3]s#readme
 `, rel.Tag, rel.Commit, github.Repo)
 	return github.Page{Title: "mingos " + rel.Tag, Notes: notes, Target: rel.Commit}
-}
-
-// readOf is the release gh acts on for the tag among rels: the public one,
-// else the first draft; nil when none carries it.
-func readOf(rels []github.Release) *github.Release {
-	for i := range rels {
-		if !rels[i].Draft {
-			return &rels[i]
-		}
-	}
-	if len(rels) > 0 {
-		return &rels[0]
-	}
-	return nil
 }
