@@ -28,10 +28,11 @@ import (
 // ---------------------------------------------------------------------------
 // A reader for the YAML a workflow file needs: block mappings and sequences
 // (a sequence may sit at its key's indentation), one-line flow sequences and
-// mappings of scalars, plain and quoted scalars, literal and folded block
-// scalars (folded ones keep their line breaks), comments and a leading
-// "---". Anything else — anchors, aliases, tags, multi-line plain or quoted
-// scalars, explicit indentation indicators, tabs in the indentation,
+// mappings of scalars, plain and quoted scalars, literal block scalars (|),
+// comments and a leading "---". Anything else — anchors, aliases, tags,
+// folded block scalars (>: GitHub joins their lines, review r1 中5),
+// multi-line plain or quoted scalars, explicit indentation indicators,
+// tabs in the indentation,
 // repeated keys, nested flow collections — is refused with its line, never
 // read some other way: a construct read wrongly could make a breach look
 // like a pass.
@@ -166,7 +167,7 @@ func (r *yReader) mapping(indent int) (*yNode, error) {
 	}
 }
 
-var blockIndicator = regexp.MustCompile(`^[|>][-+]?$`)
+var blockIndicator = regexp.MustCompile(`^\|[-+]?$`)
 
 // value reads what follows a key (or a sequence item's dash) at indent.
 func (r *yReader) value(indent int, rest string, line int) (*yNode, error) {
@@ -516,12 +517,15 @@ func renderYAML(n *yNode) string {
 // hostedLabels are the machines 怎么做 names:「`macos-15`、`macos-26`、托管 macOS
 // 27 那个标签（首跑前核名字）、`ubuntu-24.04`、`ubuntu-24.04-arm`、`windows-2025`」.
 // The macOS 27 label is matched by its prefix: its exact name is read on
-// the real repository before the first run.
+// the real repository before the first run; the larger and the Intel
+// machines of the family (-large, -xlarge, -intel) are other machines and
+// do not count (review r1 拿不准4).
 var hostedLabels = []string{"macos-15", "macos-26", "macos-27", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"}
 
 func labelPresent(want string, have []string) bool {
 	for _, h := range have {
-		if h == want || (want == "macos-27" && strings.HasPrefix(h, "macos-27-")) {
+		if h == want || (want == "macos-27" && strings.HasPrefix(h, "macos-27-") &&
+			!strings.HasSuffix(h, "-large") && !strings.HasSuffix(h, "-xlarge") && !strings.HasSuffix(h, "-intel")) {
 			return true
 		}
 	}
@@ -533,12 +537,12 @@ var (
 	positiveInt     = regexp.MustCompile(`^[1-9][0-9]*$`)
 	mingosTestCall  = regexp.MustCompile(`(^|\s)mingos-test(\s|$)`)
 	secretsRef      = regexp.MustCompile(`\bsecrets\b`)
-	traceInRun      = regexp.MustCompile(`(^|[\s;&|(])set\s+(-[a-zA-Z]*x|-o\s+xtrace)|(^|[\s;&|(])(bash|sh)\s+-[a-zA-Z]*x|Set-PSDebug\s+-Trace`)
+	traceInRun      = regexp.MustCompile(`(^|[\s;&|('"])set(\s+[-+][a-zA-Z]+)*\s+(-[a-zA-Z]*x|-o\s+xtrace)|(^|[\s;&|('"])(bash|sh)(\s+-[a-zA-Z]+)*\s+(-[a-zA-Z]*x|-o\s+xtrace)|Set-PSDebug\s+-Trace`)
 	traceInShell    = regexp.MustCompile(`(^|\s)-[a-zA-Z]*x|xtrace`)
-	readsOut        = regexp.MustCompile(`(^|[\s;&|(])(cat|head|tail|less|more|nl|od|xxd|hexdump|strings|tee|base64|type|printenv|Get-Content|gc)(\s|$)|(^|[\s;&|(])env\s*($|[|;&>])`)
-	printsLine      = regexp.MustCompile(`(^|[\s;&|(])(echo|printf|Write-Output|Write-Host)(\s|$)`)
-	stdoutRedirect  = regexp.MustCompile(`(^|[^0-9&>])>>?[^&>]`)
-	singlePipe      = regexp.MustCompile(`(^|[^|])\|([^|]|$)`)
+	tempDirRef      = regexp.MustCompile(`RUNNER_TEMP|runner\.temp`)
+	secretValue     = regexp.MustCompile(`^\$\{\{\s*secrets\.[A-Za-z0-9_]+\s*\}\}$`)
+	setLine         = regexp.MustCompile(`^set(\s+(-[euo]+|pipefail))+$`)
+	verdictCommand  = "go tool mingos-test verdict HEAD"
 	verdictListVar  = "MINGOS_FORBIDDEN_WORDS_FILE"
 	gateCheckName   = "gate"
 	setupGoPrefix   = "actions/setup-go@"
@@ -565,11 +569,79 @@ func mingosTestSubcommand(line string) (sub string, calls bool) {
 // verdictLine is the line of a run text that calls mingos-test verdict.
 func verdictLine(run string) (string, bool) {
 	for _, line := range strings.Split(run, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue // a shell comment runs nothing (review r1 高2)
+		}
 		if sub, calls := mingosTestSubcommand(line); calls && sub == "verdict" {
 			return line, true
 		}
 	}
 	return "", false
+}
+
+// verdictStepShape lists how a verdict step leaves the one shape 怎么做 gives
+// it:「私有词表只在判决那一步的环境里从加密变量取、`shell: bash` 用 `printf` 写进
+// `$RUNNER_TEMP`，任何一步不 `cat` 它、不开 `set -x`」and「跑 `go tool mingos-test
+// verdict HEAD`」. The step's script is held to a whitelist (review r1 高2,
+// 高3, 中7: a list of ways to leak or to ignore the verdict is never
+// complete): `set` lines of e, u, o pipefail only; exactly one printf of a
+// secret's variable into a file under $RUNNER_TEMP; optionally the export
+// of MINGOS_FORBIDDEN_WORDS_FILE naming that file; and last — so the
+// verdict's exit code is the step's and its summary reaches the log — the
+// verdict, alone on its line or after that assignment. Comment lines and
+// blank lines are skipped. The step's shell is bash, nothing added; every
+// secret in its env is one secret by name.
+func verdictStepShape(st *yNode) []string {
+	var why []string
+	if sh, ok := st.get("shell").str(); !ok || sh != "bash" {
+		why = append(why, "shell is not bash")
+	}
+	var secretVars []string
+	if env := st.get("env"); env != nil && env.kind == yMap {
+		for i, k := range env.keys {
+			if v, ok := env.vals[i].str(); ok && secretsRef.MatchString(v) {
+				if !secretValue.MatchString(v) {
+					why = append(why, "env "+k+" holds more than one secret by name")
+				}
+				secretVars = append(secretVars, regexp.QuoteMeta(k))
+			}
+		}
+	}
+	var lines []string
+	for _, l := range strings.Split(runOf(st), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return append(why, "no script")
+	}
+	vars := "(?:" + strings.Join(append(secretVars, "\\x00"), "|") + ")"
+	printfRe := regexp.MustCompile(`^printf\s+('[^']*'|"[^"]*")\s+"\$\{?` + vars + `\}?"\s*>\s*"(\$\{?RUNNER_TEMP\}?/[^"$]+)"$`)
+	target, handed := "", false
+	for _, l := range lines[:len(lines)-1] {
+		switch m := printfRe.FindStringSubmatch(l); {
+		case m != nil && target == "":
+			target = m[2]
+		case setLine.MatchString(l):
+		case target != "" && (l == "export "+verdictListVar+"=\""+target+"\"" || l == verdictListVar+"=\""+target+"\""):
+			handed = true
+		default:
+			why = append(why, fmt.Sprintf("line %q is not one the verdict step may hold", l))
+		}
+	}
+	last := lines[len(lines)-1]
+	switch {
+	case target == "":
+		why = append(why, "no printf of the secret into a file under $RUNNER_TEMP before the verdict")
+	case last == verdictListVar+"=\""+target+"\" "+verdictCommand:
+	case last == verdictCommand && handed:
+	case last == verdictCommand:
+		why = append(why, verdictListVar+" is not set to the file the list was written to")
+	default:
+		why = append(why, fmt.Sprintf("the last line %q is not %q (alone, or after setting %s)", last, verdictCommand, verdictListVar))
+	}
+	return why
 }
 
 func stepsOf(job *yNode) []*yNode {
@@ -785,11 +857,13 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 	// The verdict steps and the names the word list goes by.
 	allowedSecret := map[*yNode]bool{}
 	listNames := []string{verdictListVar}
+	var verdictPaths []string
 	for _, id := range testJobs {
-		for _, st := range stepsOf(jobs.get(id)) {
+		for i, st := range stepsOf(jobs.get(id)) {
 			if _, ok := verdictLine(runOf(st)); !ok {
 				continue
 			}
+			verdictPaths = append(verdictPaths, fmt.Sprintf(".jobs.%s.steps[%d]", id, i))
 			if env := st.get("env"); env != nil && env.kind == yMap {
 				for i, k := range env.keys {
 					if s, ok := env.vals[i].str(); ok && secretsRef.MatchString(s) {
@@ -831,7 +905,7 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 					add("runs_not_verdict", where)
 				}
 			}
-			if line, ok := verdictLine(run); ok {
+			if _, ok := verdictLine(run); ok {
 				verdicts++
 				if st.get("if") != nil {
 					add("verdict_step_has_if", where)
@@ -845,9 +919,8 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 				if !hasSecret {
 					add("verdict_env_no_secret", where)
 				}
-				call := mingosTestCall.FindStringIndex(line)
-				if stdoutRedirect.MatchString(line) || singlePipe.MatchString(line) || strings.Contains(line[:call[0]], "$(") || strings.Contains(line[:call[0]], "`") {
-					add("verdict_output_hidden", where)
+				for _, w := range verdictStepShape(st) {
+					add("verdict_step_shape", where+": "+w)
 				}
 			}
 			if uses, _ := st.get("uses").str(); strings.HasPrefix(uses, setupGoPrefix) {
@@ -916,6 +989,11 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 		if truthy(g.get("continue-on-error")) {
 			add("continue_on_error", gate)
 		}
+		for i, st := range stepsOf(g) {
+			if st.get("if") != nil || truthy(st.get("continue-on-error")) {
+				add("gate_step_skippable", fmt.Sprintf("%s.steps[%d]", gate, i))
+			}
+		}
 		var texts []string
 		collectScalars(g.get("steps"), &texts)
 		text := strings.Join(texts, "\n")
@@ -942,6 +1020,14 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 				return true
 			}
 		}
+		return tempDirRef.MatchString(s)
+	}
+	inVerdictStep := func(path string) bool {
+		for _, v := range verdictPaths {
+			if strings.HasPrefix(path, v+".") {
+				return true
+			}
+		}
 		return false
 	}
 	walkYAML(wf, "", func(path string, n *yNode) {
@@ -952,20 +1038,16 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 		if secretsRef.MatchString(s) && !allowedSecret[n] {
 			add("secret_outside_verdict_env", path)
 		}
+		// Outside the verdict step nothing names the list, its variables or
+		// the temporary area it is written to (review r1 高3: another step
+		// reading the file, an upload of runner.temp).
+		if !inVerdictStep(path) && mentionsList(s) {
+			add("list_touched_elsewhere", path)
+		}
 		switch {
 		case strings.HasSuffix(path, ".run"):
 			if traceInRun.MatchString(s) {
 				add("set_x", path)
-			}
-			if mentionsList(s) {
-				if readsOut.MatchString(s) {
-					add("prints_word_list", path)
-				}
-				for _, line := range strings.Split(s, "\n") {
-					if printsLine.MatchString(line) && mentionsList(line) && !stdoutRedirect.MatchString(line) {
-						add("prints_word_list", path)
-					}
-				}
 			}
 		case strings.HasSuffix(path, ".shell"):
 			if traceInShell.MatchString(s) {
@@ -997,21 +1079,29 @@ var workflowGroups = []struct {
 	// 测什么「每个作业有 `timeout-minutes`」.
 	{"every job has a time limit", []string{"no_timeout"}},
 	// 测什么「每个测试作业跑的是 `verdict` 不是 `run`」; 怎么做「不用 `run --full`（缺词表时退 0、等于放
-	// 行）」; and 他要什么「条数以首跑汇总里各台的选中数与平台排除数为准」— the verdict's summary
-	// must reach the log (留痕).
-	{"every test job runs verdict, never run, and its summary reaches the log",
-		[]string{"no_test_jobs", "no_verdict", "runs_not_verdict", "verdict_output_hidden"}},
+	// 行）」. A commented-out verdict does not count. (That the verdict's exit
+	// code is the step's and its summary reaches the log is part of the
+	// verdict step's shape, below.)
+	{"every test job runs verdict, never run",
+		[]string{"no_test_jobs", "no_verdict", "runs_not_verdict"}},
 	// 他要什么「任何一个系统红、超时或被跳过，合不进」; 怎么做「不用 `if:` 跳过（被跳过的作业报成功，等于放
 	// 行）」.
 	{"no test job or verdict step can be skipped or let a red pass",
 		[]string{"test_job_has_if", "verdict_step_has_if", "continue_on_error"}},
-	// 测什么「`gate` 的 `needs` 盖住全部矩阵作业且带 `if: always()` 与逐个核 success」.
-	{"gate needs every test job, always runs and checks each result is success",
-		[]string{"gate_missing", "gate_twice", "gate_needs_missing", "gate_not_always", "gate_no_result_check", "gate_no_success"}},
+	// 测什么「`gate` 的 `needs` 盖住全部矩阵作业且带 `if: always()` 与逐个核 success」; 他要什么
+	// 「任何一个系统红、超时或被跳过，合不进」— no step of the gate can be skipped or
+	// let a failure pass (review r1 高1). Whether the gate's script really
+	// judges each result is read on the real repository; here its steps are
+	// only held to name every result and the word success (review r1 低9).
+	{"gate needs every test job, always runs every step, and its steps name each result and success",
+		[]string{"gate_missing", "gate_twice", "gate_needs_missing", "gate_not_always", "gate_step_skippable", "gate_no_result_check", "gate_no_success"}},
 	// 测什么「门测试核加密变量只出现在判决那一步的 `env` 里，工作流里没有 `set -x`、没有把词表文件打印出来
-	// 的命令」.
-	{"the word list comes from a secret only in the verdict step's env, with no set -x and nothing printing it",
-		[]string{"secret_outside_verdict_env", "verdict_env_no_secret", "set_x", "prints_word_list"}},
+	// 的命令」; 怎么做「私有词表只在判决那一步的环境里从加密变量取、`shell: bash` 用 `printf` 写进
+	// `$RUNNER_TEMP`，任何一步不 `cat` 它、不开 `set -x`」— the verdict step is held to that
+	// shape (verdictStepShape) and no other step names the list or the
+	// temporary area (review r1 高3).
+	{"the word list comes from one secret, only in a verdict step of the given shape; no set -x; no other step touches it",
+		[]string{"secret_outside_verdict_env", "verdict_env_no_secret", "set_x", "verdict_step_shape", "list_touched_elsewhere"}},
 	// 测什么「门测试核工作流里钉的 Go 版本等于 `docs/go-stack.md` 记的实测版本」; 怎么做「装 Go 时关掉
 	// 缓存」.
 	{"every test job installs the Go the stack record measured, with the cache off",
@@ -1084,6 +1174,7 @@ func TestWorkflowReaderReadsItsPartOfYAMLAndRefusesTheRest(t *testing.T) {
 		"a second document":             "a: 1\n---\nb: 2\n",
 		"a line that is no key":         "a:\n  just text\n",
 		"a block after an inline value": "a: x\n  b: y\n",
+		"a folded block scalar":         "a: >\n  echo\n  go tool mingos-test verdict HEAD\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if n, err := readYAML(bad); err == nil {
@@ -1245,7 +1336,7 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 	rows := []struct {
 		name  string
 		edits []edit
-		want  string // a code the breach must be reported with
+		want  string // what the breach must be reported as: code(where), or a code alone when its detail is a reason
 	}{
 		{"no merge_group trigger", []edit{{"  merge_group:\n", ""}}, "trigger_missing(merge_group)"},
 		{"no pull_request trigger", []edit{{"  pull_request:\n  merge_group:\n", "  merge_group:\n"}}, "trigger_missing(pull_request)"},
@@ -1261,9 +1352,37 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"a time limit of zero", []edit{{"timeout-minutes: 45", "timeout-minutes: 0"}}, "no_timeout(test)"},
 		{"run --full instead of verdict", []edit{{"mingos-test verdict HEAD", "mingos-test run --full"}}, "runs_not_verdict(test.steps[3])"},
 		{"a bare mingos-test (run) besides", []edit{{"      - uses: actions/checkout@v5\n", "      - uses: actions/checkout@v5\n      - run: go tool mingos-test\n"}}, "runs_not_verdict(test.steps[1])"},
-		{"verdict output thrown away", []edit{{"verdict HEAD\n", "verdict HEAD > /dev/null\n"}}, "verdict_output_hidden(test.steps[3])"},
-		{"verdict output cut by a pipe", []edit{{"verdict HEAD\n", "verdict HEAD | tail -n 1\n"}}, "verdict_output_hidden(test.steps[3])"},
-		{"verdict output captured", []edit{{"MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool", "out=$(MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool"}, {"verdict HEAD\n", "verdict HEAD)\n"}}, "verdict_output_hidden(test.steps[3])"},
+		{"verdict output thrown away", []edit{{"verdict HEAD\n", "verdict HEAD > /dev/null\n"}}, "verdict_step_shape"},
+		{"verdict output thrown away with &>", []edit{{"verdict HEAD\n", "verdict HEAD &>/dev/null\n"}}, "verdict_step_shape"},
+		{"verdict output cut by a pipe", []edit{{"verdict HEAD\n", "verdict HEAD | tail -n 1\n"}}, "verdict_step_shape"},
+		{"verdict output captured", []edit{{"MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool", "out=$(MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool"}, {"verdict HEAD\n", "verdict HEAD)\n"}}, "verdict_step_shape"},
+		{"all output sent away before the verdict", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=", "          exec >/dev/null 2>&1\n          MINGOS_FORBIDDEN_WORDS_FILE="}}, "verdict_step_shape"},
+		{"verdict result ignored", []edit{{"verdict HEAD\n", "verdict HEAD || true\n"}}, "verdict_step_shape"},
+		{"something runs after the verdict", []edit{{"verdict HEAD\n", "verdict HEAD\n          true\n"}}, "verdict_step_shape"},
+		{"the verdict commented out", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool", "          # MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool"}}, "no_verdict(test)"},
+		{"the list file not handed to the verdict", []edit{{"MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool", "go tool"}}, "verdict_step_shape"},
+		{"the list file printed in the verdict step", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=", "          cat \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE="}}, "verdict_step_shape"},
+		{"the list echoed", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=", "          echo \"$WORDS\"\n          MINGOS_FORBIDDEN_WORDS_FILE="}}, "verdict_step_shape"},
+		{"the list teed", []edit{{"printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"", "printf '%s\\n' \"$WORDS\" | tee \"$RUNNER_TEMP/words.txt\""}}, "verdict_step_shape"},
+		{"the list into the step summary", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=", "          printf '%s' \"$WORDS\" >> \"$GITHUB_STEP_SUMMARY\"\n          MINGOS_FORBIDDEN_WORDS_FILE="}}, "verdict_step_shape"},
+		{"the list into every later step's env", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=", "          printf 'W=%s' \"$WORDS\" >> \"$GITHUB_ENV\"\n          MINGOS_FORBIDDEN_WORDS_FILE="}}, "verdict_step_shape"},
+		{"the dump of the environment", []edit{{"          MINGOS_FORBIDDEN_WORDS_FILE=", "          env\n          MINGOS_FORBIDDEN_WORDS_FILE="}}, "verdict_step_shape"},
+		{"every secret handed to the verdict", []edit{{"WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}", "WORDS: ${{ toJSON(secrets) }}"}}, "verdict_step_shape"},
+		{"the verdict step on another shell", []edit{{"        shell: bash\n        env:\n          WORDS", "        shell: pwsh\n        env:\n          WORDS"}}, "verdict_step_shape"},
+		{"the list file read by a later step", []edit{{"  gate:\n", "      - run: sort \"$RUNNER_TEMP/words.txt\"\n  gate:\n"}}, "list_touched_elsewhere(.jobs.test.steps[4].run)"},
+		{"the temporary area uploaded", []edit{{"  gate:\n", "      - uses: actions/upload-artifact@v4\n        with:\n          path: ${{ runner.temp }}\n  gate:\n"}}, "list_touched_elsewhere(.jobs.test.steps[4].with.path)"},
+		{"the list file named in another step's env", []edit{{"          LABEL: ${{ matrix.os }}\n", "          LABEL: ${{ matrix.os }}\n          F: $MINGOS_FORBIDDEN_WORDS_FILE\n"}}, "list_touched_elsewhere(.jobs.test.steps[2].env.F)"},
+		{"set -e -x in the verdict step", []edit{{"          printf '%s\\n'", "          set -e -x\n          printf '%s\\n'"}}, "set_x(.jobs.test.steps[3].run)"},
+		{"set -o xtrace", []edit{{"          printf '%s\\n'", "          set -o xtrace\n          printf '%s\\n'"}}, "set_x(.jobs.test.steps[3].run)"},
+		{"bash -c 'set -x' in another step", []edit{{"          got=\"$(sw_vers", "          bash -c 'set -x; true'\n          got=\"$(sw_vers"}}, "set_x(.jobs.test.steps[2].run)"},
+		{"bash -x running a script", []edit{{"          got=\"$(sw_vers", "          bash -x ./check.sh\n          got=\"$(sw_vers"}}, "set_x(.jobs.test.steps[2].run)"},
+		{"a step of the gate may fail", []edit{{"      - run: |\n          [ \"${{ needs", "      - continue-on-error: true\n        run: |\n          [ \"${{ needs"}}, "gate_step_skippable(gate.steps[0])"},
+		{"a step of the gate skipped in the queue", []edit{{"      - run: |\n          [ \"${{ needs", "      - if: github.event_name == 'pull_request'\n        run: |\n          [ \"${{ needs"}}, "gate_step_skippable(gate.steps[0])"},
+		{"two jobs named gate", []edit{{"  gate:\n", "  other:\n    name: gate\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: echo hi\n  gate:\n"}}, "gate_twice(gate)"},
+		{"continue-on-error by expression", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: ${{ matrix.os == 'windows-2025' }}\n"}}, "continue_on_error(test)"},
+		{"Windows listed but excluded", []edit{{"        os: [macos-15", "        exclude:\n          - os: windows-2025\n        os: [macos-15"}}, "runs_on_unreadable(test)"},
+		{"Linux on arm only, no x64", []edit{{" ubuntu-24.04, ubuntu-24.04-arm,", " ubuntu-24.04-arm,"}}, "label_missing(ubuntu-24.04)"},
+		{"the larger macOS 27 machine", []edit{{"macos-27,", "macos-27-xlarge,"}}, "label_missing(macos-27)"},
 		{"test job skipped by if", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    if: github.event_name == 'merge_group'\n"}}, "test_job_has_if(test)"},
 		{"verdict step skipped for forks", []edit{{"      - name: verdict\n", "      - name: verdict\n        if: github.event.pull_request.head.repo.fork == false\n"}}, "verdict_step_has_if(test.steps[3])"},
 		{"test job may fail", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: true\n"}}, "continue_on_error(test)"},
@@ -1281,9 +1400,6 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"set -x in the verdict step", []edit{{"          printf '%s\\n'", "          set -x\n          printf '%s\\n'"}}, "set_x(.jobs.test.steps[3].run)"},
 		{"set -eux in the verdict step", []edit{{"          printf '%s\\n'", "          set -eux\n          printf '%s\\n'"}}, "set_x(.jobs.test.steps[3].run)"},
 		{"a tracing shell", []edit{{"        shell: bash\n        env:\n          WORDS", "        shell: bash -x {0}\n        env:\n          WORDS"}}, "set_x(.jobs.test.steps[3].shell)"},
-		{"the list file printed", []edit{{"verdict HEAD\n", "verdict HEAD\n          cat \"$RUNNER_TEMP/words.txt\"\n"}}, "prints_word_list(.jobs.test.steps[3].run)"},
-		{"the list echoed", []edit{{"verdict HEAD\n", "verdict HEAD\n          echo \"$WORDS\"\n"}}, "prints_word_list(.jobs.test.steps[3].run)"},
-		{"the list teed", []edit{{"printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"", "printf '%s\\n' \"$WORDS\" | tee \"$RUNNER_TEMP/words.txt\""}}, "prints_word_list(.jobs.test.steps[3].run)"},
 		{"another patch of Go", []edit{{"go-version: '1.27.4'", "go-version: '1.27.3'"}}, "go_version_mismatch(test.steps[1])"},
 		{"Go pinned to its minor only", []edit{{"go-version: '1.27.4'", "go-version: '1.27'"}}, "go_version_mismatch(test.steps[1])"},
 		{"Go read from go.mod", []edit{{"          go-version: '1.27.4'\n", "          go-version-file: go.mod\n"}}, "go_version_mismatch(test.steps[1])"},
@@ -1309,7 +1425,10 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 			if err != nil {
 				t.Fatalf("readYAML(breach): %v", err)
 			}
-			if got := judgeWorkflow(wf, goVersion); !slices.Contains(got, r.want) {
+			got := judgeWorkflow(wf, goVersion)
+			if !slices.ContainsFunc(got, func(p string) bool {
+				return p == r.want || (!strings.Contains(r.want, "(") && codeOf(p) == r.want)
+			}) {
 				t.Errorf("judgeWorkflow(%s) = %q; want it to report %s", r.name, got, r.want)
 			}
 		})
@@ -1370,90 +1489,151 @@ func TestCIWorkflowKeepsEachPromiseOfTheGate(t *testing.T) {
 
 // Intent 怎么做「Windows：仓里加 `.gitattributes`（`* -text`），检出就是提交的原字节，判决才不会
 // 报工作区不干净」; 测什么「门测试核 `.gitattributes` 存在且对全部文件关掉换行转换」.
-// Oracle: git itself. In a scratch repository holding a copy of the root
-// .gitattributes, files of several kinds and places are committed, then
-// checked out again with core.autocrlf=true (what Git for Windows sets, so
-// what the Windows runner has); each must come back byte for byte. The
-// control runs the same without the attributes and must see git convert at
-// least one file — else the setup proves nothing.
+// Oracle: git itself, in a scratch repository holding a copy of the root
+// .gitattributes (system and global configuration shut out).
+//   - Every path this repository tracks, and a few kinds it may track later,
+//     is asked of git check-attr: text must be unset and eol unspecified —
+//     「对全部文件」, not a sample (review r1 中4: `* -text` plus `*.mod text`
+//     passed a sample and would check go.mod out as CRLF on Windows).
+//   - Files of several kinds and places are committed, then checked out again
+//     with core.autocrlf=true (what Git for Windows sets, so what the Windows
+//     runner has); each must come back as the bytes the commit stores, read
+//     with git cat-file (review r1 中4: not the bytes written before the
+//     commit). The control runs the same without the attributes and must see
+//     git convert at least one file — else the setup proves nothing.
 //
 //mingos:tier 2
 func TestGitattributesKeepsCheckoutsByteForByteUnderAutocrlf(t *testing.T) {
-	attrs, err := os.ReadFile(filepath.Join(repoRoot(t), ".gitattributes"))
+	root := repoRoot(t)
+	attrs, err := os.ReadFile(filepath.Join(root, ".gitattributes"))
 	if err != nil {
 		t.Fatalf(".gitattributes at the repository root: %v", err)
 	}
 	files := map[string]string{
 		"main.go":                  "package main\n\nfunc main() {}\n",
+		"go.mod":                   "module example.invalid/m\n\ngo 1.27\n",
 		"docs/notes.md":            "# notes\n\nline\n",
 		".github/workflows/ci.yml": "on:\n  pull_request:\n",
 		"install/run":              "#!/bin/sh\necho hi\n",
 		"samples/crlf.txt":         "kept\r\nas is\r\n",
+		"samples/mixed.json":       "{\r\n\"a\": 1\n}\n",
 	}
-	checkout := func(t *testing.T, attributes []byte) map[string][]byte {
+	gitEnv := func(dir string) []string {
+		env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid"}
+		if dir != "" {
+			env = append(env, "GIT_DIR="+filepath.Join(dir, ".git"), "GIT_WORK_TREE="+dir)
+		}
+		return env
+	}
+	git := func(t *testing.T, dir string, stdin []byte, args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command(toolPath("git", "/usr/bin/git"), args...)
+		cmd.Dir = dir
+		cmd.Env = gitEnv(dir)
+		cmd.Stdin = bytes.NewReader(stdin)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, stderr.Bytes())
+		}
+		return out
+	}
+	scratch := func(t *testing.T, attributes []byte) string {
 		dir := t.TempDir()
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			t.Fatalf("the scratch directory %s already holds a .git", dir)
 		}
-		git := func(args ...string) {
-			t.Helper()
-			cmd := exec.Command(toolPath("git", "/usr/bin/git"), args...)
-			cmd.Dir = dir
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
-				"GIT_DIR=" + filepath.Join(dir, ".git"), "GIT_WORK_TREE=" + dir,
-				"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid"}
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		git(t, dir, nil, "init", "-q")
+		if attributes != nil {
+			if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), attributes, 0o644); err != nil {
+				t.Fatal(err)
 			}
 		}
-		git("init", "-q")
-		write := func(p string, data []byte) {
+		return dir
+	}
+
+	t.Run("every tracked path has no text and no eol", func(t *testing.T) {
+		ls := exec.Command(toolPath("git", "/usr/bin/git"), "-C", root, "ls-files", "-z")
+		ls.Env = gitEnv("") // the repository's own git directory; ls-files only reads
+		tracked, err := ls.Output()
+		if err != nil {
+			t.Fatalf("git ls-files: %v", err)
+		}
+		paths := strings.Split(strings.TrimRight(string(tracked), "\x00"), "\x00")
+		if len(paths) < 2 {
+			t.Fatalf("git ls-files listed %d path(s); expected the whole repository", len(paths))
+		}
+		for p := range files {
+			paths = append(paths, p)
+		}
+		paths = append(paths, "a.bat", "a.ps1", "a.sh", "a.yaml", "a.sum", "LICENSE", "deep/er/x.go")
+		dir := scratch(t, attrs)
+		out := git(t, dir, []byte(strings.Join(paths, "\x00")+"\x00"), "check-attr", "-z", "--stdin", "text", "eol")
+		fields := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
+		if len(fields) != 3*2*len(paths) {
+			t.Fatalf("git check-attr gave %d fields for %d paths and 2 attributes; want %d", len(fields), len(paths), 3*2*len(paths))
+		}
+		for i := 0; i < len(fields); i += 3 {
+			path, attr, info := fields[i], fields[i+1], fields[i+2]
+			if (attr == "text" && info != "unset") || (attr == "eol" && info != "unspecified") {
+				t.Errorf("with the root .gitattributes, %s has %s %s; want text unset and eol unspecified for every file", path, attr, info)
+			}
+		}
+	})
+
+	checkout := func(t *testing.T, attributes []byte) (got, stored map[string][]byte) {
+		dir := scratch(t, attributes)
+		for p, c := range files {
 			full := filepath.Join(dir, filepath.FromSlash(p))
 			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(full, data, 0o644); err != nil {
+			if err := os.WriteFile(full, []byte(c), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if attributes != nil {
-			write(".gitattributes", attributes)
-		}
-		for p, c := range files {
-			write(p, []byte(c))
-		}
-		git("add", "-A")
-		git("commit", "-q", "-m", "x")
-		git("config", "core.autocrlf", "true")
+		git(t, dir, nil, "add", "-A")
+		git(t, dir, nil, "commit", "-q", "-m", "x")
+		git(t, dir, nil, "config", "core.autocrlf", "true")
 		for p := range files {
 			if err := os.Remove(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 				t.Fatal(err)
 			}
 		}
-		git("checkout", "--", ".")
-		got := map[string][]byte{}
+		git(t, dir, nil, "checkout", "--", ".")
+		got, stored = map[string][]byte{}, map[string][]byte{}
 		for p := range files {
 			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p)))
 			if err != nil {
 				t.Fatalf("after checkout: %v", err)
 			}
 			got[p] = data
+			stored[p] = git(t, dir, nil, "cat-file", "blob", "HEAD:"+p)
 		}
-		return got
+		return got, stored
 	}
 
-	converted := 0
-	for p, data := range checkout(t, nil) {
-		if !bytes.Equal(data, []byte(files[p])) {
-			converted++
+	t.Run("a checkout under core.autocrlf=true is the committed bytes", func(t *testing.T) {
+		got, stored := checkout(t, nil)
+		converted := 0
+		for p := range files {
+			if !bytes.Equal(got[p], stored[p]) {
+				converted++
+			}
 		}
-	}
-	if converted == 0 {
-		t.Fatalf("control: without .gitattributes, core.autocrlf=true changed no file on checkout; the setup cannot tell a conversion")
-	}
-	for p, data := range checkout(t, attrs) {
-		if !bytes.Equal(data, []byte(files[p])) {
-			t.Errorf("with the root .gitattributes, %s came back as %q from a commit of %q; every file must check out byte for byte", p, data, files[p])
+		if converted == 0 {
+			t.Fatalf("control: without .gitattributes, core.autocrlf=true changed no file on checkout; the setup cannot tell a conversion")
 		}
-	}
+		got, stored = checkout(t, attrs)
+		for p := range files {
+			if !bytes.Equal(got[p], stored[p]) {
+				t.Errorf("with the root .gitattributes, %s checked out as %q while the commit stores %q; every file must check out as committed", p, got[p], stored[p])
+			}
+			if !bytes.Equal(stored[p], []byte(files[p])) {
+				t.Errorf("with the root .gitattributes, %s was committed as %q from %q; nothing may be converted on the way in either", p, stored[p], files[p])
+			}
+		}
+	})
 }

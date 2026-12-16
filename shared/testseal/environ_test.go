@@ -4,6 +4,7 @@ package testseal_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,7 +75,8 @@ var sessionVariables = map[string]string{
 // casing Windows uses, looked up the way Windows looks them up: case
 // ignored), computed here on a Mac. SystemRoot comes through as given;
 // TEMP and TMP are the directory handed in; USERPROFILE and LOCALAPPDATA
-// are HOME's sealed value or a path below it — whatever cannot be created
+// are HOME's sealed value or a path below it (no ".." step climbing out,
+// review r1 低8) — whatever cannot be created
 // under HOME cannot be created there either (whether HOME itself cannot be
 // created on Windows is the positive control's to say, on Windows); HOME is
 // none of the real home paths; the whitelisted variables still pass; the
@@ -92,6 +94,7 @@ func TestEnvironForWindowsKeepsSystemRootPointsTempAtTheProcessDirectoryAndSeals
 		"LOCALAPPDATA":                `C:\Users\someone\AppData\Local`,
 		"HOME":                        `C:\Users\someone`,
 		"GOCACHE":                     `C:\a\gocache`,
+		"GOCOVERDIR":                  `C:\a\cover`,
 		"MINGOS_FORBIDDEN_WORDS_FILE": `C:\a\_temp\words.txt`,
 	}
 	for k, v := range sessionVariables {
@@ -112,7 +115,9 @@ func TestEnvironForWindowsKeepsSystemRootPointsTempAtTheProcessDirectoryAndSeals
 	want("TMP", tmp)
 	want("PATH", given["Path"])
 	want("GOCACHE", given["GOCACHE"])
+	want("GOCOVERDIR", given["GOCOVERDIR"])
 	want("MINGOS_FORBIDDEN_WORDS_FILE", given["MINGOS_FORBIDDEN_WORDS_FILE"])
+	want("TZ", testseal.Zone)
 
 	home, ok := c.get("HOME")
 	switch {
@@ -123,7 +128,8 @@ func TestEnvironForWindowsKeepsSystemRootPointsTempAtTheProcessDirectoryAndSeals
 	default:
 		for _, name := range []string{"USERPROFILE", "LOCALAPPDATA"} {
 			v, ok := c.get(name)
-			if !ok || !(v == home || strings.HasPrefix(v, home+`\`)) {
+			below := strings.HasPrefix(v, home+`\`) && !slices.Contains(strings.Split(v[len(home)+1:], `\`), "..")
+			if !ok || !(v == home || below) {
 				wrong = append(wrong, fmt.Sprintf("%s = %q (present: %v); want HOME's sealed value %q or a path below it", name, v, ok, home))
 			}
 		}
@@ -157,6 +163,7 @@ func TestEnvironForUnixKeepsTheSealedEnvironmentAndNoWindowsVariables(t *testing
 		"HOME":                        "/Users/someone",
 		"TMPDIR":                      "/private/var/folders/xy/T/",
 		"GOCACHE":                     "/Users/someone/Library/Caches/go-build",
+		"GOCOVERDIR":                  "/somewhere/cover",
 		"MINGOS_FORBIDDEN_WORDS_FILE": "/somewhere/words.txt",
 		"SystemRoot":                  `C:\Windows`,
 		"TEMP":                        "/somewhere/temp",
@@ -187,6 +194,7 @@ func TestEnvironForUnixKeepsTheSealedEnvironmentAndNoWindowsVariables(t *testing
 				"TZ":                          testseal.Zone,
 				"PATH":                        given["PATH"],
 				"GOCACHE":                     given["GOCACHE"],
+				"GOCOVERDIR":                  given["GOCOVERDIR"],
 				"MINGOS_FORBIDDEN_WORDS_FILE": given["MINGOS_FORBIDDEN_WORDS_FILE"],
 			} {
 				if v, ok := got[name]; !ok || v != value {
