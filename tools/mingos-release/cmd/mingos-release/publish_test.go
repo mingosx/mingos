@@ -34,7 +34,10 @@ func (w *world) dirty() {
 // through); no MINGOS_FORBIDDEN_WORDS_FILE; neither GH_TOKEN nor
 // GITHUB_TOKEN; only GITHUB_TOKEN (the contract names GH_TOKEN; on his
 // machine another variable may hold another account's token); GH_TOKEN
-// empty — while gh has a login stored, his own
+// empty; GH_TOKEN a valid token of another account ([裁] 2026-12-16 17:04:
+// the token's account must be the studio's machine account, checked
+// before any write; details login and want name the two) — while gh has a
+// login stored, his own
 // account, through which a call without a token goes (so a tool asking gh
 // whether it is logged in, or waiting for gh to fail, would publish as
 // him). Each is refused with its code and the same exit code by --dry-run
@@ -82,6 +85,9 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 		{"only GITHUB_TOKEN, not GH_TOKEN", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(tokenVar, "GITHUB_TOKEN="+w.token), "", ""
 		}, "no_token"},
+		{"the token belongs to another account", func(w *world) (string, []string, string, string) {
+			return w.seed.head, w.env(tokenVar + "=" + w.otherToken), personalLogin, machineLogin
+		}, "wrong_account"},
 		{"an empty token", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(tokenVar+"=", "GITHUB_TOKEN"), "", ""
 		}, "no_token"},
@@ -107,6 +113,12 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 				res := w.run(env, "publish", commit, mode)
 				results = append(results, res)
 				obj := res.errorObject(t, r.code)
+				if r.code == "wrong_account" {
+					d := field[map[string]json.RawMessage](t, obj, "details")
+					if l, want := str(t, d, "login"), str(t, d, "want"); l != local || want != remote {
+						t.Errorf("%s: details login %q, want %q; want login %s, want %s", mode, l, want, local, remote)
+					}
+				}
 				if r.code == "main_out_of_sync" {
 					d := field[map[string]json.RawMessage](t, obj, "details")
 					if l, r := str(t, d, "local"), str(t, d, "remote"); l != local || r != remote {
@@ -240,17 +252,34 @@ func checkPage(t *testing.T, r *ghRelease) {
 // main checkout holds — in variant v020 the constants read 0.2.0 (plain's
 // read 0.1.0, whose dry run says v0.1.0): the dry run's tag is v0.2.0;
 // in plain, with the main checkout's working files changed (not
-// committed) to read 0.9.0, the tag is v0.1.0. The notes hold the tag, the
-// main checkout is as before.
+// committed) to read 0.9.0, the tag is v0.1.0; in plain, with the main
+// checkout standing on a branch whose one commit (past main) changes them
+// to 0.9.0 — HEAD is not main, main is the remote's — the tag is v0.1.0
+// (the commit is named by full sha in one row, as "main" in another, by a
+// 12-digit short sha in a third: the output's commit is head's full sha
+// each time). The notes hold the tag and head's full sha, the main
+// checkout is as before.
 //
 //mingos:tier 2
 func TestPublishTagFollowsTheVersionConstant(t *testing.T) {
-	for _, row := range []struct{ variant, uncommitted, want string }{
-		{"v020", "", "v0.2.0"},
-		{"plain", "0.9.0", "v0.1.0"},
+	for _, row := range []struct {
+		name, variant, uncommitted string
+		branch                     bool
+		named                      func(w *world) string
+		want                       string
+	}{
+		{"v020", "v020", "", false, func(w *world) string { return w.seed.head }, "v0.2.0"},
+		{"uncommitted 0.9.0", "plain", "0.9.0", false, func(w *world) string { return w.seed.head }, "v0.1.0"},
+		{"on a branch committing 0.9.0, named main", "plain", "0.9.0", true, func(w *world) string { return "main" }, "v0.1.0"},
+		{"named by a short sha", "plain", "", false, func(w *world) string { return w.seed.head[:12] }, "v0.1.0"},
 	} {
-		t.Run(row.variant, func(t *testing.T) {
+		t.Run(row.name, func(t *testing.T) {
 			w := newWorld(t, row.variant)
+			if row.branch {
+				if _, err := gitIn(w.local, pinned(goEnv(filepath.Join(w.root, "gitonly-home")), w.local), "checkout", "-q", "-b", "bump"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if row.uncommitted != "" {
 				n := 0
 				for rel, data := range shared.files {
@@ -264,8 +293,19 @@ func TestPublishTagFollowsTheVersionConstant(t *testing.T) {
 					t.Fatalf(`no Go source holds "0.1.0" to change in the main checkout`)
 				}
 			}
+			if row.branch {
+				env := pinned(goEnv(filepath.Join(w.root, "gitonly-home")), w.local)
+				for _, args := range [][]string{{"add", "-u"}, {"commit", "-q", "-m", "bump the version on a branch"}} {
+					if _, err := gitIn(w.local, env, args...); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			checkout := w.tree(w.local)
-			obj := w.run(w.env(), "publish", w.seed.head, "--dry-run").ok(t)
+			obj := w.run(w.env(), "publish", row.named(w), "--dry-run").ok(t)
+			if c := str(t, obj, "commit"); c != w.seed.head {
+				t.Errorf("commit %s; want head's full sha %s", c, w.seed.head)
+			}
 			if tag := str(t, obj, "tag"); tag != row.want {
 				t.Errorf("tag %s; want %s", tag, row.want)
 			}
@@ -322,8 +362,9 @@ func addsAssets(c ghCall) bool {
 }
 
 // sequenceProblems reads one publish's gh calls against the intent's order
-// (测什么「调用顺序是建草稿 → 上传 → 核 → 公开」): the first write creates the release as a
-// draft; a call makes it public (edit --draft=false, or PATCH with
+// (测什么「调用顺序是建草稿 → 上传 → 核 → 公开」): the token's account is read (gh api user or
+// gh auth status, with the environment's token) before the first write;
+// the first write creates the release as a draft; a call makes it public (edit --draft=false, or PATCH with
 // draft=false); every asset-adding or release-creating call comes before
 // it; a successful read comes after the last asset-adding call and before
 // it. It returns what does not hold.
@@ -332,6 +373,12 @@ func sequenceProblems(calls []ghCall) []string {
 	ws := writes(calls)
 	if len(ws) == 0 {
 		return []string{"no write call to gh"}
+	}
+	firstWrite := slices.IndexFunc(calls, func(c ghCall) bool { return c.Write })
+	if !slices.ContainsFunc(calls[:firstWrite], func(c ghCall) bool {
+		return (c.Op == "api user" || c.Op == "auth status") && c.Exit == 0 && c.TokenOK
+	}) {
+		out = append(out, "no read of the token's account (gh api user, gh auth status) before the first write ([裁] 2026-12-16 17:04)")
 	}
 	if first := ws[0]; !(first.Op == "create" || first.Op == "api create") || !draftFlag(first) {
 		out = append(out, fmt.Sprintf("the first write is %q; want the release created as a draft", first.Args))
@@ -707,7 +754,8 @@ func TestPublishOfADraftLeftByAnotherCommitEndsOnTheNamedCommitOrRefuses(t *test
 // commit does.
 // Oracle: the fake GitHub moves the remote's main one commit on inside the
 // call that makes the release public, before it creates the tag; publish
-// --yes of head publishes with the tag on head — converged on head. The
+// --yes of "main" (the name, resolved to head at the start) publishes with
+// the tag on head — converged on head. The
 // tag on the moved main is red. (A main moved before the tool looks is the
 // premise table's case.)
 //
@@ -717,7 +765,7 @@ func TestPublishTagsTheNamedCommitEvenIfMainMovesAtTheLastMoment(t *testing.T) {
 	s := w.gh()
 	s.Faults.AdvanceMain = true
 	w.saveGH(s)
-	r := w.run(w.env(), "publish", w.seed.head, "--yes")
+	r := w.run(w.env(), "publish", "main", "--yes")
 	w.noUnsupported(w.calls())
 	r.ok(t)
 	if moved := w.remoteRefs()["refs/heads/main"]; moved == w.seed.head {

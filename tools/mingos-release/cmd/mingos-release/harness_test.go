@@ -66,7 +66,9 @@ package main
 //     (grouped by what the caller does next): usage; unknown_commit (the
 //     commit named is not in the main checkout); no_word_list
 //     (MINGOS_FORBIDDEN_WORDS_FILE not given); no_token (GH_TOKEN not
-//     given); main_out_of_sync (local main is not remote main; details
+//     given); wrong_account (the token belongs to another account than the
+//     studio's machine account; details login: the token's account, want:
+//     the machine account); main_out_of_sync (local main is not remote main; details
 //     local and remote: the two full shas); not_main_head (the commit named
 //     is not main's head); verdict_failed (the verdict did not pass);
 //     forbidden_content (a product holds a word of the list, /Users/ or
@@ -670,6 +672,8 @@ type world struct {
 	words  string
 	token  string
 	tmp    string
+	// otherToken is a valid token of another account (see initGitHub).
+	otherToken string
 }
 
 func newWorld(t *testing.T, variant string) *world {
@@ -682,15 +686,16 @@ func newWorld(t *testing.T, variant string) *world {
 	var tok [12]byte
 	_, _ = rand.Read(tok[:])
 	w := &world{t: t, seed: s, root: root,
-		home:   filepath.Join(root, "home"),
-		remote: filepath.Join(root, "remote.git"),
-		local:  filepath.Join(root, "checkout"),
-		bin:    filepath.Join(root, "bin"),
-		ghDir:  filepath.Join(root, "github"),
-		gitLog: filepath.Join(root, "git-args.log"),
-		words:  filepath.Join(root, "words.txt"),
-		token:  "ghp_madeup" + hex.EncodeToString(tok[:]),
-		tmp:    filepath.Join(root, "tmp"),
+		home:       filepath.Join(root, "home"),
+		remote:     filepath.Join(root, "remote.git"),
+		local:      filepath.Join(root, "checkout"),
+		bin:        filepath.Join(root, "bin"),
+		ghDir:      filepath.Join(root, "github"),
+		gitLog:     filepath.Join(root, "git-args.log"),
+		words:      filepath.Join(root, "words.txt"),
+		token:      "ghp_madeup" + hex.EncodeToString(tok[:]),
+		otherToken: "ghp_otheraccount" + hex.EncodeToString(tok[:]),
+		tmp:        filepath.Join(root, "tmp"),
 	}
 	for _, d := range []string{w.home, w.bin, w.ghDir, w.tmp} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

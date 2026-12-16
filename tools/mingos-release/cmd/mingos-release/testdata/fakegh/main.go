@@ -16,10 +16,15 @@
 //     precedence over previously stored credentials"); state.json's
 //     stored_login says one is there — on the development machine it is
 //     his own account — and the call then goes through as that account
-//     (logged with token_ok false, account "stored"); with no stored login,
-//     exit 4 with gh's "gh auth login" text. A token other than the one the
-//     state names (by its SHA-256): "gh: Bad credentials (HTTP 401)",
-//     exit 1.
+//     (logged with token_ok false); with no stored login, exit 4 with gh's
+//     "gh auth login" text. The state names the accounts tokens belong to:
+//     the world's token (token_sha256) is the studio's machine account
+//     (login); other_tokens are valid tokens of other accounts (his own,
+//     say), whose calls go through as those accounts — GitHub lets the
+//     owner write — logged with token_ok false. Any other token: "gh: Bad
+//     credentials (HTTP 401)", exit 1. Every call is logged with the login
+//     it ran as (account). gh api user answers {"login": …} for the token's
+//     account; gh auth status names it, as the real one does.
 //   - gh release create <tag> [files…] -R … [--draft[=bool]] [--target X]
 //     [-t T] [-n N | -F file|-] [--latest[=bool]] [--verify-tag]
 //     [--generate-notes] [-p]. With files and not --draft it does what gh
@@ -35,7 +40,9 @@
 //     bare repository creates the tag there at the target (the default
 //     branch's head when there is none), as GitHub does; a tag already
 //     there is left as it is (target_commitish: "Unused if the Git tag
-//     already exists"). Prints the html_url.
+//     already exists"). A target that is an abbreviated SHA is refused with
+//     422 when the tag would be created from it (gh's --target: "branch or
+//     full commit SHA"). Prints the html_url.
 //   - Latest: a release made public becomes the latest unless the call
 //     says otherwise (--latest=false, make_latest "false"), as GitHub's
 //     make_latest "Defaults to true for newly published releases"; a draft
@@ -139,13 +146,16 @@ type Faults struct {
 }
 
 type State struct {
-	Repo        string     `json:"repo"`
-	StoredLogin bool       `json:"stored_login"`
-	TokenSHA    string     `json:"token_sha256"`
-	NextID      int64      `json:"next_id"`
-	Uploaded    int        `json:"uploaded"` // successful asset uploads so far
-	Releases    []*Release `json:"releases"`
-	Faults      Faults     `json:"faults"`
+	Repo        string            `json:"repo"`
+	StoredLogin bool              `json:"stored_login"`
+	TokenSHA    string            `json:"token_sha256"`
+	Login       string            `json:"login"`        // the account of token_sha256
+	OtherTokens map[string]string `json:"other_tokens"` // sha256 of a token → its account
+	StoredName  string            `json:"stored_name"`  // the account of the stored login
+	NextID      int64             `json:"next_id"`
+	Uploaded    int               `json:"uploaded"` // successful asset uploads so far
+	Releases    []*Release        `json:"releases"`
+	Faults      Faults            `json:"faults"`
 }
 
 type Call struct {
@@ -153,7 +163,7 @@ type Call struct {
 	Op      string   `json:"op"`
 	Write   bool     `json:"write"`
 	TokenOK bool     `json:"token_ok"`
-	Account string   `json:"account,omitempty"` // "stored" when gh fell back to its stored login
+	Account string   `json:"account,omitempty"` // the login the call ran as
 	Exit    int      `json:"exit"`
 }
 
@@ -210,7 +220,14 @@ func run() (code int) {
 		if len(args) > 1 && args[1] == "status" {
 			call.Op = "auth status"
 			auth()
-			fmt.Fprintln(&stdout, "github.com\n  ✓ Logged in to github.com account (GH_TOKEN)")
+			source := "GH_TOKEN"
+			if os.Getenv("GH_TOKEN") == "" {
+				source = "GITHUB_TOKEN"
+			}
+			if os.Getenv("GH_TOKEN") == "" && os.Getenv("GITHUB_TOKEN") == "" {
+				source = "keyring"
+			}
+			fmt.Fprintf(&stdout, "github.com\n  ✓ Logged in to github.com account %s (%s)\n  - Active account: true\n  - Git operations protocol: https\n", call.Account, source)
 			return 0
 		}
 	case "release":
@@ -278,17 +295,22 @@ func auth() {
 		tok = os.Getenv("GITHUB_TOKEN")
 	}
 	if tok == "" && st.StoredLogin {
-		call.Account = "stored"
+		call.Account = st.StoredName
 		return
 	}
 	if tok == "" {
 		fail(4, "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.")
 	}
 	h := sha256.Sum256([]byte(tok))
-	if hex.EncodeToString(h[:]) != st.TokenSHA {
+	sum := hex.EncodeToString(h[:])
+	if login, ok := st.OtherTokens[sum]; ok {
+		call.Account = login
+		return
+	}
+	if sum != st.TokenSHA {
 		fail(1, "gh: Bad credentials (HTTP 401)")
 	}
-	call.TokenOK = true
+	call.TokenOK, call.Account = true, st.Login
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -471,6 +493,11 @@ func publish(r *Release, latest bool) {
 		if target == "" {
 			target = "main"
 		}
+		if shortSHA(target) {
+			// GitHub takes a branch name or a full commit SHA (gh: "Target
+			// branch or full commit SHA").
+			apiError(422, "Validation Failed", "https://docs.github.com/rest/releases/releases#update-a-release")
+		}
 		c, err := git("rev-parse", "-q", "--verify", target+"^{commit}")
 		if err != nil || c == "" {
 			apiError(422, "Validation Failed", "https://docs.github.com/rest/releases/releases#update-a-release")
@@ -482,6 +509,19 @@ func publish(r *Release, latest bool) {
 	r.Draft = false
 	r.Published = now()
 	markLatest(r, latest)
+}
+
+// shortSHA says whether s looks like an abbreviated commit SHA.
+func shortSHA(s string) bool {
+	if len(s) >= 40 || len(s) < 4 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
 }
 
 func newID() int64 {
@@ -1082,6 +1122,14 @@ func api(args []string) int {
 		endpoint = strings.ReplaceAll(strings.ReplaceAll(endpoint, "{owner}", o), "{repo}", n)
 	}
 	path, _, _ := strings.Cut(endpoint, "?")
+	if strings.TrimSuffix(path, "/") == "user" {
+		if method != "GET" {
+			return unsupported()
+		}
+		call.Op = "api user"
+		printBody(map[string]any{"login": call.Account, "id": 1000001, "node_id": "U_kw", "type": "User", "site_admin": false})
+		return 0
+	}
 	prefix := "repos/" + st.Repo + "/"
 	if !strings.HasPrefix(path, prefix) {
 		apiError(404, "Not Found", "https://docs.github.com/rest")

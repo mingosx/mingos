@@ -25,7 +25,8 @@ func (w *world) ghByHand(args ...string) {
 
 // The oracles' own controls (测试标准「1.6」: a check must be seen to accept the
 // right thing before its refusals mean anything; 「1.4」: the stand-in reacts
-// as the real gh does). Nothing of the tool runs here: the release is the
+// as the real gh does). The sequence starts by reading the token's
+// account (gh api user). Nothing of the tool runs here: the release is the
 // harness's own build of head, and the fake GitHub is driven by hand.
 // Oracle: the reference release passes every product check the build tests
 // apply (nine files, build information, no home path, SHA256SUMS that the
@@ -65,6 +66,7 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 	for _, n := range wantNames {
 		paths = append(paths, filepath.Join(dir, n))
 	}
+	w.ghByHand("api", "user")
 	w.ghByHand("release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", w.seed.head, "--title", "v0.1.0", "--notes", "mingos v0.1.0, commit "+w.seed.head+"; see README")
 	w.ghByHand(append([]string{"release", "upload", "v0.1.0", "-R", repoName}, paths...)...)
 	w.ghByHand("release", "view", "v0.1.0", "-R", repoName, "--json", "assets")

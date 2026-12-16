@@ -54,13 +54,16 @@ type ghFaults struct {
 }
 
 type ghState struct {
-	Repo        string       `json:"repo"`
-	StoredLogin bool         `json:"stored_login"`
-	TokenSHA    string       `json:"token_sha256"`
-	NextID      int64        `json:"next_id"`
-	Uploaded    int          `json:"uploaded"`
-	Releases    []*ghRelease `json:"releases"`
-	Faults      ghFaults     `json:"faults"`
+	Repo        string            `json:"repo"`
+	StoredLogin bool              `json:"stored_login"`
+	TokenSHA    string            `json:"token_sha256"`
+	Login       string            `json:"login"`
+	OtherTokens map[string]string `json:"other_tokens"`
+	StoredName  string            `json:"stored_name"`
+	NextID      int64             `json:"next_id"`
+	Uploaded    int               `json:"uploaded"`
+	Releases    []*ghRelease      `json:"releases"`
+	Faults      ghFaults          `json:"faults"`
 }
 
 type ghCall struct {
@@ -74,14 +77,27 @@ type ghCall struct {
 
 func (w *world) ghStatePath() string { return filepath.Join(w.ghDir, "state.json") }
 
-// initGitHub writes the empty state: the one repository, the token the
-// fake accepts (by its SHA-256), and a login gh has stored — as on the
-// development machine, where it is his own account: a gh call without a
-// token in the environment goes through as that account.
+// initGitHub writes the empty state: the one repository; the world's
+// token, which belongs to the studio's machine account; another valid
+// token, w.otherToken, belonging to another account (his own, say); and a
+// login gh has stored — as on the development machine, where it is his own
+// account: a gh call without a token in the environment goes through as
+// that account.
 func (w *world) initGitHub() {
 	w.t.Helper()
-	w.saveGH(ghState{Repo: repoName, StoredLogin: true, TokenSHA: sha([]byte(w.token)), NextID: 1000})
+	w.saveGH(ghState{Repo: repoName, StoredLogin: true, StoredName: personalLogin,
+		TokenSHA: sha([]byte(w.token)), Login: machineLogin,
+		OtherTokens: map[string]string{sha([]byte(w.otherToken)): personalLogin}, NextID: 1000})
 }
+
+// machineLogin is the studio's machine account, the only one that may
+// publish ([裁] 2026-12-16 17:04「核令牌所属的登录名等于工作室机器号」); written out here
+// from the project's record of it. personalLogin stands for any other
+// account a token may belong to (made up).
+const (
+	machineLogin  = "mupenzibosco-glitch"
+	personalLogin = "someone-personal"
+)
 
 func (w *world) gh() ghState {
 	w.t.Helper()
