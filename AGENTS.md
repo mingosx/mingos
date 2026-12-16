@@ -14,16 +14,15 @@
 代码与意图页都经 PR 进主干，本机不再跑合回前的判决（只留边写边跑的内循环）：
 
 1. 推之前把本机主干并进要推的分支：主干上随写随提交的意图页跟着同一个 PR 合进去。
-2. 推之前用私有词表扫一遍要公开的东西，两样都零命中才推——推上去就收不回：开过 PR 的提交留在 `refs/pull/<PR>/head`，GitHub 把它标成只读。
-	- 文字：分支名、要推的每个提交的说明、PR 标题与正文。忽略大小写，`#` 开头的行是注释；词后带 ` !docs` 的照样算命中（` !docs` 只让 `docs/` 下的文件免查）。
-	- 内容：`git rev-list origin/main..<要推的头>` 里的每个提交（中间的提交推上去同样公开），各在一份干净检出里（`git worktree add --detach <临时目录> <提交>`，用完 `git worktree remove`）跑 `MINGOS_FORBIDDEN_WORDS_FILE=<词表的绝对路径> go tool mingos-test TestNoTrackedFileContainsForbiddenWords`：退 0、汇总的 outcomes 里它是 pass（不在 switched_off 里）才算扫过。
+2. 推之前用私有词表扫一遍要公开的东西，零命中才推——推上去就收不回：开过 PR 的提交留在 `refs/pull/<PR>/head`，GitHub 把它标成只读。扫法只有一种：扫内容的那条测试，`MINGOS_FORBIDDEN_WORDS_FILE=<词表的绝对路径> go tool mingos-test TestNoTrackedFileContainsForbiddenWords`，退 0、汇总的 outcomes 里它是 pass（不在 switched_off 里）才算扫过。它扫 `git ls-files` 列出的每个文件的工作区内容与路径，词表照它自己的读法读（大小写、注释、` !docs`）；不另写 grep。
+	- 内容：`git rev-list origin/main..<要推的头>` 里的每个提交（中间的提交推上去同样公开），各在一份干净检出里（`git worktree add --detach <临时目录> <提交>`）跑它。
+	- 文字：在要推的头提交那份检出里，把分支名、`git log --format='%an <%ae>%n%cn <%ce>%n%B' origin/main..<要推的头>`（每个提交的作者、提交者的名字与邮箱、提交说明）、PR 标题与正文写进检出根下的一个文件，`git add` 它（不提交），再跑它一次。文件在根下、不在 `docs/` 下，带 ` !docs` 的词照样查。
+	- 用完先撤掉那个文件（`git restore --staged <文件>`，再删掉它），再 `git worktree remove <临时目录>`：检出里留着暂存或多出来的文件时它拒绝删。
 3. 用工作室机器号推分支、开 PR。`git push` 经代码仓本地配置的凭证助手拿机器号的令牌，取不到就推不上去。`gh` 不给令牌时用本机 gh 的默认登录号，不是机器号；`GH_TOKEN` 为空时它同样落回默认号、照样成功。所以每一条 `gh` 写命令都这样起，取令牌失败或取到空即停：`t="$(gh auth token -h github.com -u <机器号>)" && [ -n "$t" ] && GH_TOKEN="$t" gh <命令>`（机器号的登录名是 `tools/mingos-release/internal/github` 里的 `MachineLogin`）；第一条之前先用同样的起法跑 `gh api user --jq .login`，读出的是机器号才往下走。开 PR 用 `gh pr create`。
-4. 记下推上去那一刻的分支头，挂自动合并：`gh pr merge <PR> --auto --match-head-commit <那个分支头>`。合并方式由合并队列定（普通合并，测试定稿与代码两个提交号留在主干历史上），禁用 `--admin`（它绕过合并队列）。这个钉只在挂上的那一刻核对分支头：挂上之后再往这个分支推，有写权限的号（机器号也是）推的不会关掉自动合并，合进去的就是新的头；PR 已在合并队列里时，`gh pr merge --disable-auto` 与重挂都什么也不做、照样退 0，gh 也不能把 PR 移出队列。所以挂上之后不往这个 PR 推，退出码不当证据，看状态：
-	- 要往一个已开的 PR 推新提交，先读它此刻的状态：`gh pr view <PR> --json autoMergeRequest,headRefOid`，读到 `autoMergeRequest` 为 `null`（自动合并已关）才推，推完用新的头重挂（本步开头那条）。
-	- PR 在不在合并队列里，`gh pr view` 读不出（它的 JSON 字段里没有这一项）；PR 在队列里时 `autoMergeRequest` 读到什么也没核过。首次真走一趟时把这两样核出来写在这里；核出来之前，挂上之后只等它合进主干或被踢出队列，不往里推。
+4. 记下推上去那一刻的分支头，挂自动合并：`gh pr merge <PR> --auto --match-head-commit <那个分支头>`。合并方式由合并队列定（普通合并，测试定稿与代码两个提交号留在主干历史上），禁用 `--admin`（它绕过合并队列）。挂上之后不再往这个 PR 推：要改，就关掉它（`gh pr close <PR>`，照第 3 步的起法），从新分支另开 PR，重新走第 1–4 步。
 5. 读到真合进主干、远端此刻的主干含那个代码提交才算合回：先 `git fetch origin main`，再 `git merge-base --is-ancestor <代码提交> origin/main` 退 0；「挂上了自动合并」不算。
 6. 本机主干跟上远端：`git pull --rebase`（普通合并保留原提交，已合进去的不会被改写；本机还没推的意图页提交接到远端主干之后）。
-7. 被踢出合并队列先读原因（检查的运行日志）：机器忙一类的假红，重新入队并记这是第几趟、为什么；真红回去修，修完照第 2 步扫过、照第 4 步读过状态，再推到同一个 PR、重挂。
+7. 检查红了（入队之前，或被踢出合并队列）先读原因（检查的运行日志）：机器忙一类的假红，重跑那趟检查（`gh run rerun <运行号> --failed`）或重新入队（第 4 步那条），并记这是第几趟、为什么；真红回去修，修完照第 4 步关掉这个 PR、另开。
 
 收货那批提交单开一个只改文档的 PR 合进去，同样跑全量（文档也要扫词）。
 
