@@ -20,7 +20,7 @@ const Name = "mingos-release"
 
 // Exit codes beyond the shared 0, 1 and 2.
 const (
-	ExitFailed   = 3 // nothing was carried out: the error object's code says why, or stderr when stdout could not be written
+	ExitFailed   = 3 // the command stopped before its end: the error object says why and, for publish, what the run wrote and read; stderr when stdout could not be written
 	ExitInternal = 4 // a bug in the tool
 )
 
@@ -29,7 +29,7 @@ var Codes = cli.Table{
 	{Code: cli.ExitOK, Name: "ok", Meaning: "built; published, or it already was (the outcome says which); a dry run listed what a run would write; help or version printed"},
 	{Code: cli.ExitAttention, Name: "attention", Meaning: "never from this tool: a build and a publish are one unit each"},
 	{Code: cli.ExitUsage, Name: "usage", Meaning: "the command line is wrong"},
-	{Code: ExitFailed, Name: "failed", Meaning: "the command did not reach its end: the error object's code says why and what, if anything, was written — for publish, whether nothing is public, a draft is left, the release is public, or that is not known (a dry run that can tell the run would fail says the same); or the result could not be written to stdout (stderr says why)"},
+	{Code: ExitFailed, Name: "failed", Meaning: "the command stopped before its end: the error object's code says why; for publish its run lists every write call the run made on GitHub and the release as the run last read it (a dry run that can tell the run would fail says the same, its run empty of writes); or the result could not be written to stdout (stderr says why)"},
 	{Code: ExitInternal, Name: "internal", Meaning: "a bug in the tool"},
 }
 
@@ -55,7 +55,7 @@ var Commands = []Command{
 		Output:      "commit (full id), tag, dir (the fixed release directory), dir_base_from (the variable the cache base came from), files [{name, size, sha256}] — every file it wrote"},
 	{Name: CmdPublish, Arguments: "<commit>: as for build; it must be main's head", Options: []string{optDryRun, optYes},
 		Description: "publish the commit's release on GitHub as the machine account, given only in GH_TOKEN: local main must be the remote's main and the commit its head, the token the machine account's, the verdict (go tool mingos-test verdict in a clean clone) passed, the build clean; the tag v<version> (the version both programs carry) must be free or on the commit. A draft first — a draft an earlier run left is taken over, what it holds right kept — then the uploads, every asset read back and held to the build, and only then public and the latest; GitHub makes the tag on the commit then. Every update of the draft and the call that makes it public name the tag. The outcome of that call is taken from the release read back after it, not from its reply; once it is made nothing more is written. A release already public is never changed: the same build is already_published, another is refused. The title and notes are a fixed template of the tag, the commit id and constant text, not scanned; the main checkout is only read; below the cache base only the verdict writes, its pass record (mingos/test, written by go tool mingos-test)",
-		Output:      "dry_run, outcome (published | already_published; a dry run's is what the run would report), commit, tag, title, notes (in full), url, plan (a dry run's: draft {id, target} taken over or null, keep, delete, upload — asset names), files [{name, size, sha256}] — every file of the release"},
+		Output:      "an error object carries run {wrote: every write call the run made on GitHub, release_read: the release as the run last read it, null when it read none}. Otherwise: dry_run, outcome (published | already_published; a dry run's is what the run would report), commit, tag, title, notes (in full), url, plan (a dry run's: draft {id, target} taken over or null, keep, delete, upload — asset names), files [{name, size, sha256}] — every file of the release"},
 }
 
 const (

@@ -189,10 +189,12 @@ func (o output) result(ctx context.Context, readOnly bool, v any) int {
 	return o.emit(readOnly, cli.ExitOK, v)
 }
 
-// errorOut is an error object carrying the tool's program and version.
+// errorOut is an error object carrying the tool's program and version,
+// and for publish what the run did on GitHub.
 type errorOut struct {
 	*cli.Error
 	head
+	Run any `json:"run,omitempty"`
 }
 
 func (o output) fail(ctx context.Context, err error) int {
@@ -207,7 +209,7 @@ func (o output) fail(ctx context.Context, err error) int {
 	if e.Code == failure.Usage {
 		exit = cli.ExitUsage
 	}
-	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, failure.HintFor(e), e.Details), o.heading()})
+	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, failure.HintFor(e), e.Details), o.heading(), e.Run})
 }
 
 func (o output) emit(readOnly bool, exit int, v any) int {
@@ -222,7 +224,7 @@ func (o output) emit(readOnly bool, exit int, v any) int {
 // Crash is the error object for a bug, written by the entry's crash
 // handler; it returns the code to exit with.
 func Crash(id Identity, w io.Writer, v any) int {
-	_ = cli.NewLines(w, false).Emit(errorOut{cli.NewError(string(failure.Internal), fmt.Sprintf("%s crashed: %v", Name, v), failure.CrashHint, nil), head{Name, id.Version}})
+	_ = cli.NewLines(w, false).Emit(errorOut{cli.NewError(string(failure.Internal), fmt.Sprintf("%s crashed: %v", Name, v), failure.CrashHint, nil), head{Name, id.Version}, nil})
 	return ExitInternal
 }
 

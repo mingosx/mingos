@@ -42,6 +42,40 @@ type Env struct {
 	Input    build.Input // what the build checks against (its Commit is set here)
 	CloneEnv []string    // the environment of git in the clone
 	Tmp      string      // a directory of this run's own, removed after it
+	trace    *Trace      // what a publish wrote on GitHub and read of the release
+}
+
+// Trace is what one publish did on GitHub, as far as it got: every write
+// call it made, in order, and the release as it last read it. Every error
+// of a publish carries it, so what is said about GitHub after a failure
+// rests on what this run did and read, never on where the run stopped.
+type Trace struct {
+	Wrote []string     `json:"wrote"`        // each write call: what it asked, and "failed" when gh said so
+	Read  *ReleaseRead `json:"release_read"` // null: this run did not read the release
+}
+
+// ReleaseRead is the release for the tag as this run last read it.
+type ReleaseRead struct {
+	Found bool   `json:"found"` // false: no release carried the tag
+	ID    int64  `json:"id,omitempty"`
+	Draft bool   `json:"draft"`
+	Tag   string `json:"tag,omitempty"`
+	URL   string `json:"url,omitempty"`
+}
+
+func (t *Trace) wrote(call string, err error) {
+	if err != nil {
+		call += " (failed)"
+	}
+	t.Wrote = append(t.Wrote, call)
+}
+
+func (t *Trace) read(r *github.Release) {
+	if r == nil {
+		t.Read = &ReleaseRead{}
+		return
+	}
+	t.Read = &ReleaseRead{Found: true, ID: r.ID, Draft: r.Draft, Tag: r.Tag, URL: r.URL}
 }
 
 // Built is what build reports.
@@ -130,6 +164,12 @@ func (e Env) input(commit string) build.Input {
 	return in
 }
 
+// When a published_mismatch was read (its details.read).
+const (
+	readBeforeWriting   = "before_any_write"
+	readAfterPublishing = "after_the_publishing_call"
+)
+
 // Outcome is how a publish ended.
 type Outcome string
 
@@ -168,8 +208,18 @@ type Result struct {
 }
 
 // Publish publishes the commit name names, or with dryRun says what that
-// would write.
+// would write. An error carries the run's Trace.
 func Publish(ctx context.Context, e Env, name string, dryRun bool) (Result, error) {
+	e.trace = &Trace{Wrote: []string{}}
+	res, err := e.publish(ctx, name, dryRun)
+	var f *failure.Error
+	if errors.As(err, &f) {
+		f.Run = e.trace
+	}
+	return res, err
+}
+
+func (e Env) publish(ctx context.Context, name string, dryRun bool) (Result, error) {
 	commit, err := e.premises(ctx, name)
 	if err != nil {
 		return Result{}, err
@@ -200,6 +250,7 @@ func Publish(ctx context.Context, e Env, name string, dryRun bool) (Result, erro
 		return Result{}, err
 	}
 	draft, plan, done, err := decide(rel, tagged, rels)
+	e.trace.read(readOf(rels))
 	switch {
 	case err != nil:
 		return Result{}, err
@@ -303,8 +354,8 @@ func decide(rel build.Release, tagged string, rels []github.Release) (*github.Re
 			diff = append(diff, fmt.Sprintf("the remote has no tag %s", rel.Tag))
 		}
 		if len(diff) > 0 {
-			return nil, Plan{}, nil, failure.New(failure.PublishedMismatch, map[string]any{"release": r.ID, "url": r.URL, "made_public": false, "differences": diff},
-				"%s is public and differs from the build of %s: %s", r, rel.Commit, strings.Join(diff, "; "))
+			return nil, Plan{}, nil, failure.New(failure.PublishedMismatch, map[string]any{"release": r.ID, "url": r.URL, "read": readBeforeWriting, "differences": diff},
+				"read before any write, %s is public and differs from the build of %s: %s", r, rel.Commit, strings.Join(diff, "; "))
 		}
 		return nil, Plan{}, &r, nil
 	}
@@ -377,12 +428,20 @@ func (e Env) write(ctx context.Context, rel build.Release, page github.Page, dra
 	var err error
 	switch {
 	case draft == nil:
-		if d, err = e.GH.CreateDraft(ctx, rel.Tag, page); err != nil {
+		d, err = e.GH.CreateDraft(ctx, rel.Tag, page)
+		call := "create a draft for " + rel.Tag
+		if err == nil {
+			call += fmt.Sprintf(" → release %d", d.ID)
+		}
+		e.trace.wrote(call, err)
+		if err != nil {
 			return "", err
 		}
 	case draft.Name != page.Title || draft.Body != page.Notes || draft.Target != page.Target || draft.Prerelease:
 		d = *draft
-		if err := e.GH.UpdateDraft(ctx, d.ID, rel.Tag, page); err != nil {
+		err := e.GH.UpdateDraft(ctx, d.ID, rel.Tag, page)
+		e.trace.wrote(fmt.Sprintf("update draft %d (tag, target, title, notes)", d.ID), err)
+		if err != nil {
 			return "", err
 		}
 	default:
@@ -390,7 +449,9 @@ func (e Env) write(ctx context.Context, rel build.Release, page github.Page, dra
 	}
 	for _, a := range d.Assets {
 		if slices.Contains(plan.Delete, a.Name) {
-			if err := e.GH.DeleteAsset(ctx, a.ID); err != nil {
+			err := e.GH.DeleteAsset(ctx, a.ID)
+			e.trace.wrote(fmt.Sprintf("delete asset %d (%s) of draft %d", a.ID, a.Name, d.ID), err)
+			if err != nil {
 				return "", err
 			}
 		}
@@ -401,16 +462,21 @@ func (e Env) write(ctx context.Context, rel build.Release, page github.Page, dra
 			paths = append(paths, rel.Path(f))
 		}
 	}
-	if err := e.GH.Upload(ctx, rel.Tag, paths); err != nil {
-		return "", incomplete(rel, "an upload failed", err)
+	if len(paths) > 0 {
+		err := e.GH.Upload(ctx, rel.Tag, paths)
+		e.trace.wrote(fmt.Sprintf("upload %d files to the draft of %s: %s", len(paths), rel.Tag, strings.Join(plan.Upload, ", ")), err)
+		if err != nil {
+			return "", incomplete(rel, "an upload failed", err)
+		}
 	}
 	got, err := e.GH.Get(ctx, d.ID)
 	if err != nil {
 		return "", err
 	}
+	e.trace.read(&got)
 	if diff := pageDifferences(got, rel, page); len(diff) > 0 {
 		return "", failure.New(failure.PublishIncomplete, map[string]any{"release": d.ID, "url": got.URL, "differences": diff},
-			"the draft %d is not what is to be published, as GitHub reports it: %s; it stays a draft", d.ID, strings.Join(diff, "; "))
+			"read back before the call making it public, release %d is not what is to be published: %s; the run made no such call", d.ID, strings.Join(diff, "; "))
 	}
 	if _, err := e.tagFree(ctx, rel); err != nil {
 		return "", err
@@ -425,6 +491,7 @@ func (e Env) write(ctx context.Context, rel build.Release, page github.Page, dra
 // call is made nothing more is written: a public release is never changed.
 func (e Env) makePublic(ctx context.Context, id int64, rel build.Release) (string, error) {
 	callErr := e.GH.Publish(ctx, id, rel.Tag)
+	e.trace.wrote(fmt.Sprintf("make release %d public on %s, the latest", id, rel.Tag), callErr)
 	details := map[string]any{"release": id}
 	if callErr != nil {
 		details["call"] = callErr.Error()
@@ -435,10 +502,11 @@ func (e Env) makePublic(ctx context.Context, id int64, rel build.Release) (strin
 		return "", failure.New(failure.PublishIndeterminate, details,
 			"the call making release %d public was made, and the release could not be read back: whether it is public is not known", id)
 	}
+	e.trace.read(&got)
 	if got.Draft {
 		details["url"] = got.URL
 		return "", failure.New(failure.PublishIncomplete, details,
-			"the call making release %d public did not take effect: read back, it is still a draft; nothing is public", id)
+			"read back after the call making it public, release %d is a draft", id)
 	}
 	return got.URL, e.published(ctx, got, rel)
 }
@@ -469,7 +537,7 @@ func incomplete(rel build.Release, what string, err error) error {
 	if errors.As(err, &f) {
 		details["gh"] = f.Details
 	}
-	return failure.New(failure.PublishIncomplete, details, "%s: %v; the release stays a draft", what, err)
+	return failure.New(failure.PublishIncomplete, details, "%s: %v; the run made no call to make the release public", what, err)
 }
 
 // published holds the release this run made public, as read back, to the
@@ -481,16 +549,18 @@ func (e Env) published(ctx context.Context, pub github.Release, rel build.Releas
 		diff = append(diff, fmt.Sprintf("it carries the tag %q, not %s", pub.Tag, rel.Tag))
 	}
 	on, err := e.Git.RemoteTag(ctx, rel.Tag)
-	if err != nil {
+	switch {
+	case err != nil && len(diff) > 0:
+		diff = append(diff, fmt.Sprintf("the remote's tag %s could not be read: %v", rel.Tag, err))
+	case err != nil:
 		return failure.New(failure.PublishIndeterminate, map[string]any{"release": pub.ID, "url": pub.URL, "read_back": err.Error()},
-			"%s is public, and the remote's tag %s could not be read: whether it names the commit is not known", pub, rel.Tag)
-	}
-	if on != rel.Commit {
+			"%s reads back public and as built, and the remote's tag %s could not be read: whether it names the commit is not known", pub, rel.Tag)
+	case on != rel.Commit:
 		diff = append(diff, fmt.Sprintf("the remote's tag %s names %q, not the commit", rel.Tag, on))
 	}
 	if len(diff) > 0 {
-		return failure.New(failure.PublishedMismatch, map[string]any{"release": pub.ID, "url": pub.URL, "made_public": true, "differences": diff},
-			"this run made %s public, and read back it differs from the build: %s", pub, strings.Join(diff, "; "))
+		return failure.New(failure.PublishedMismatch, map[string]any{"release": pub.ID, "url": pub.URL, "read": readAfterPublishing, "differences": diff},
+			"read back after this run's call making it public, %s is public and differs from the build: %s", pub, strings.Join(diff, "; "))
 	}
 	return nil
 }
@@ -506,4 +576,18 @@ An early version without a signature: SHA256SUMS lets you check that a download 
 早期版本，没有签名：SHA256SUMS 只能核对下载有没有损坏，核对不了有没有被人掉包。不经插件怎么装、怎么核对下载，见 README：https://github.com/%[3]s#readme
 `, rel.Tag, rel.Commit, github.Repo)
 	return github.Page{Title: "mingos " + rel.Tag, Notes: notes, Target: rel.Commit}
+}
+
+// readOf is the release gh acts on for the tag among rels: the public one,
+// else the first draft; nil when none carries it.
+func readOf(rels []github.Release) *github.Release {
+	for i := range rels {
+		if !rels[i].Draft {
+			return &rels[i]
+		}
+	}
+	if len(rels) > 0 {
+		return &rels[0]
+	}
+	return nil
 }

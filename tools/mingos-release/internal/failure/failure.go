@@ -48,46 +48,52 @@ type Info struct {
 	Hint    string `json:"hint"`
 }
 
-// Table is every code with its meaning and the caller's next step.
+// Table is every code with its meaning and the caller's next step. A
+// meaning says only what the run did and read before it stopped: where it
+// read the release, that reading is in the error's details or, for a
+// publish, its run — every write call the run made on GitHub, and the
+// release as the run last read it. No meaning asserts where a release on
+// GitHub stands.
 var Table = []Info{
-	{Usage, "the command line is wrong (exit 2)", "--help lists the commands and their options"},
-	{ConfirmationRequired, "publish was given neither --dry-run nor --yes; nothing was read or written",
+	{Usage, "the command line is wrong (exit 2); nothing was run", "--help lists the commands and their options"},
+	{ConfirmationRequired, "publish was given neither --dry-run nor --yes; the run read and wrote nothing",
 		"run publish <commit> --dry-run, show what it lists, then publish <commit> --yes"},
-	{MissingTool, "git, go or gh is not on PATH (details.tool)", "put the directory holding it on PATH"},
-	{NoWordList, "MINGOS_FORBIDDEN_WORDS_FILE is unset, not an absolute path, unreadable, not of the list's format, or holds no word: the products cannot be scanned, so nothing is put out",
+	{MissingTool, "git, go or gh is not on PATH (details.tool); the run read and wrote nothing", "put the directory holding it on PATH"},
+	{NoWordList, "MINGOS_FORBIDDEN_WORDS_FILE is unset, not an absolute path, unreadable, not of the list's format, or holds no word: the products cannot be scanned; the run wrote nothing",
 		"set MINGOS_FORBIDDEN_WORDS_FILE to the private word list"},
-	{NoCacheBase, "no cache base directory for the fixed release directory: " + basedir.VarHome + " is unset or not an absolute path (and " + basedir.VarXDGCacheHome + " holds none)",
+	{NoCacheBase, "no cache base directory for the fixed release directory: " + basedir.VarHome + " is unset or not an absolute path (and " + basedir.VarXDGCacheHome + " holds none); the run wrote nothing",
 		"set " + basedir.VarHome + " to an absolute path"},
-	{NoToken, "GH_TOKEN is unset or empty; GITHUB_TOKEN and a login gh has stored do not count: they may belong to another account",
+	{NoToken, "GH_TOKEN is unset or empty; GITHUB_TOKEN and a login gh has stored do not count: they may belong to another account; the run wrote nothing",
 		"give the machine account's token in GH_TOKEN, in the environment"},
-	{WrongAccount, "the token in GH_TOKEN belongs to another account than the studio's machine account (details: login, want); nothing was written on GitHub",
+	{WrongAccount, "the token in GH_TOKEN belongs to another account than the studio's machine account (details: login, want); the run read that and wrote nothing on GitHub",
 		"give the machine account's token in GH_TOKEN"},
-	{UnknownCommit, "the commit named is not in the main checkout (the working directory's repository)",
+	{UnknownCommit, "the commit named is not in the main checkout (the working directory's repository); the run wrote nothing",
 		"name a commit, branch or tag the main checkout holds"},
-	{MainOutOfSync, "local main is not the remote's main (details: local, remote); nothing was written on GitHub",
+	{MainOutOfSync, "local main is not the remote's main (details: local, remote, as the run read them); the run wrote nothing on GitHub",
 		"push or pull until both name the same commit, then run again"},
-	{NotMainHead, "the commit named is not main's head (details: commit, main); only main's head is published",
+	{NotMainHead, "the commit named is not main's head (details: commit, main); only main's head is published; the run wrote nothing on GitHub",
 		"publish main's head, or merge into main first"},
-	{VerdictFailed, "go tool mingos-test verdict did not pass on the commit (details: exit, verdict); nothing was written on GitHub",
+	{VerdictFailed, "go tool mingos-test verdict did not pass on the commit (details: exit, verdict); the run wrote nothing on GitHub or in the fixed release directory",
 		"run the verdict on the commit, fix what it reports, then publish the fixed commit"},
-	{BuildFailed, "a clean clone of the commit could not be built into a release: the clone, a go build, a program's build information, or the root's and the installer's --version (details say which); nothing was put out",
+	{BuildFailed, "the commit could not be built into a release: a go build, a program's build information, or the root's and the installer's --version (details say which); the run wrote nothing on GitHub and left the fixed release directory as it was",
 		"fix what details say, then run again"},
-	{ForbiddenContent, "a product holds a word of the list, /Users/, /home/ or the build machine's home (details.files); nothing was put out",
+	{ForbiddenContent, "a program holds a word of the list, /Users/, /home/ or the build machine's home (details: files, findings); the run wrote nothing on GitHub and left the fixed release directory as it was",
 		"remove it from the code, commit, then build or publish that commit"},
-	{TagTaken, "the tag exists on the remote and names another commit (details: tag, names); found before any write, or before the call that would make the release public: nothing is public",
+	{TagTaken, "the remote's tag names another commit (details: tag, names, as the run read them); the run stopped there, before any call making the release public — run.wrote lists what it wrote on GitHub before (nothing when it read this before any write)",
 		"raise the version constant in a commit of its own, then publish that commit"},
-	{SeveralDrafts, "several drafts carry the tag, so which one gh acts on is undefined (details.drafts); nothing was written on GitHub",
+	{SeveralDrafts, "the run read several drafts carrying the tag, so which one gh acts on is undefined (details.drafts); it wrote nothing on GitHub",
 		"delete the drafts that are not wanted on the release page, then run again"},
-	{PublishedMismatch, "the release is public and differs from the build (details.differences): either it was found so before anything was written (details.made_public false), or this run made it public and read it back so (details.made_public true) — it is public now either way, and this tool never changes it",
-		"look at the release page named in details.url"},
-	{PublishIncomplete, "an upload failed, a draft read back differs from the build (assets, tag, target), or the call that makes it public did not take effect as read back (details): the release is a draft and nothing is public",
-		"run the same publish again: it keeps what is right and finishes the rest"},
-	{PublishIndeterminate, "the call that makes the release public was made, and the release (or its tag) could not be read back (details: call, read_back): it may be public or still a draft",
+	{PublishedMismatch, "the run read the release public and different from the build (details: url, differences, read) — read before any write (details.read before_any_write; the run wrote nothing on GitHub), or read back after the run's call making it public (after_the_publishing_call); after either reading it writes nothing more",
+		"look at the release page in details.url; when details.read is after_the_publishing_call and the only difference is the remote's tag, run the same publish again first: on GitHub it only reads on that path, and reports already_published once the tag is there"},
+	{PublishIncomplete, "the run stopped before it read the release back public as built: an upload failed (details.gh), the draft read back before the publishing call differs from what is to be published (details.differences), or the release read back after the publishing call is a draft; run says what it wrote and last read",
+		"run the same publish again: it reads where the release stands, keeps what is right and finishes the rest"},
+	{PublishIndeterminate, "the run made the call that makes the release public, and could not read the release, or its tag, back (details: call, read_back): the run knows nothing of whether it is public",
 		"run the same publish again: it reads where the release stands — already_published if it is public and as built, otherwise it finishes the draft"},
-	{GitFailed, "git failed in the main checkout or reading the remote (details: args, exit, stderr)", "fix what details.stderr says, then run again"},
-	{GitHubFailed, "gh reported a failure before the call that makes the release public (details: args, exit, stderr, GitHub's own body when it sent one): nothing is public; a draft may hold part of the release",
-		"fix what details say, then run again"},
-	{IOFailed, "reading or writing the file system failed (details: op, path, error)", "fix what details.error says, then run again"},
+	{GitFailed, "git failed in the main checkout or reading the remote (details: args, exit, stderr); for publish, run says what the run wrote on GitHub before and last read of the release",
+		"fix what details.stderr says, then run the same command again: publish reads where the release stands before it writes"},
+	{GitHubFailed, "a gh call failed (details: args, exit, stderr, GitHub's own body when it sent one); run says what the run wrote on GitHub before it and last read of the release",
+		"fix what details say, then run the same publish again: it reads where the release stands before it writes"},
+	{IOFailed, "reading or writing the file system failed (details: op, path, error — where the old release directory is left, when it is)", "fix what details.error says, then run again"},
 	{Internal, "a bug in the release tool (exit 4)", CrashHint},
 }
 
@@ -100,6 +106,7 @@ type Error struct {
 	Message string
 	Hint    string // the next step for this case; "" for the table's
 	Details any    // nil when there are none
+	Run     any    // what the run did on GitHub and read of the release (a publish's); nil for other commands
 }
 
 func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
