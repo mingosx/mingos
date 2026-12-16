@@ -92,10 +92,12 @@
 //     HTTP 502 or with a connection reset (no HTTP status at all), as when
 //     the reply is lost on the way back (the caller cannot tell it
 //     happened); "refused" — the same call fails with HTTP 502 before it
-//     takes effect (the release stays a draft); reads_fail_after_publish —
-//     once a call that would make a release public has been made, every
-//     read (release view, release list, api GET) fails with HTTP 502, as
-//     when GitHub is down right after it, until the test clears it.
+//     takes effect (the release stays a draft); reads_fail_after_publish
+//     "502" or "reset" — once a call that would make a release public has
+//     been made, every read (release view, release list, api GET but
+//     /user) fails, with HTTP 502 or a connection reset, as when GitHub's
+//     reads are down right after it, until the test clears it; writes still
+//     go through.
 //   - An update (PATCH) of a draft that does not name tag_name takes the
 //     draft off its tag: it is left on its untagged-… placeholder and is
 //     published under that name, as GitHub does (gh's edit.go always sends
@@ -165,8 +167,8 @@ type Faults struct {
 	// ReadsFailAfterPublish: once a call that would make a release public
 	// has been made, every read fails with HTTP 502 until the test clears
 	// it (PublishTried records that the call was made).
-	ReadsFailAfterPublish bool `json:"reads_fail_after_publish,omitempty"`
-	PublishTried          bool `json:"publish_tried,omitempty"`
+	ReadsFailAfterPublish string `json:"reads_fail_after_publish,omitempty"`
+	PublishTried          bool   `json:"publish_tried,omitempty"`
 }
 
 type State struct {
@@ -485,15 +487,19 @@ func release(sub string, args []string) int {
 
 // readGate fails a read while reads_fail_after_publish holds.
 func readGate() {
-	if st.Faults.ReadsFailAfterPublish && st.Faults.PublishTried {
-		apiError(502, "Bad Gateway", "https://docs.github.com/rest")
+	if st.Faults.ReadsFailAfterPublish == "" || !st.Faults.PublishTried {
+		return
 	}
+	if st.Faults.ReadsFailAfterPublish == "reset" {
+		fail(1, "Get \"https://api.github.com/repos/%s/releases\": read tcp 192.0.2.10:52046->140.82.112.6:443: read: connection reset by peer", st.Repo)
+	}
+	apiError(502, "Bad Gateway", "https://docs.github.com/rest")
 }
 
 // publishTried records that a call that would make a release public was
 // made (for reads_fail_after_publish).
 func publishTried() {
-	if st.Faults.ReadsFailAfterPublish && !st.Faults.PublishTried {
+	if st.Faults.ReadsFailAfterPublish != "" && !st.Faults.PublishTried {
 		st.Faults.PublishTried = true
 		save()
 	}

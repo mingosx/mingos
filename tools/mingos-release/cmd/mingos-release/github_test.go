@@ -52,7 +52,7 @@ type ghFaults struct {
 	NullDigest            []string `json:"null_digest,omitempty"`
 	AdvanceMain           bool     `json:"advance_main,omitempty"`
 	LosePublishReply      string   `json:"lose_publish_reply,omitempty"`
-	ReadsFailAfterPublish bool     `json:"reads_fail_after_publish,omitempty"`
+	ReadsFailAfterPublish string   `json:"reads_fail_after_publish,omitempty"`
 	PublishTried          bool     `json:"publish_tried,omitempty"`
 }
 

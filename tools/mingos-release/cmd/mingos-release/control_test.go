@@ -34,7 +34,8 @@ func (w *world) ghByHand(args ...string) {
 // real shasum -c accepts in the directory); driving gh in the intent's
 // order — create a draft, upload the nine files, read the release, make it
 // public and latest — leaves sequenceProblems nothing to say and releaseIs
-// satisfied; the token check is clean, then sees a git call given the
+// satisfied (publicStaysPublic finds nothing, then flags a --clobber upload
+// over the public release); the token check is clean, then sees a git call given the
 // token; creating the release with the files and without --draft (gh then
 // publishes right after its own uploads, with no read in between) is
 // flagged by sequenceProblems.
@@ -76,6 +77,15 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 		t.Errorf("the right sequence is flagged: %q", p)
 	}
 	w.releaseIs("plain", "v0.1.0", w.seed.head)
+	if p := publicStaysPublic(w.calls(), false); len(p) != 0 {
+		t.Errorf("the right sequence is flagged as changing a public release: %q", p)
+	}
+	// Re-uploading over the public release (--clobber deletes the asset
+	// first) is what publicStaysPublic exists to catch.
+	w.ghByHand("release", "upload", "v0.1.0", "-R", repoName, "--clobber", paths[0])
+	if p := publicStaysPublic(w.calls(), false); len(p) == 0 {
+		t.Errorf("re-uploading an asset of the public release is not flagged by publicStaysPublic")
+	}
 
 	// The argument check: clean when no argument holds the token, and it
 	// sees a git given the token through the shim.
