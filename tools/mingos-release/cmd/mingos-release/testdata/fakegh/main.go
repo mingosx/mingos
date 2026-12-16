@@ -30,6 +30,12 @@
 //     branch's head when there is none), as GitHub does; a tag already
 //     there is left as it is (target_commitish: "Unused if the Git tag
 //     already exists"). Prints the html_url.
+//   - Latest: a release made public becomes the latest unless the call
+//     says otherwise (--latest=false, make_latest "false"), as GitHub's
+//     make_latest "Defaults to true for newly published releases"; a draft
+//     is never latest.
+//   - Every release command needs -R/--repo or GH_REPO (the tool runs in a
+//     checkout whose remote is not GitHub, so gh cannot infer it).
 //   - gh release delete <tag> [-y] [--cleanup-tag]; gh release delete-asset
 //     <tag> <name> [-y].
 //   - gh release view [<tag>] [--json fields] and gh release list [--json
@@ -54,7 +60,13 @@
 //     successful ones fails with HTTP 502 and leaves an empty asset in
 //     state "starter" with a null digest, as GitHub's documentation says an
 //     upstream failure may; corrupt [names] — the next upload of each name
-//     stores bytes with the last one changed. Each fault fires once.
+//     stores bytes with the last one changed; null_digest [names] — the
+//     next upload of each name is stored whole but reported with a null
+//     digest (the OpenAPI schema allows it; whether a fresh draft asset
+//     ever has one is not known). Each fault fires once per name.
+//   - Uploads run one at a time, in the order given; the real gh runs five
+//     at once and retries a 5xx itself. Of several drafts with one tag
+//     name, view finds the first made; the real gh's pick is undefined.
 //   - Anything else exits 1 with "fakegh: unsupported: …" on stderr and is
 //     logged as unsupported: the stand-in never pretends to have done what
 //     it does not know.
@@ -100,7 +112,7 @@ type Release struct {
 	Body       string   `json:"body"`
 	Draft      bool     `json:"draft"`
 	Prerelease bool     `json:"prerelease"`
-	Latest     bool     `json:"latest"` // marked latest explicitly (make_latest true)
+	Latest     bool     `json:"latest"` // the repository's latest release
 	Created    string   `json:"created"`
 	Published  string   `json:"published"`
 	Untagged   string   `json:"untagged"` // the draft's untagged-… name
@@ -110,6 +122,7 @@ type Release struct {
 type Faults struct {
 	FailUploadAfter *int     `json:"fail_upload_after,omitempty"`
 	Corrupt         []string `json:"corrupt,omitempty"`
+	NullDigest      []string `json:"null_digest,omitempty"`
 }
 
 type State struct {
@@ -431,8 +444,8 @@ func tagObject(tag string) (sha, typ string) {
 }
 
 // publish makes a draft public: the tag is created at the target when it
-// is not there yet.
-func publish(r *Release) {
+// is not there yet; it becomes the latest unless latest is false.
+func publish(r *Release, latest bool) {
 	if tagCommit(r.Tag) == "" {
 		target := r.Target
 		if target == "" {
@@ -448,6 +461,7 @@ func publish(r *Release) {
 	}
 	r.Draft = false
 	r.Published = now()
+	markLatest(r, latest)
 }
 
 func newID() int64 {
@@ -543,10 +557,8 @@ func create(f flags) int {
 		}
 	}
 	if !draft {
-		publish(r)
-	}
-	if l, set := f.boolOpt("latest"); set && !r.Draft {
-		markLatest(r, l)
+		l, set := f.boolOpt("latest")
+		publish(r, l || !set)
 	}
 	save()
 	fmt.Fprintln(&stdout, htmlURL(r))
@@ -559,7 +571,7 @@ func markLatest(r *Release, latest bool) {
 			o.Latest = false
 		}
 	}
-	r.Latest = latest
+	r.Latest = latest && !r.Draft
 }
 
 func removeRelease(r *Release) {
@@ -604,6 +616,13 @@ func putAsset(r *Release, p string) error {
 	}
 	h := sha256.Sum256(data)
 	a.Size, a.Digest, a.State = int64(len(data)), "sha256:"+hex.EncodeToString(h[:]), "uploaded"
+	for i, n := range st.Faults.NullDigest {
+		if n == name {
+			a.Digest = ""
+			st.Faults.NullDigest = append(st.Faults.NullDigest[:i], st.Faults.NullDigest[i+1:]...)
+			break
+		}
+	}
 	r.Assets = append(r.Assets, a)
 	st.Uploaded++
 	save()
@@ -683,14 +702,15 @@ func edit(f flags) int {
 	if p, set := f.boolOpt("prerelease"); set {
 		r.Prerelease = p
 	}
+	l, lset := f.boolOpt("latest")
 	if d, set := f.boolOpt("draft"); set {
 		if !d && r.Draft {
-			publish(r)
+			publish(r, l || !lset)
 		} else if d {
-			r.Draft = true
+			r.Draft, r.Latest = true, false
 		}
 	}
-	if l, set := f.boolOpt("latest"); set {
+	if lset {
 		if r.Draft && l {
 			apiError(422, "Validation Failed", "https://docs.github.com/rest/releases/releases#update-a-release")
 		}
@@ -826,13 +846,7 @@ func latest() *Release {
 			return r
 		}
 	}
-	var newest *Release
-	for _, r := range st.Releases {
-		if !r.Draft && !r.Prerelease && (newest == nil || r.Created >= newest.Created) {
-			newest = r
-		}
-	}
-	return newest
+	return nil
 }
 
 func view(f flags) int {
@@ -1155,10 +1169,8 @@ func apiCreate(params map[string]any) int {
 	r.Draft = true
 	st.Releases = append(st.Releases, r)
 	if !d {
-		publish(r)
-		if l, _ := strParam(params, "make_latest"); l == "true" {
-			markLatest(r, true)
-		}
+		l, _ := strParam(params, "make_latest")
+		publish(r, l != "false")
 	}
 	save()
 	printBody(restRelease(r))
@@ -1181,14 +1193,15 @@ func apiUpdate(r *Release, params map[string]any) int {
 	if p, ok := boolParam(params, "prerelease"); ok {
 		r.Prerelease = p
 	}
+	ml, mlSet := strParam(params, "make_latest")
 	if d, ok := boolParam(params, "draft"); ok {
 		if !d && r.Draft {
-			publish(r)
+			publish(r, ml != "false")
 		} else if d {
-			r.Draft = true
+			r.Draft, r.Latest = true, false
 		}
 	}
-	if l, ok := strParam(params, "make_latest"); ok {
+	if l, ok := ml, mlSet; ok {
 		if l == "true" && r.Draft {
 			apiError(422, "Validation Failed", "https://docs.github.com/rest/releases/releases#update-a-release")
 		}

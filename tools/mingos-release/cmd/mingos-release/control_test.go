@@ -31,8 +31,9 @@ func (w *world) ghByHand(args ...string) {
 // real shasum -c accepts in the directory); driving gh in the intent's
 // order — create a draft, upload the nine files, read the release, make it
 // public and latest — leaves sequenceProblems nothing to say and converged
-// satisfied; creating the release with the files and without --draft (gh
-// then publishes right after its own uploads, with no read in between) is
+// satisfied; the token check is clean, then sees a git call given the
+// token; creating the release with the files and without --draft (gh then
+// publishes right after its own uploads, with no read in between) is
 // flagged by sequenceProblems.
 //
 //mingos:tier 2
@@ -63,7 +64,7 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 	for _, n := range wantNames {
 		paths = append(paths, filepath.Join(dir, n))
 	}
-	w.ghByHand("release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", w.seed.head, "--title", "v0.1.0", "--notes", "notes")
+	w.ghByHand("release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", w.seed.head, "--title", "v0.1.0", "--notes", "mingos v0.1.0, commit "+w.seed.head+"; see README")
 	w.ghByHand(append([]string{"release", "upload", "v0.1.0", "-R", repoName}, paths...)...)
 	w.ghByHand("release", "view", "v0.1.0", "-R", repoName, "--json", "assets")
 	w.ghByHand("release", "edit", "v0.1.0", "-R", repoName, "--draft=false", "--latest")
@@ -71,7 +72,18 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 		t.Errorf("the right sequence is flagged: %q", p)
 	}
 	w.converged("plain", "v0.1.0", w.seed.head)
-	w.noTokenInArgs()
+
+	// The argument check: clean when no argument holds the token, and it
+	// sees a git given the token through the shim.
+	if found, _ := w.tokenInArgs(); len(found) != 0 {
+		t.Errorf("the token check flags a clean world: %q", found)
+	}
+	git := exec.Command(filepath.Join(w.bin, "git"), "--version", "--x-token="+w.token)
+	git.Env = []string{"PATH=/usr/bin:/bin"}
+	_ = git.Run() // git refuses the made-up option; the shim has logged the call before
+	if found, calls := w.tokenInArgs(); len(found) == 0 || calls == 0 {
+		t.Errorf("the token check does not see a git given the token as an argument (found %q, %d git calls)", found, calls)
+	}
 
 	u := newWorld(t, "plain")
 	u.ghByHand(append([]string{"release", "create", "v0.1.0", "-R", repoName, "--target", u.seed.head, "--latest", "--notes", "notes"}, paths...)...)

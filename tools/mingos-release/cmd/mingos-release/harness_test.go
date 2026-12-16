@@ -34,19 +34,24 @@ package main
 //     list (repo_test.go: one word per line, case ignored, # comments, a
 //     " !docs" marker after a word): quillfeather, and zorbwick !docs.
 //
-// Worlds. Each test has a fake home of its own (HOME; no XDG variable), so
-// the cache base is <home>/.cache and the fixed release directory
-// <home>/.cache/mingos/release. The tool is started as the binary built
-// once from this module (go build ./tools/mingos-release/cmd/mingos-release),
-// working directory the main checkout, stdin /dev/null, stdout and stderr
-// pipes: nobody is there. GH_TOKEN carries a made-up token; the token is
-// never in an argument.
+// Worlds. Each test has a fake home of its own (HOME; no XDG variable
+// unless a test sets XDG_CACHE_HOME), so the cache base is <home>/.cache
+// and the fixed release directory <home>/.cache/mingos/release. The tool is
+// started as the binary built once from this module (go build
+// ./tools/mingos-release/cmd/mingos-release), working directory the main
+// checkout, stdin /dev/null, stdout and stderr pipes: nobody is there.
+// GH_TOKEN carries a made-up token; the token is never in an argument. The
+// network is closed to the tool and everything it starts: every proxy
+// variable points at a closed local port, GOPROXY is off, and GH_CONFIG_DIR
+// lies in the fake home — a real gh reached by mistake has no login and no
+// way out (it could still read the login keychain; the tool is trusted to
+// start gh by name, through PATH, where the fake stands first).
 //
 // Contract read from the tool, fixed here (the intent names the commands,
 // --dry-run and --yes; the rest is the tester's choice):
 //   - machine output: stdout exactly one JSON object, stderr silent.
-//   - every output carries program "mingos-release", version, commit,
-//     modified (as --version prints them).
+//   - every output carries program "mingos-release" (--version adds version,
+//     commit and modified; only program and a non-empty version are read).
 //   - build: commit (full sha), dir (absolute path of the release
 //     directory), files[{name, size, sha256}] — every file it wrote, the
 //     programs and SHA256SUMS.
@@ -66,9 +71,15 @@ package main
 //     /home/); tag_taken (the tag exists and names another commit);
 //     published_mismatch (the release is public and differs from the
 //     build); publish_incomplete (an upload failed or a server fingerprint
-//     differs: the release stays a draft; run again); confirmation_required
-//     (publish without --dry-run or --yes and nobody there; the hint names
-//     --yes).
+//     differs or is missing: the release stays a draft; run again);
+//     confirmation_required (publish without --dry-run or --yes and nobody
+//     there; the hint names --yes). One more, only if the tool chooses to
+//     refuse rather than take over: stale_draft (a draft for the tag
+//     belongs to another commit). publish --dry-run reports the refusals a
+//     --yes run would (开发标准「3.7」: a preview that can tell the run would
+//     fail reports the same error and exit code).
+//   - gh is told the repository: -R mingosx/mingos or GH_REPO (the main
+//     checkout's remote is not GitHub).
 //   - --help: one JSON object with exit_codes[{code, name}] and
 //     error_codes[{code, …}].
 
@@ -368,10 +379,14 @@ type seedOnce struct {
 // variants are the module copies the tests use, each made once.
 //   - plain: the module as it is.
 //   - red: the fixture's test fails (the verdict does not pass).
-//   - v020: both programs' version constants are 0.2.0.
-//   - word, users, home: the root carries, in a string it keeps, a word of
-//     the list in mixed case (zORBwick, listed with " !docs"), "/Users/",
-//     or "/home/".
+//   - v020: every "0.1.0" in the non-test Go sources of root/ and install/
+//     — the version constants, wherever they live — reads "0.2.0".
+//   - word, users, home: one program family on some systems carries, in a
+//     string it keeps, what no product may hold, so that a scan leaving out
+//     a program, a family or a system is caught: word — the installer on
+//     Windows only, a word of the list in mixed case (zORBwick, listed with
+//     " !docs"); users — the root on Linux only, "/Users/…"; home — the
+//     root on macOS only, "/home/…".
 var variants = map[string]struct {
 	failing bool
 	edit    func(files map[string][]byte) error
@@ -380,24 +395,28 @@ var variants = map[string]struct {
 	"plain": {version: "0.1.0"},
 	"red":   {failing: true, version: "0.1.0"},
 	"v020": {version: "0.2.0", edit: func(files map[string][]byte) error {
-		for _, p := range []string{"root/cmd/mingos/main.go", "install/cmd/mingos-install/main.go"} {
-			old := []byte(`const version = "0.1.0"`)
-			if !bytes.Contains(files[p], old) {
-				return fmt.Errorf("%s holds no %s: the fixture no longer knows where the version constant is", p, old)
+		n := 0
+		for p, data := range files {
+			if strings.HasSuffix(p, ".go") && (strings.HasPrefix(p, "root/") || strings.HasPrefix(p, "install/")) && bytes.Contains(data, []byte(`"0.1.0"`)) {
+				files[p] = bytes.ReplaceAll(data, []byte(`"0.1.0"`), []byte(`"0.2.0"`))
+				n++
 			}
-			files[p] = bytes.Replace(files[p], old, []byte(`const version = "0.2.0"`), 1)
+		}
+		if n == 0 {
+			return fmt.Errorf(`no Go source of root/ or install/ holds "0.1.0": the fixture no longer finds the version constants`)
 		}
 		return nil
 	}},
-	"word":  {version: "0.1.0", edit: keeps("release made by " + "zORB" + "wick")},
-	"users": {version: "0.1.0", edit: keeps("/" + "Users/someone/src")},
-	"home":  {version: "0.1.0", edit: keeps("/" + "home/someone/src")},
+	"word":  {version: "0.1.0", edit: keeps("install/cmd/mingos-install/zz_kept_windows.go", "release made by "+"zORB"+"wick")},
+	"users": {version: "0.1.0", edit: keeps("root/cmd/mingos/zz_kept_linux.go", "/"+"Users/someone/src")},
+	"home":  {version: "0.1.0", edit: keeps("root/cmd/mingos/zz_kept_darwin.go", "/"+"home/someone/src")},
 }
 
-// keeps adds to the root's main package a string the linker cannot drop.
-func keeps(s string) func(map[string][]byte) error {
+// keeps adds to a main package a file (its name picks the systems) holding
+// a string the linker cannot drop.
+func keeps(file, s string) func(map[string][]byte) error {
 	return func(files map[string][]byte) error {
-		files["root/cmd/mingos/zz_kept.go"] = []byte("package main\n\nimport \"os\"\n\nfunc init() {\n\tif len(os.Args) > 999 {\n\t\tprintln(" + fmt.Sprintf("%q", s) + ")\n\t}\n}\n")
+		files[file] = []byte("package main\n\nimport \"os\"\n\nfunc init() {\n\tif len(os.Args) > 999 {\n\t\tprintln(" + fmt.Sprintf("%q", s) + ")\n\t}\n}\n")
 		return nil
 	}
 }
@@ -575,8 +594,39 @@ func buildReference(s seed, key, c string) ([]built, string, error) {
 	return files, out, nil
 }
 
-// wantSums is SHA256SUMS as `shasum -a 256` writes it for the bare names,
-// sorted by name: "<hex>  <name>\n" per program.
+// checkSums holds a SHA256SUMS to the intent (「`SHA256SUMS` 要用裸文件名在发布目录里
+// 生成」) in the format the installer and shasum -c read: exactly one line
+// per program, "<hex>  <name>" or "<hex> *<name>", the name bare, the
+// fingerprint the program's; the order of the lines is free.
+func checkSums(t *testing.T, data []byte, programs []built) {
+	t.Helper()
+	want := map[string]string{}
+	for _, p := range programs {
+		want[p.Name] = p.SHA256
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		sum, rest, ok := strings.Cut(line, " ")
+		if !ok || len(sum) != 64 || len(rest) < 2 || (rest[0] != ' ' && rest[0] != '*') {
+			t.Errorf("SHA256SUMS line %q is not \"<sha256>  <name>\"", line)
+			continue
+		}
+		name := rest[1:]
+		if strings.ContainsAny(name, "/\\") {
+			t.Errorf("SHA256SUMS names %q, not a bare file name", name)
+		}
+		if _, twice := got[name]; twice {
+			t.Errorf("SHA256SUMS names %s twice", name)
+		}
+		got[name] = strings.ToLower(sum)
+	}
+	if mustJSON(got) != mustJSON(want) {
+		t.Errorf("SHA256SUMS holds %v; want one line for each of the eight programs, %v", got, want)
+	}
+}
+
+// wantSums is SHA256SUMS for the bare names, sorted by name: "<hex>
+// <name>\n" per program (the harness's own, for the reference release).
 func wantSums(files []built) string {
 	var b strings.Builder
 	for _, f := range files {
@@ -683,6 +733,10 @@ func (w *world) env(extra ...string) []string {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 		wordsVar + "=" + w.words,
 		tokenVar + "=" + w.token,
+		"GH_CONFIG_DIR=" + filepath.Join(w.home, ".config", "gh"),
+	}
+	for _, k := range proxyVars {
+		env = append(env, k+"="+closedProxy)
 	}
 	for _, e := range extra {
 		k, _, _ := strings.Cut(e, "=")
@@ -705,6 +759,12 @@ type runOpts struct {
 	dir    string   // "": the main checkout
 	bin    string   // "": the release tool
 }
+
+// closedProxy is a local port nothing listens on: every proxy variable
+// points there, so a request that would leave the machine fails at once.
+const closedProxy = "http://127.0.0.1:9"
+
+var proxyVars = []string{"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"}
 
 // limit bounds one run of the tool: a publish builds eight programs twice
 // and runs a verdict.
@@ -857,16 +917,37 @@ func (r result) exitsRegisteredFailure(t *testing.T) {
 		t.Errorf("exit %d; want a failure code in 3–125", r.code)
 		return
 	}
-	doc := toolHelp(t)
-	var codes []int
-	for _, c := range field[[]struct {
-		Code int `json:"code"`
-	}](t, doc, "exit_codes") {
-		codes = append(codes, c.Code)
+	codes, ok := helpExits()
+	if !ok {
+		return // help itself is judged by its own test; one broken help must not redden every refusal
 	}
 	if !slices.Contains(codes, r.code) {
 		t.Errorf("exit %d is not in help's exit_codes %v", r.code, codes)
 	}
+}
+
+// helpExits reads the exit codes of the tool's --help, without failing
+// the test that asks.
+func helpExits() ([]int, bool) {
+	cmd := exec.Command(shared.tool, "--help")
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, false
+	}
+	var doc struct {
+		Exits []struct {
+			Code int `json:"code"`
+		} `json:"exit_codes"`
+	}
+	if json.Unmarshal(out, &doc) != nil || len(doc.Exits) == 0 {
+		return nil, false
+	}
+	var codes []int
+	for _, e := range doc.Exits {
+		codes = append(codes, e.Code)
+	}
+	return codes, true
 }
 
 // toolHelp is the tool's --help document, read once.

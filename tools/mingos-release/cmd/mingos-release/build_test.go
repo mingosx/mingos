@@ -26,9 +26,9 @@ import (
 // main package, its platform, base, a clean tree, cgo off and -trimpath;
 // each program is byte for byte the harness's own build of base with
 // those flags; no program holds the fake home, the world's or checkout's
-// path, /Users/ or /home/, nor the marker; SHA256SUMS is the bare-name
-// shasum lines of the eight programs, sorted, and the real shasum -c
-// accepts it in the directory; the output lists the nine files with their
+// path, /Users/ or /home/, nor the marker; SHA256SUMS holds one bare-name
+// shasum line per program (in any order) and the real shasum -c accepts it
+// in the directory; the output lists the nine files with their
 // sizes and fingerprints; the main checkout's files, HEAD, branch, status
 // and stash are as before.
 //
@@ -72,9 +72,7 @@ func TestBuildCompilesTheNamedCommitInACloneWhateverTheMainCheckoutHolds(t *test
 			}
 		}
 	}
-	if s := string(got[sumsName]); s != wantSums(ref) {
-		t.Errorf("SHA256SUMS is\n%s\nwant the bare-name lines of the eight programs\n%s", s, wantSums(ref))
-	}
+	checkSums(t, got[sumsName], ref)
 	sumsCheck(t, w.releaseDir())
 
 	var want []listed
@@ -88,36 +86,50 @@ func TestBuildCompilesTheNamedCommitInACloneWhateverTheMainCheckoutHolds(t *test
 }
 
 // Intent 怎么做「输出到一个目录——默认是开发机的固定发布目录（缓存基准下 `mingos/release/`，整份换掉）」;
-// 测什么「恰好八个程序加一份校验和……没有 darwin/amd64」.
+// 测什么「恰好八个程序加一份校验和……没有 darwin/amd64」; the cache base as the module defines it
+// (shared/basedir, AGENTS.md: $XDG_CACHE_HOME when it is an absolute path,
+// else $HOME/.cache).
 // Oracle: the fixed release directory holds an earlier release's leftovers
 // — an Intel Mac program, a stale SHA256SUMS, a stray file — before the
 // build; after it, exactly the nine files of the new release, SHA256SUMS
-// that of the new programs.
+// that of the new programs. Once with only HOME set, once with
+// XDG_CACHE_HOME set elsewhere (the directory below HOME then untouched).
 //
 //mingos:tier 2
 func TestBuildReplacesTheWholeReleaseDirectory(t *testing.T) {
-	w := newWorld(t, "plain")
-	w.write(filepath.Join(w.releaseDir(), "mingos_darwin_amd64"), "an old Intel Mac build\n")
-	w.write(filepath.Join(w.releaseDir(), sumsName), strings.Repeat("0", 64)+"  mingos_darwin_amd64\n")
-	w.write(filepath.Join(w.releaseDir(), "notes.txt"), "left over\n")
+	for _, xdg := range []bool{false, true} {
+		t.Run(map[bool]string{false: "HOME", true: "XDG_CACHE_HOME"}[xdg], func(t *testing.T) {
+			w := newWorld(t, "plain")
+			env, dir := w.env(), w.releaseDir()
+			if xdg {
+				cache := filepath.Join(w.root, "xdg-cache")
+				env, dir = w.env("XDG_CACHE_HOME="+cache), filepath.Join(cache, "mingos", "release")
+			}
+			w.write(filepath.Join(dir, "mingos_darwin_amd64"), "an old Intel Mac build\n")
+			w.write(filepath.Join(dir, sumsName), strings.Repeat("0", 64)+"  mingos_darwin_amd64\n")
+			w.write(filepath.Join(dir, "notes.txt"), "left over\n")
 
-	w.run(w.env(), "build", w.seed.head).ok(t)
-	got := dirFiles(t, w.releaseDir())
-	if n := names(got); !slices.Equal(n, wantNames) {
-		t.Fatalf("the release directory holds %q; want exactly %q", n, wantNames)
-	}
-	if s := string(got[sumsName]); s != wantSums(reference(t, "plain", w.seed.head)) {
-		t.Errorf("SHA256SUMS is not the new release's:\n%s", s)
+			w.run(env, "build", w.seed.head).ok(t)
+			got := dirFiles(t, dir)
+			if n := names(got); !slices.Equal(n, wantNames) {
+				t.Fatalf("the release directory holds %q; want exactly %q", n, wantNames)
+			}
+			checkSums(t, got[sumsName], reference(t, "plain", w.seed.head))
+			if xdg && exists(w.releaseDir()) {
+				t.Errorf("with XDG_CACHE_HOME set the build also wrote below HOME (%s)", w.releaseDir())
+			}
+		})
 	}
 }
 
 // Intent 测什么「核每个程序的提交号」:「编出的程序里不含构建机的家目录路径、`/Users/`、`/home/`；产物里出现
 // 词表里的词（假词表）→ 拒绝发布」; 怎么做「扫私有词表与 `/Users/`、`/home/`……整份换掉」; 他要什么「发出去
 // 的程序（不许带构建机的家目录路径）……不出现能指到他本人的字样与另一家工作室的名字」.
-// Oracle: each variant's root keeps a string the linker cannot drop — a
-// word of the list in another case (zORBwick, listed as "zorbwick !docs":
-// the marker belongs to the list's format, not to the word), "/Users/…",
-// "/home/…" — and the build is refused with forbidden_content, the fixed
+// Oracle: in each variant one program family on some systems keeps a
+// string the linker cannot drop — the installer on Windows a word of the
+// list in another case (zORBwick, listed as "zorbwick !docs": the marker
+// belongs to the list's format, not to the word), the root on Linux
+// "/Users/…", the root on macOS "/home/…" — and the build is refused with forbidden_content, the fixed
 // release directory (holding an earlier release) byte for byte as before,
 // the main checkout as before. The plain module in the same table builds:
 // the refusal is about the content, not every build.

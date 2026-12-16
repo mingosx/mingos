@@ -127,9 +127,7 @@ func TestReleaseToolRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) 
 	} {
 		w.run(w.env(), args...).errorObject(t, "usage")
 	}
-	if ws := writes(w.calls()); len(ws) != 0 {
-		t.Errorf("usage errors made gh write calls: %v", ws)
-	}
+	w.noWrites()
 	sameMap(t, "the remote's refs", refs, w.remoteRefs())
 	sameMap(t, "the main checkout", checkout, w.tree(w.local))
 	if exists(w.releaseDir()) {
@@ -140,9 +138,7 @@ func TestReleaseToolRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) 
 	w.run(w.env(), "build", "--", "--help").errorObject(t, "unknown_commit")
 	w.run(w.env(), "build", missing).errorObject(t, "unknown_commit")
 	w.run(w.env(), "publish", missing, "--yes").errorObject(t, "unknown_commit")
-	if ws := writes(w.calls()); len(ws) != 0 {
-		t.Errorf("runtime errors made gh write calls: %v", ws)
-	}
+	w.noWrites()
 
 	obj := w.run(w.env(), "build", "--", head).ok(t)
 	if c := str(t, obj, "commit"); c != head {

@@ -7,7 +7,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -48,6 +47,7 @@ type ghRelease struct {
 type ghFaults struct {
 	FailUploadAfter *int     `json:"fail_upload_after,omitempty"`
 	Corrupt         []string `json:"corrupt,omitempty"`
+	NullDigest      []string `json:"null_digest,omitempty"`
 }
 
 type ghState struct {
@@ -137,14 +137,25 @@ func (w *world) noUnsupported(cs []ghCall) {
 	}
 }
 
-// noTokenInArgs: the token is in no argument of gh or git (intent 测什么「进程
-// 参数里看不到令牌」).
-func (w *world) noTokenInArgs() {
+// noWrites: gh received no write call and no call the stand-in does not
+// know (which might have been one).
+func (w *world) noWrites() {
+	w.t.Helper()
+	cs := w.calls()
+	if ws := writes(cs); len(ws) != 0 {
+		w.t.Errorf("gh received write calls: %v", ws)
+	}
+	w.noUnsupported(cs)
+}
+
+// tokenInArgs says where the token was given as an argument of gh or git
+// (intent 测什么「进程参数里看不到令牌」); gitCalls is how many git calls the shim saw.
+func (w *world) tokenInArgs() (found []string, gitCalls int) {
 	w.t.Helper()
 	for _, c := range w.calls() {
 		for _, a := range c.Args {
 			if strings.Contains(a, w.token) {
-				w.t.Errorf("gh was given the token as an argument: %q", c.Args)
+				found = append(found, fmt.Sprintf("gh %q", c.Args))
 			}
 		}
 	}
@@ -152,8 +163,29 @@ func (w *world) noTokenInArgs() {
 	if err != nil && !os.IsNotExist(err) {
 		w.t.Fatal(err)
 	}
-	if bytes.Contains(data, []byte(w.token)) {
-		w.t.Errorf("git was given the token as an argument")
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if line == "" {
+			continue
+		}
+		gitCalls++
+		if strings.Contains(line, w.token) {
+			found = append(found, "git "+line)
+		}
+	}
+	return found, gitCalls
+}
+
+// noTokenInArgs: the token is in no argument of gh or git, and git was
+// seen through the shim at all (a git started some other way would hide
+// its arguments, and the check would pass on an empty log).
+func (w *world) noTokenInArgs() {
+	w.t.Helper()
+	found, gitCalls := w.tokenInArgs()
+	for _, f := range found {
+		w.t.Errorf("the token was given as an argument: %s", f)
+	}
+	if gitCalls == 0 {
+		w.t.Errorf("the tool started no git through PATH; the argument check of git saw nothing")
 	}
 }
 
@@ -231,14 +263,31 @@ func (w *world) releaseFiles(c string) map[string][]byte {
 	return dirFiles(w.t, w.releaseDir())
 }
 
-// wantListing is the nine files of a release of c — the harness's own
-// build of the eight programs and their SHA256SUMS — as the tool lists
-// them.
-func wantListing(t *testing.T, variant, c string) []listed {
+// checkListing holds a listing of a release's nine files (the tool's
+// output, or a release's assets) to the release of c: exactly the nine
+// names; each program the harness's own build of c; SHA256SUMS listed with
+// the size and fingerprint of sums, which checkSums accepts.
+func checkListing(t *testing.T, what string, got []listed, variant, c string, sums []byte) {
 	t.Helper()
+	var names []string
+	byName := map[string]listed{}
+	for _, l := range got {
+		names = append(names, l.Name)
+		byName[l.Name] = l
+	}
+	sort.Strings(names)
+	if !slices.Equal(names, wantNames) {
+		t.Errorf("%s names %q; want exactly %q", what, names, wantNames)
+		return
+	}
 	ref := reference(t, variant, c)
-	sums := []byte(wantSums(ref))
-	out := append(slices.Clone(ref), listed{Name: sumsName, Size: int64(len(sums)), SHA256: sha(sums)})
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	for _, r := range ref {
+		if byName[r.Name] != r {
+			t.Errorf("%s has %v; want the build of %s with the intent's flags, %v", what, byName[r.Name], c, r)
+		}
+	}
+	if l := byName[sumsName]; l.Size != int64(len(sums)) || l.SHA256 != sha(sums) {
+		t.Errorf("%s has SHA256SUMS %v; want size %d, sha256 %s", what, l, len(sums), sha(sums))
+	}
+	checkSums(t, sums, ref)
 }

@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-func tagOf(w *world) string { return "v" + w.seed.version }
-
 // dirty gives the main checkout a change to a tracked file and an
 // untracked file, as a working day leaves it.
 func (w *world) dirty() {
@@ -22,15 +20,20 @@ func (w *world) dirty() {
 
 // Intent 测什么「只发『本地主干等于远端主干、判决过』的那个提交」:「本地领先、落后、分叉，提交不是主干头……没给词表 →
 // 各自拒绝，假 `gh` 收到零个写调用」; 「用工作室机器号的令牌（经环境变量给，不经参数）」:「没给令牌 → 前提缺失，零写调用」;
-// 怎么做「publish 先核本地主干等于远端主干、提交就是主干头」.
-// Oracle: each row breaks one premise and keeps the others (--yes given):
-// local main one commit ahead of the remote; the remote one commit ahead,
-// pushed from another clone the main checkout never fetched (so a tool
-// trusting its stale origin/main sees them equal); both; the commit named
-// is main's parent; no MINGOS_FORBIDDEN_WORDS_FILE; neither GH_TOKEN nor
-// GITHUB_TOKEN. Each is refused with its code — main_out_of_sync with
-// details local and remote naming the two true shas — gh receives no
-// write call and the remote's refs are as before. The last row keeps every
+// 怎么做「publish 先核本地主干等于远端主干、提交就是主干头」; 开发标准「3.7」(a preview that can tell
+// the run would fail reports the same error and exit code — the dry run is
+// what he nods to).
+// Oracle: each row breaks one premise and keeps the others: local main one
+// commit ahead of the remote; the remote one commit ahead, pushed from
+// another clone the main checkout never fetched (so a tool trusting its
+// stale origin/main sees them equal); both; the commit named is main's
+// parent; the checkout stands on another branch one commit past main and
+// that commit is named (a tool taking HEAD for main's head lets it
+// through); no MINGOS_FORBIDDEN_WORDS_FILE; neither GH_TOKEN nor
+// GITHUB_TOKEN. Each is refused with its code, by --dry-run and by --yes
+// alike — main_out_of_sync with details local and remote naming the two
+// true shas — gh receives no write call (nor one the stand-in does not
+// know) and the remote's refs are as before. The last row keeps every
 // premise: it publishes, gh receiving write calls (the positive control).
 //
 //mingos:tier 2
@@ -57,6 +60,12 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 		{"the commit is not main's head", func(w *world) (string, []string, string, string) {
 			return w.seed.base, w.env(), "", ""
 		}, "not_main_head"},
+		{"the checkout is on another branch, past main", func(w *world) (string, []string, string, string) {
+			if _, err := gitIn(w.local, pinned(goEnv(filepath.Join(w.root, "gitonly-home")), w.local), "checkout", "-q", "-b", "feature"); err != nil {
+				t.Fatal(err)
+			}
+			return w.commitIn(w.local, "feature.txt", "work on a branch"), w.env(), "", ""
+		}, "not_main_head"},
 		{"no word list", func(w *world) (string, []string, string, string) {
 			return w.seed.head, w.env(wordsVar), "", ""
 		}, "no_word_list"},
@@ -72,26 +81,25 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 			w := newWorld(t, "plain")
 			commit, env, local, remote := r.setup(w)
 			refs := w.remoteRefs()
-			res := w.run(env, "publish", commit, "--yes")
-			w.noUnsupported(w.calls())
 			if r.code == "" {
-				res.ok(t)
+				w.run(env, "publish", commit, "--yes").ok(t)
+				w.noUnsupported(w.calls())
 				if len(writes(w.calls())) == 0 {
 					t.Errorf("a publish that went through made no write call to gh")
 				}
 				return
 			}
-			obj := res.errorObject(t, r.code)
-			if ws := writes(w.calls()); len(ws) != 0 {
-				t.Errorf("refused, yet gh received write calls: %v", ws)
-			}
-			sameMap(t, "the remote's refs", refs, w.remoteRefs())
-			if r.code == "main_out_of_sync" {
-				d := field[map[string]string](t, obj, "details")
-				if d["local"] != local || d["remote"] != remote {
-					t.Errorf("details local %q, remote %q; want local %s, remote %s", d["local"], d["remote"], local, remote)
+			for _, mode := range []string{"--dry-run", "--yes"} {
+				obj := w.run(env, "publish", commit, mode).errorObject(t, r.code)
+				if r.code == "main_out_of_sync" {
+					d := field[map[string]string](t, obj, "details")
+					if d["local"] != local || d["remote"] != remote {
+						t.Errorf("%s: details local %q, remote %q; want local %s, remote %s", mode, d["local"], d["remote"], local, remote)
+					}
 				}
 			}
+			w.noWrites()
+			sameMap(t, "the remote's refs", refs, w.remoteRefs())
 		})
 	}
 }
@@ -99,27 +107,28 @@ func TestPublishRefusesWhenAPremiseDoesNotHold(t *testing.T) {
 // Intent 测什么「只发『本地主干等于远端主干、判决过』的那个提交」:「判决不过……→ 各自拒绝，假 `gh` 收到零个写调用」;
 // 怎么做「在临时克隆里经 `go tool mingos-test verdict <提交>` 认判决」.
 // Oracle: the fixture's own test fails in variant red, so the real verdict
-// does not pass; the publish (--yes, every other premise holding) is
-// refused with verdict_failed, gh receives no write call, the remote's
-// refs are as before. Its control is the last row of the premise table.
+// does not pass; publish (every other premise holding) is refused with
+// verdict_failed, by --dry-run and by --yes; gh receives no write call,
+// the remote's refs are as before. Its control is the last row of the
+// premise table.
 //
 //mingos:tier 2
 func TestPublishRefusesACommitWhoseVerdictDoesNotPass(t *testing.T) {
 	w := newWorld(t, "red")
 	refs := w.remoteRefs()
+	w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, "verdict_failed")
 	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "verdict_failed")
-	if ws := writes(w.calls()); len(ws) != 0 {
-		t.Errorf("refused, yet gh received write calls: %v", ws)
-	}
+	w.noWrites()
 	sameMap(t, "the remote's refs", refs, w.remoteRefs())
 }
 
 // Intent 测什么「真发之前给他看的就是它」:「`--dry-run` 列出提交、标签、文件名、大小、指纹、说明全文，假 `gh` 零写调用」;
 // 「发布说明（不许带 @账号）」:「说明里没有 `@` 与词表里的词」; 「标签是 `v<版本>`」; 怎么做「发布说明由工具照固定模板
 // 写（版本、提交、未签名的早期版本声明、指向 README）」「`--dry-run` ……零写入」.
-// Oracle: the listing is the nine files of the harness's own build of head
-// (names, sizes, fingerprints); the tag is v0.1.0, the version constant of
-// the fixture; the notes hold the tag, head's full sha and README, and
+// Oracle: the listing names the nine files, each program the harness's
+// own build of head, SHA256SUMS that of a build of head by the tool (run
+// after the dry run); the tag is v0.1.0, the version constant of the
+// fixture; the notes hold the tag, head's full sha and README, and
 // neither "@" nor a word of the list in any case — though head's author is
 // quillfeather and its message says "@quillfeather"; gh receives no write
 // call; the remote's refs, the fake GitHub's state, the main checkout and
@@ -131,7 +140,6 @@ func TestPublishDryRunListsWhatItWouldUploadAndWritesNothing(t *testing.T) {
 	refs, checkout, gh := w.remoteRefs(), w.tree(w.local), w.gh()
 
 	obj := w.run(w.env(), "publish", w.seed.head, "--dry-run").ok(t)
-	w.noUnsupported(w.calls())
 	if !field[bool](t, obj, "dry_run") {
 		t.Errorf("dry_run is not true: %s", obj["dry_run"])
 	}
@@ -141,22 +149,20 @@ func TestPublishDryRunListsWhatItWouldUploadAndWritesNothing(t *testing.T) {
 	if tag := str(t, obj, "tag"); tag != "v0.1.0" {
 		t.Errorf("tag %s; want v0.1.0", tag)
 	}
-	if l, want := files(t, obj), wantListing(t, "plain", w.seed.head); !slices.Equal(l, want) {
-		t.Errorf("--dry-run lists\n%v\nwant the release of head\n%v", l, want)
-	}
 	checkNotes(t, str(t, obj, "notes"), "v0.1.0", w.seed.head)
 
-	if ws := writes(w.calls()); len(ws) != 0 {
-		t.Errorf("--dry-run made write calls to gh: %v", ws)
-	}
+	w.noWrites()
 	sameMap(t, "the remote's refs", refs, w.remoteRefs())
 	sameMap(t, "the main checkout", checkout, w.tree(w.local))
 	if after := w.gh(); mustJSON(after.Releases) != mustJSON(gh.Releases) {
 		t.Errorf("--dry-run changed the fake GitHub's releases: %s", mustJSON(after.Releases))
 	}
 	if exists(w.releaseDir()) {
-		t.Errorf("--dry-run wrote the fixed release directory %s", w.releaseDir())
+		t.Fatalf("--dry-run wrote the fixed release directory %s", w.releaseDir())
 	}
+
+	sums := w.releaseFiles(w.seed.head)[sumsName]
+	checkListing(t, "--dry-run's listing", files(t, obj), "plain", w.seed.head, sums)
 }
 
 // checkNotes holds the release notes to the intent's template and to the
@@ -180,9 +186,9 @@ func checkNotes(t *testing.T, notes, tag, commit string) {
 
 // Intent 测什么「标签是 `v<版本>`，版本只读代码里的常量」:「标签等于 `v` 加版本常量……跑前跑后仓库源码不变」;
 // 怎么做「工具不改源码（改版本是一次普通提交）」.
-// Oracle: in variant v020 both programs' version constants are 0.2.0
-// (plain's are 0.1.0, whose dry run says v0.1.0): the dry run's tag is
-// v0.2.0, its notes hold it, and the main checkout is as before.
+// Oracle: in variant v020 the version constants read 0.2.0 (plain's read
+// 0.1.0, whose dry run says v0.1.0): the dry run's tag is v0.2.0, its
+// notes hold it, and the main checkout is as before.
 //
 //mingos:tier 2
 func TestPublishTagFollowsTheVersionConstant(t *testing.T) {
@@ -212,9 +218,7 @@ func TestPublishWithoutDryRunOrYesRefusesWhenNobodyIsThere(t *testing.T) {
 		t.Errorf("the hint does not name --yes: %q", h)
 	}
 	w.run(w.env(), "publish", w.seed.head, "--dry-run", "--yes").errorObject(t, "usage")
-	if ws := writes(w.calls()); len(ws) != 0 {
-		t.Errorf("gh received write calls: %v", ws)
-	}
+	w.noWrites()
 }
 
 // draftFlag says whether a call creating a release asks for a draft.
@@ -245,7 +249,7 @@ func addsAssets(c ghCall) bool {
 // sequenceProblems reads one publish's gh calls against the intent's order
 // (测什么「调用顺序是建草稿 → 上传 → 核 → 公开」): the first write creates the release as a
 // draft; a call makes it public (edit --draft=false, or PATCH with
-// draft=false) and is the last write; every asset-adding call comes before
+// draft=false); every asset-adding or release-creating call comes before
 // it; a successful read comes after the last asset-adding call and before
 // it. It returns what does not hold.
 func sequenceProblems(calls []ghCall) []string {
@@ -261,17 +265,19 @@ func sequenceProblems(calls []ghCall) []string {
 	if pub < 0 {
 		return append(out, "no call made the draft public (edit --draft=false or PATCH draft=false)")
 	}
-	if last := ws[len(ws)-1]; !publishes(last) {
-		out = append(out, fmt.Sprintf("the last write is %q; want the one that makes the release public", last.Args))
-	}
 	lastAdd := -1
 	for i, c := range calls {
-		if addsAssets(c) {
-			lastAdd = i
+		if addsAssets(c) || c.Op == "create" || c.Op == "api create" {
+			if i > pub {
+				out = append(out, fmt.Sprintf("call %d (%q) adds to or creates a release after it was made public", i, c.Args))
+			}
+			if addsAssets(c) && i < pub {
+				lastAdd = i
+			}
 		}
 	}
-	if lastAdd < 0 || lastAdd > pub {
-		return append(out, fmt.Sprintf("assets were added at call %d, the release made public at call %d: want every upload before publishing", lastAdd, pub))
+	if lastAdd < 0 {
+		return append(out, "no asset was added before the release was made public")
 	}
 	if !slices.ContainsFunc(calls[lastAdd+1:pub], func(c ghCall) bool {
 		return !c.Write && c.Exit == 0 && c.Op != "version" && c.Op != "auth status"
@@ -285,17 +291,14 @@ func sequenceProblems(calls []ghCall) []string {
 // 给他看的就是它」; 「发布说明（不许带 @账号）」:「没用 `--generate-notes`」; 「用工作室机器号的令牌（经环境变量给，不经参数）」:
 // 「进程参数里看不到令牌」; 「在临时克隆里编齐」; 怎么做「全对才公开并标成最新」「标签是 `v<版本>`」.
 // Oracle: the main checkout is dirty (a verdict run there would refuse
-// it). After a dry run, publish --yes reports published; in gh's call
-// log the first write creates the release as a draft, every asset-adding
-// call comes before the call that makes it public, a read of the release
-// comes after the last asset-adding call and before that call, and the
-// call that makes it public is the last write; gh accepted the token on
-// every write (it came by the environment), no gh or git argument holds
-// it, no call has --generate-notes. The fake GitHub then holds one
-// release for v0.1.0: public, marked latest, its assets the dry run's
-// listing (the harness's own build), its notes the dry run's; the
-// remote's tag v0.1.0 names head, remote main is unmoved, and the main
-// checkout is as before.
+// it). After a dry run, publish --yes reports published; gh's call log
+// shows the intent's order (sequenceProblems); gh accepted the token on
+// every write (it came by the environment), no gh or git argument holds it
+// (git seen through the shim), no call asks for generated notes. The fake
+// GitHub then holds one release for v0.1.0: public and the latest, its
+// assets exactly the dry run's listing — the nine files, each program the
+// harness's own build of head — its notes the dry run's; the remote's tag
+// v0.1.0 names head, remote main is unmoved, the main checkout as before.
 //
 //mingos:tier 2
 func TestPublishCreatesADraftUploadsChecksThenPublishes(t *testing.T) {
@@ -316,11 +319,10 @@ func TestPublishCreatesADraftUploadsChecksThenPublishes(t *testing.T) {
 
 	calls := w.calls()[start:]
 	w.noUnsupported(calls)
-	ws := writes(calls)
 	for _, p := range sequenceProblems(calls) {
 		t.Error(p)
 	}
-	for _, c := range ws {
+	for _, c := range writes(calls) {
 		if !c.TokenOK {
 			t.Errorf("gh did not get the token on %q", c.Args)
 		}
@@ -340,14 +342,12 @@ func TestPublishCreatesADraftUploadsChecksThenPublishes(t *testing.T) {
 	}
 	r := rels[0]
 	if r.Draft || !r.Latest {
-		t.Errorf("the release is draft=%v, marked latest=%v; want public and latest", r.Draft, r.Latest)
+		t.Errorf("the release is draft=%v, latest=%v; want public and the latest", r.Draft, r.Latest)
 	}
-	want := wantListing(t, "plain", w.seed.head)
-	if got := assetsOf(r); !slices.Equal(got, want) {
-		t.Errorf("the release's assets are\n%v\nwant\n%v", got, want)
-	}
-	if l := files(t, dry); !slices.Equal(l, want) {
-		t.Errorf("the dry run listed\n%v\nwhat was uploaded is\n%v", l, want)
+	got := assetsOf(r)
+	checkListing(t, "the release's assets", got, "plain", w.seed.head, w.storedAsset(r, sumsName))
+	if l := files(t, dry); !slices.Equal(l, got) {
+		t.Errorf("the dry run listed\n%v\nwhat was uploaded is\n%v", l, got)
 	}
 	if notes := str(t, dry, "notes"); r.Body != notes {
 		t.Errorf("the release's notes\n%s\nare not the dry run's\n%s", r.Body, notes)
@@ -364,23 +364,35 @@ func TestPublishCreatesADraftUploadsChecksThenPublishes(t *testing.T) {
 	sameMap(t, "the main checkout", checkout, w.tree(w.local))
 }
 
+// storedAsset is the bytes the fake GitHub keeps for a release's asset.
+func (w *world) storedAsset(r *ghRelease, name string) []byte {
+	w.t.Helper()
+	for _, a := range r.Assets {
+		if a.Name == name {
+			return w.storedBytes(a)
+		}
+	}
+	w.t.Errorf("the release holds no %s", name)
+	return nil
+}
+
 // Intent 测什么「产物里出现词表里的词（假词表）→ 拒绝发布」.
-// Oracle: variant word's root keeps zORBwick; publish --yes (every premise
-// holding, the verdict passing) is refused with forbidden_content and gh
-// receives no write call. Its control is the premise table's last row.
+// Oracle: variant word's Windows installer keeps zORBwick; publish (every
+// premise holding, the verdict passing) is refused with forbidden_content
+// by --dry-run and by --yes, and gh receives no write call. Its control
+// is the premise table's last row.
 //
 //mingos:tier 2
 func TestPublishRefusesProductsHoldingAListedWord(t *testing.T) {
 	w := newWorld(t, "word")
+	w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, "forbidden_content")
 	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "forbidden_content")
-	if ws := writes(w.calls()); len(ws) != 0 {
-		t.Errorf("refused, yet gh received write calls: %v", ws)
-	}
+	w.noWrites()
 }
 
 // stoppedAtDraft: after a failed publish the release is a draft only, no
-// call made it public, and the remote holds no tag (a tag pushed is public,
-// 他要什么「推一个标签是对外的」).
+// call of that run made it public, and the remote holds no tag (a tag
+// pushed is public, 他要什么「推一个标签是对外的」).
 func (w *world) stoppedAtDraft(tag string, calls []ghCall) {
 	w.t.Helper()
 	rels := w.gh().releasesFor(tag)
@@ -400,68 +412,83 @@ func (w *world) stoppedAtDraft(tag string, calls []ghCall) {
 	}
 }
 
-// converged: the rerun published one release, public and latest, holding
-// exactly the release of commit.
+// converged: the rerun published one release for tag, public and the
+// latest, holding exactly the release of commit, its notes naming commit,
+// the remote's tag on commit.
 func (w *world) converged(variant, tag, commit string) {
 	w.t.Helper()
 	rels := w.gh().releasesFor(tag)
 	if len(rels) != 1 {
-		w.t.Fatalf("after the rerun the fake GitHub holds %d releases for %s; want one", len(rels), tag)
+		w.t.Fatalf("the fake GitHub holds %d releases for %s; want one", len(rels), tag)
 	}
 	r := rels[0]
 	if r.Draft || !r.Latest {
-		w.t.Errorf("after the rerun the release is draft=%v, latest=%v; want public and latest", r.Draft, r.Latest)
+		w.t.Errorf("the release is draft=%v, latest=%v; want public and the latest", r.Draft, r.Latest)
 	}
-	if got, want := assetsOf(r), wantListing(w.t, variant, commit); !slices.Equal(got, want) {
-		w.t.Errorf("after the rerun the assets are\n%v\nwant\n%v", got, want)
-	}
+	checkListing(w.t, "the release's assets", assetsOf(r), variant, commit, w.storedAsset(r, sumsName))
 	for _, a := range r.Assets {
 		if "sha256:"+sha(w.storedBytes(a)) != a.Digest || a.State != "uploaded" {
 			w.t.Errorf("asset %s: state %s, stored bytes not its digest", a.Name, a.State)
 		}
 	}
+	checkNotes(w.t, r.Body, tag, commit)
 	if c := w.remoteRefs()["refs/tags/"+tag]; c != commit {
 		w.t.Errorf("the remote's tag %s names %q; want %s", tag, c, commit)
 	}
 }
 
 // Intent 测什么「先建草稿发布、传完逐个核服务端的指纹，全对才公开」:「某个指纹不符……→ 不公开、停在草稿、报出；重跑收敛到公开」.
-// Oracle: the fake GitHub stores mingos_linux_amd64 with its last byte
-// changed (once), so the server's digest differs from what was built.
-// publish --yes reports publish_incomplete; the release is a draft, no
-// call made it public, the remote holds no tag. Run again (the fault does
-// not recur): published, one release for v0.1.0, public and latest, its
-// assets the harness's build of head, the tag on head.
+// Oracle: per row the fake GitHub, once, stores a program with its last
+// byte changed (the server's digest then differs from what was built),
+// stores SHA256SUMS so changed (the file a user checks the others with),
+// or reports a program's digest as null (the schema allows it; nothing
+// vouches for that file then). publish --yes reports publish_incomplete;
+// the release is a draft, no call made it public, the remote holds no
+// tag. Run again: published, converged on head.
 //
 //mingos:tier 2
-func TestPublishStopsAtTheDraftWhenAServerFingerprintDiffersAndARerunFinishes(t *testing.T) {
-	w := newWorld(t, "plain")
-	s := w.gh()
-	s.Faults.Corrupt = []string{"mingos_linux_amd64"}
-	w.saveGH(s)
+func TestPublishStopsAtTheDraftWhenAServerFingerprintIsWrongAndARerunFinishes(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		fault func(*ghFaults)
+	}{
+		{"a program's digest differs", func(f *ghFaults) { f.Corrupt = []string{"mingos_linux_amd64"} }},
+		{"SHA256SUMS's digest differs", func(f *ghFaults) { f.Corrupt = []string{sumsName} }},
+		{"a program's digest is null", func(f *ghFaults) { f.NullDigest = []string{"mingos-install_darwin_arm64"} }},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			w := newWorld(t, "plain")
+			s := w.gh()
+			row.fault(&s.Faults)
+			w.saveGH(s)
 
-	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "publish_incomplete")
-	w.noUnsupported(w.calls())
-	w.stoppedAtDraft("v0.1.0", w.calls())
+			w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "publish_incomplete")
+			w.noUnsupported(w.calls())
+			w.stoppedAtDraft("v0.1.0", w.calls())
 
-	obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
-	if o := str(t, obj, "outcome"); o != "published" {
-		t.Errorf("the rerun's outcome is %q; want published", o)
+			obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
+			if o := str(t, obj, "outcome"); o != "published" {
+				t.Errorf("the rerun's outcome is %q; want published", o)
+			}
+			w.converged("plain", "v0.1.0", w.seed.head)
+		})
 	}
-	w.converged("plain", "v0.1.0", w.seed.head)
 }
 
 // Intent 测什么「先建草稿发布……全对才公开」:「上传中断 → 不公开、停在草稿、报出；重跑收敛到公开」; 怎么做「重跑收敛：草稿
 // 里已传对的认下」.
 // Oracle: the fake GitHub fails the fourth upload with HTTP 502, leaving
 // an empty asset in state "starter" (as GitHub's documentation says an
-// upstream failure may). publish --yes reports publish_incomplete and
-// stops at the draft (no public release, no tag). Run again: published,
-// converged as above, and the rerun uploads none of the assets the draft
-// already held with the right fingerprint.
+// upstream failure may): publish --yes reports publish_incomplete and
+// stops at the draft. The second run meets a server that stores every
+// file it uploads with its last byte changed: it too reports
+// publish_incomplete and makes nothing public (the check holds on the
+// rerun path as well). The third run publishes, converged on head. Neither
+// rerun uploads an asset the draft already held with the right
+// fingerprint after the first run.
 //
 //mingos:tier 2
-func TestPublishStopsAtTheDraftWhenAnUploadFailsAndARerunFinishesWhatIsMissing(t *testing.T) {
+func TestPublishStopsAtTheDraftWhenAnUploadFailsAndRerunsCheckAndFinishWhatIsMissing(t *testing.T) {
 	w := newWorld(t, "plain")
 	s := w.gh()
 	three := 3
@@ -472,7 +499,7 @@ func TestPublishStopsAtTheDraftWhenAnUploadFailsAndARerunFinishesWhatIsMissing(t
 	w.noUnsupported(w.calls())
 	w.stoppedAtDraft("v0.1.0", w.calls())
 	want := map[string]string{}
-	for _, f := range wantListing(t, "plain", w.seed.head) {
+	for _, f := range reference(t, "plain", w.seed.head) {
 		want[f.Name] = "sha256:" + f.SHA256
 	}
 	var right []string
@@ -484,35 +511,76 @@ func TestPublishStopsAtTheDraftWhenAnUploadFailsAndARerunFinishesWhatIsMissing(t
 		}
 	}
 	if len(right) == 0 {
-		t.Fatalf("the interrupted run left no asset uploaded right; the fault should fire on the fourth upload")
+		t.Fatalf("the interrupted run left no program uploaded right; the fault fires on the fourth upload")
 	}
 
-	start := len(w.calls())
+	second := len(w.calls())
+	s = w.gh()
+	s.Faults.Corrupt = slices.Clone(wantNames)
+	w.saveGH(s)
+	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "publish_incomplete")
+	w.stoppedAtDraft("v0.1.0", w.calls()[second:])
+
+	s = w.gh()
+	s.Faults.Corrupt = nil
+	w.saveGH(s)
 	obj := w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
 	if o := str(t, obj, "outcome"); o != "published" {
-		t.Errorf("the rerun's outcome is %q; want published", o)
+		t.Errorf("the third run's outcome is %q; want published", o)
 	}
 	w.converged("plain", "v0.1.0", w.seed.head)
-	for _, c := range w.calls()[start:] {
+	for _, c := range w.calls()[second:] {
 		if !addsAssets(c) {
 			continue
 		}
 		for _, a := range c.Args {
 			if isAsset(a) && slices.Contains(right, filepath.Base(a)) {
-				t.Errorf("the rerun uploaded %s again, which the draft already held right: %q", filepath.Base(a), c.Args)
+				t.Errorf("a rerun uploaded %s again, which the draft already held right: %q", filepath.Base(a), c.Args)
 			}
 		}
 	}
 }
 
+// Intent 怎么做「重跑收敛：草稿里已传对的认下」 against 「只发……的那个提交」 and 他要什么「往公开仓的发布页上公开一版、
+// 推一个标签是对外的——发出去就可能被人下载……删掉也收不干净」: a draft left for the same tag by an
+// earlier run of another commit (the version constant unchanged) is not
+// this commit's draft.
+// Oracle: the fake GitHub holds a draft v0.1.0 targeting base, holding
+// three of base's programs and base's notes; publish --yes of head either
+// publishes head — one release for v0.1.0, converged on head: the tag on
+// head, the programs head's, the notes naming head — or is refused with
+// stale_draft, nothing made public and no tag in the remote. Any other
+// end is red.
+//
+//mingos:tier 2
+func TestPublishDoesNotTakeOverADraftOfAnotherCommit(t *testing.T) {
+	w := newWorld(t, "plain")
+	old := referenceFiles(t, "plain", w.seed.base)
+	w.presetRelease("v0.1.0", w.seed.base, true, map[string][]byte{
+		"mingos_darwin_arm64":         old["mingos_darwin_arm64"],
+		"mingos_linux_amd64":          old["mingos_linux_amd64"],
+		"mingos-install_darwin_arm64": old["mingos-install_darwin_arm64"],
+	})
+	start := len(w.calls())
+	r := w.run(w.env(), "publish", w.seed.head, "--yes")
+	w.noUnsupported(w.calls())
+	if r.code != 0 {
+		r.errorObject(t, "stale_draft")
+		w.stoppedAtDraft("v0.1.0", w.calls()[start:])
+		return
+	}
+	r.ok(t)
+	w.converged("plain", "v0.1.0", w.seed.head)
+}
+
 // Intent 怎么做「重跑收敛……已公开且全对报本已达成、已公开却对不上拒绝、不去改它」; 测什么「已公开且全对 → 本已达成；已公开却
 // 对不上 → 拒绝」.
 // Oracle: the fake GitHub already holds v0.1.0, public, tag on head, its
-// assets the harness's build of head — publish --yes reports
-// already_published; with one asset's bytes different, or one asset
-// missing, it is refused with published_mismatch. In every row gh receives
-// no write call and the fake GitHub's releases and the remote's refs are
-// as before.
+// assets the tool's own build of head — publish --yes reports
+// already_published; with one program's bytes different, or one missing,
+// --dry-run and --yes are refused with published_mismatch. In every row gh
+// receives no write call and the fake GitHub's releases and the remote's
+// refs are as before.
 //
 //mingos:tier 2
 func TestPublishOfAReleaseAlreadyPublic(t *testing.T) {
@@ -532,21 +600,18 @@ func TestPublishOfAReleaseAlreadyPublic(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w := newWorld(t, "plain")
-			assets := referenceFiles(t, "plain", w.seed.head)
+			assets := w.releaseFiles(w.seed.head)
 			row.edit(assets)
 			w.presetRelease("v0.1.0", w.seed.head, false, assets)
 			gh, refs := w.gh(), w.remoteRefs()
 
-			r := w.run(w.env(), "publish", w.seed.head, "--yes")
-			w.noUnsupported(w.calls())
 			if row.code != "" {
-				r.errorObject(t, row.code)
-			} else if o := str(t, r.ok(t), "outcome"); o != row.state {
+				w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, row.code)
+				w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, row.code)
+			} else if o := str(t, w.run(w.env(), "publish", w.seed.head, "--yes").ok(t), "outcome"); o != row.state {
 				t.Errorf("outcome %q; want %s", o, row.state)
 			}
-			if ws := writes(w.calls()); len(ws) != 0 {
-				t.Errorf("gh received write calls: %v", ws)
-			}
+			w.noWrites()
 			if after := w.gh(); mustJSON(after.Releases) != mustJSON(gh.Releases) {
 				t.Errorf("the fake GitHub's releases changed")
 			}
@@ -556,10 +621,10 @@ func TestPublishOfAReleaseAlreadyPublic(t *testing.T) {
 }
 
 // Intent 怎么做「标签已在且指向别的提交就拒」; 测什么「标签已在且指向别的提交 → 拒绝」.
-// Oracle: the remote holds the tag v0.1.0 on base (no release): publish
-// --yes of head is refused with tag_taken, gh receives no write call, the
-// tag still names base. Control: the tag already on head — the publish
-// goes through and the tag still names head.
+// Oracle: the remote holds the tag v0.1.0 on base (no release): publish of
+// head is refused with tag_taken by --dry-run and by --yes, gh receives no
+// write call, the tag still names base. Control: the tag already on head —
+// the publish goes through, converged on head, the tag still on head.
 //
 //mingos:tier 2
 func TestPublishRefusesWhenTheTagNamesAnotherCommit(t *testing.T) {
@@ -575,15 +640,13 @@ func TestPublishRefusesWhenTheTagNamesAnotherCommit(t *testing.T) {
 			w := newWorld(t, "plain")
 			on := row.on(w)
 			w.tagRemote("v0.1.0", on)
-			r := w.run(w.env(), "publish", w.seed.head, "--yes")
-			w.noUnsupported(w.calls())
 			if row.code != "" {
-				r.errorObject(t, row.code)
-				if ws := writes(w.calls()); len(ws) != 0 {
-					t.Errorf("refused, yet gh received write calls: %v", ws)
-				}
+				w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, row.code)
+				w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, row.code)
+				w.noWrites()
 			} else {
-				r.ok(t)
+				w.run(w.env(), "publish", w.seed.head, "--yes").ok(t)
+				w.noUnsupported(w.calls())
 				w.converged("plain", "v0.1.0", w.seed.head)
 			}
 			if c := w.remoteRefs()["refs/tags/v0.1.0"]; c != on {
