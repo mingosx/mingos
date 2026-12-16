@@ -1,5 +1,7 @@
 ---
 nodded: 2026-12-16T15:30+08:00
+branch: intent/2026-12-16-GitHub发布-一条命令发出第一版-README写不经插件的装法
+worktree: /Users/min/.luban/worktrees/2026-12-16-GitHub发布-一条命令发出第一版-README写不经插件的装法
 ---
 
 # GitHub 发布：一条命令发出第一版，README 写不经插件的装法
