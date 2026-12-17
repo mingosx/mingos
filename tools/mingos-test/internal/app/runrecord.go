@@ -32,13 +32,14 @@ const (
 	codeNotAPass         = "not_a_pass"         // not every selected test passed, or none was selected
 	codeNewerRecordKept  = "newer_record_kept"  // a record in a newer format holds the key's place
 	codeRecordNotWritten = "record_not_written" // writing the record failed
+	codeChangedDuringRun = "changed_during_run" // the key taken again after the run is not the one taken before it
 )
 
 // NotRecordedCodes lists every code run_record.not_recorded carries.
 var NotRecordedCodes = []string{codeRunOptions, codeNoGit, candidate.CodeNotInRepository, candidate.CodeCommitNotFound,
 	candidate.CodeNoModule, codeOutsideCheckout, candidate.CodeDirtyWorktree, candidate.CodeNotRecordable,
 	codeNoExecutable, codeNoCacheBase, codeGoEnv, codeWordsUnreadable, codeKeyFailed, codeRecordsUnreadable,
-	codeNotAPass, codeNewerRecordKept, codeRecordNotWritten}
+	codeNotAPass, codeChangedDuringRun, codeNewerRecordKept, codeRecordNotWritten}
 
 // ledger is what a plain run knows of its run record before any test
 // starts: the key and the store with what Find made of the key's file, or
@@ -68,7 +69,7 @@ func (a *App) plain(ctx context.Context, tmp string, start time.Time) int {
 	if err != nil {
 		return a.fail(ctx, err)
 	}
-	sum.RunRecord = a.settle(ctx, &sum, code, l)
+	sum.RunRecord = a.settle(ctx, tmp, pre, t.scope, &sum, code, l)
 	return report.Delivered(code, a.Out.Summary(sum))
 }
 
@@ -261,9 +262,12 @@ func recordTests(ts []discover.Test) []record.Test {
 }
 
 // settle says what became of the run record of a run that ran: written
-// when every selected test passed and the key could be taken. The exit
-// code stays the outcomes' own whatever happens to the record.
-func (a *App) settle(ctx context.Context, sum *report.Summary, code int, l ledger) *report.RunRecord {
+// when every selected test passed, the key could be taken, and the key
+// taken again now that the run is over is the same — the record stands for
+// a state the run stood in from its start to its end, as far as two looks
+// tell. The exit code stays the outcomes' own whatever happens to the
+// record.
+func (a *App) settle(ctx context.Context, tmp string, pre prepared, scope run.Scope, sum *report.Summary, code int, l ledger) *report.RunRecord {
 	rr := &report.RunRecord{RerunReason: rerunReason(l.found.Status), Records: l.records}
 	switch {
 	case l.why != nil:
@@ -272,6 +276,15 @@ func (a *App) settle(ctx context.Context, sum *report.Summary, code int, l ledge
 	case code != cli.ExitOK || ctx.Err() != nil:
 		rr.NotRecorded = &report.Reason{Code: codeNotAPass, Message: fmt.Sprintf("%d of %d selected tests passed: only a run in which every selected test passed, at least one, is recorded",
 			sum.Counts.Passed, sum.Counts.Selected)}
+		return rr
+	}
+	var after ledger
+	if why := a.runKey(ctx, tmp, pre, scope, &after); why != nil {
+		rr.NotRecorded = &report.Reason{Code: codeChangedDuringRun, Message: "after the run the key cannot be taken again (" + why.Code + "): " + why.Message}
+		return rr
+	}
+	if !after.key.Same(l.key) {
+		rr.NotRecorded = &report.Reason{Code: codeChangedDuringRun, Message: "what the key is taken from changed while the run was going (the working tree, the repository's settings, this program, go's settings, the word list): the run did not run on one state"}
 		return rr
 	}
 	res := record.RunResult{RunID: sum.RunID, Seed: sum.Seed, Parallelism: sum.Parallelism,

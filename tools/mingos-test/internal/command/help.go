@@ -111,7 +111,7 @@ func runDoc(notRecorded []string) CommandDoc {
 			"and go builds nothing from outside it (the module, a replace with a local path, the go.work it uses). " +
 			"A run record of that key written less than 7 days ago is recognised: no test starts, exit 0, and the summary reports the recorded run's " +
 			"seed (seed_source \"record\"), parallelism, outcomes, platform_excluded, out_of_scope and switched_off; its readings and duration are its own. " +
-			"Otherwise it runs, and writes the run record when every selected test passed (at least one; tests behind a switch that is off do not stop it). " +
+			"Otherwise it runs, and writes the run record when every selected test passed (at least one; tests behind a switch that is off do not stop it) and the key, taken again after the run, is the one taken before it. " +
 			"A run's summary carries \"run_record\": reused, recorded, run_id (when reused: the run_id of the run that wrote the record), record_written, " +
 			"rerun_reason (\"\", \"expired\", \"broken\", \"too_new\"), records {path, source} and, when it neither stood on a record nor wrote one, " +
 			"not_recorded {code, message} with code one of " + strings.Join(notRecorded, ", ") + ". " +

@@ -51,6 +51,9 @@ func (k RunKey) fingerprint() string {
 	return h.sum()
 }
 
+// Same says two run keys are one: they name the same record.
+func (k RunKey) Same(o RunKey) bool { return k.fingerprint() == o.fingerprint() }
+
 // RunRecord is what a plain run whose every selected test passed leaves.
 type RunRecord struct {
 	Written time.Time // when the record was written, by the writer's clock

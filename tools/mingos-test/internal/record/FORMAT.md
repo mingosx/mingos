@@ -284,20 +284,38 @@ neither trusted nor replaced: the run runs and writes nothing.
 
 A run writes its record only when every selected test passed — at least
 one; tests left out behind a switch that is off do not stop it, and are
-listed in the record. A record that cannot be written leaves the run's
+listed in the record — and the key, taken again once the run is over and
+before anything is written, is the key taken before the run: a working
+tree, a setting of the repository, this program, go's settings or the word
+list that changed while the run was going stops the record
+(`changed_during_run`). A record that cannot be written leaves the run's
 outcome and exit code as they are; the summary says so.
 
 What the key leaves out. A plain run runs where it stands, so its tests
 can ask git about the repository, and git answers from more than the key
-holds. Three such things neither go into the key nor stop the record: the
-caller's global and system git configuration (a verdict does not look at
-them either); the history — the key takes HEAD's tree, so a commit that
+holds. These neither go into the key nor stop the record: the caller's
+global and system git configuration (a verdict does not look at them
+either); the history — the key takes HEAD's tree, so a commit that
 differs only in its message is recognised, and a test reading commit ids,
-messages or history reads something else than the recorded run did; and
-any setting of the repository's own configuration that makes git read or
-run another file but is not on the list above, which follows git's
-documentation — what it leaves out is missed. Where a test reads these, a
-run may stand on a record the same run would not pass now: "when in doubt,
-run" is not kept to the letter here, only narrowed. Such a wrong green
+messages or history reads something else than the recorded run did; any
+setting of the repository's own configuration that makes git read or run
+another file but is not on the list above — the list names those seven,
+not every setting of git that names a file (`mailmap.file`,
+`blame.ignoreRevsFile`, `diff.orderFile`, `commit.template` and the like
+are not on it), and what it leaves out is missed; a setting file or
+directory of the repository (`config`, `info/`, `hooks/` and the like) that
+is a symbolic link, of which only the link — where it points — is keyed,
+not what it points to; and a change made and undone while the run was
+going, which the two looks at the key, before and after, do not see.
+Where a test reads these, a run may stand on a record the same run would
+not pass now: "when in doubt, run" is not kept to the letter here, only
+narrowed. Such a wrong green
 stays on this machine; every verdict on the hosted machines judges from
 scratch, in a copy with a repository of its own.
+
+The other way round, the key costs runs but never a wrong green: since the
+repository's settings are keyed by content, changing a branch's tracking
+(`git push -u`, `git branch -u`, which write the common directory's
+`config`), or `git gc` and `git repack` rewriting the common directory's
+`info/refs`, makes the records of every working tree of the repository
+stop standing at once; the next run in each runs and records again.
