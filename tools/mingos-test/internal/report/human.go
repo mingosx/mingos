@@ -73,6 +73,10 @@ func (h *Human) Version(v string) error {
 
 func (h *Human) Start(s Start) error {
 	h.total, h.seed = s.Selected, s.Seed
+	if s.SeedSource == SeedFromRecord {
+		step(h.Err, "认账", fmt.Sprintf("%d 条测试的记录 · %s · 这次一条不跑", s.Selected, scopeText(s.Scope)))
+		return nil
+	}
 	step(h.Err, "运行", fmt.Sprintf("%d 条测试 · %s · 种子 %d · 并行 %d", s.Selected, scopeText(s.Scope), s.Seed, s.Parallelism))
 	return nil
 }
@@ -136,7 +140,7 @@ func (h *Human) summary(s Summary, out io.Writer) {
 	}
 	took := (time.Duration(s.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
 	switch {
-	case ok && s.RunRecord != nil && s.RunRecord.Reused:
+	case ok && s.SeedSource == SeedFromRecord:
 		fmt.Fprintf(out, "%s %d 条全部通过——是记录里那一趟的结果，这次一条没跑（用时 %v）\n", mark(true, h.ColorOut), s.Counts.Selected, took)
 	case ok:
 		fmt.Fprintf(out, "%s %d 条全部通过（用时 %v）\n", mark(true, h.ColorOut), s.Counts.Selected, took)

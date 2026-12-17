@@ -113,6 +113,10 @@ func (a *App) runKey(ctx context.Context, tmp string, pre prepared, scope run.Sc
 	if err != nil {
 		return reasonOf(err)
 	}
+	settings, err := candidate.RepositorySettings(ctx, g, c)
+	if err != nil {
+		return reasonOf(err)
+	}
 	base, err := basedir.Cache(a.Cache)
 	if err != nil {
 		return &report.Reason{Code: codeNoCacheBase, Message: "no cache base directory for the run records: " + err.Error()}
@@ -131,7 +135,7 @@ func (a *App) runKey(ctx context.Context, tmp string, pre prepared, scope run.Sc
 	}
 	l.key = record.RunKey{
 		Key:     record.Key{Tree: c.Tree, Dir: c.Module, Entry: entry, GoEnv: goEnv, Env: a.testEnv(), WordsGiven: given, Words: words},
-		Ignored: ignored, Tiers: scope.Tiers, Switches: a.switchesOn(pre.packages),
+		Ignored: ignored, Settings: settings, Tiers: scope.Tiers, Switches: a.switchesOn(pre.packages),
 	}
 	l.store = record.Store{Dir: record.Dir(base.Path), Now: a.Now}
 	l.records = &report.RecordsDir{Path: l.store.Dir, Source: base.Source, Ignored: base.Ignored}

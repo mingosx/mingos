@@ -218,7 +218,8 @@ Written and hashed as for the pass record, in this order:
 2. items 2 to 7 of the pass record's key, taken the same way by the same
    code — with the checkout's HEAD as the commit, the module go runs in the
    caller's directory as the module, and the word list's content when
-   `MINGOS_FORBIDDEN_WORDS_FILE` is given (not empty) and readable;
+   `MINGOS_FORBIDDEN_WORDS_FILE` is given (not empty; given and unreadable,
+   the run looks no record up and writes none: `word_list_unreadable`);
 3. the fingerprint (`sha256:` and hex) of the ignored files in the working
    tree: for each file git lists as ignored (`git ls-files --others
    --ignored --exclude-standard`, which lists the files of an ignored
@@ -226,9 +227,20 @@ Written and hashed as for the pass record, in this order:
    SHA-256 of its content (`link:` and the target for a symbolic link) and
    a newline — so an ignored file that turns up, goes or changes is another
    key, and one left as it was is not;
-4. the number of tiers the run selects, then each tier (varints), sorted:
+4. the fingerprint (`sha256:` and hex) of the repository's own settings,
+   which git reads to answer a test's question about the repository
+   (`git check-attr`, `git config`): of the checkout's git directory and
+   then, when it is another, of the common one (a linked worktree's), each
+   file at or below `config`, `config.worktree`, `info/`, `hooks/`,
+   `objects/info/alternates`, `objects/info/http-alternates` and `shallow`,
+   in that order and sorted below each, as `git-dir/` or `common-dir/` and
+   its path there, a zero byte, its content's hex SHA-256 (`link:` and the
+   target for a symbolic link) and a newline. The history (objects, refs,
+   logs, `HEAD`) is left out: a commit differing only in its message has
+   the same key; the index is not keyed but must be the commit (below);
+5. the number of tiers the run selects, then each tier (varints), sorted:
    1 and 2 for a plain run, 1, 2 and 3 with `--full`;
-5. the number of switch variables the module's tests declare
+6. the number of switch variables the module's tests declare
    (`//mingos:switch`) that were on — given a non-empty value — then each
    name, sorted: a run with a switch on and one with it off have two keys.
 
@@ -242,17 +254,25 @@ runs as it always did, writes nothing and says why in the summary's
 - the caller's directory lies in a git working tree whose HEAD is a
   commit, and the module go runs there is the one the commit's nearest
   `go.mod` above that directory holds;
+- the index is HEAD's tree (nothing staged, nothing taken out of it) with
+  no entry flagged `skip-worktree` or `assume-unchanged` and none unmerged:
+  a test reading the index (`git ls-files`) reads the commit;
 - the working tree holds exactly HEAD's tree and no untracked file that is
   not ignored: git compares it against a fresh index read from HEAD, so a
-  change hidden by `assume-unchanged`, `skip-worktree` or
-  `status.showUntrackedFiles` counts, and a change only staged counts as
-  what the working tree holds;
+  change hidden by an index flag or by `status.showUntrackedFiles` counts;
+- the repository's own configuration (scopes `local` and `worktree`) sets
+  none of `core.attributesFile`, `core.excludesFile`, `core.hooksPath`,
+  `core.worktree`, `core.fsmonitor`, `include.path`, `includeIf.*.path`:
+  each makes git read or run a file whose content the key cannot stand for
+  (the caller's global and system configuration count for nothing here, as
+  for a verdict);
 - every module go builds from a directory — the main module and every
   `replace` with a local path — lies, links followed, inside that working
   tree, and so does the `go.work` go uses, when it uses one;
-- every ignored entry is a file or a symbolic link (an ignored nested
-  repository, which git lists as a directory, is not);
-- the cache base, the program's own file and go's settings can be read.
+- every ignored entry and every setting file is a file or a symbolic link
+  (an ignored nested repository, which git lists as a directory, is not);
+- the cache base, the program's own file, go's settings and the word list,
+  when one is given, can be read.
 
 It reads the file of its key as a verdict does (unparsable, another `key`,
 a `written` later than now: `rerun_reason` "broken", the record it writes

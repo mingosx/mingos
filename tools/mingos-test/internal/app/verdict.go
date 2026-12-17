@@ -297,9 +297,9 @@ func (a *App) entrySources(ctx context.Context, tmp string, c candidate.Candidat
 var builtFileLists = []string{"GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles",
 	"SwigFiles", "SwigCXXFiles", "SysoFiles", "EmbedFiles"}
 
-// seedFromRecord is the seed source of a reused verdict: the seed of the
-// run its record stands for.
-const seedFromRecord = "record"
+// seedFromRecord is the seed source of a run or verdict a record stands
+// for: the seed of the recorded run.
+const seedFromRecord = report.SeedFromRecord
 
 // fileSum fingerprints a file by its content.
 func fileSum(path string) (string, error) {

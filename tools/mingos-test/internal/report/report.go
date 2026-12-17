@@ -13,6 +13,10 @@ import (
 	"github.com/mingosx/mingos/tools/mingos-test/internal/run"
 )
 
+// SeedFromRecord is the seed source of a start line and summary that a
+// record stands for: no test runs, the seed is the recorded run's.
+const SeedFromRecord = "record"
+
 // Start is the first line of a run: who this run is.
 type Start struct {
 	Type        string    `json:"type"` // "start"

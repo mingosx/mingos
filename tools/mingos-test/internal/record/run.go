@@ -23,7 +23,10 @@ var runFormat = format{name: RunFormatName, version: RunFormatVersion}
 type RunKey struct {
 	Key
 	Ignored string // fingerprint of the working tree's ignored files: the path and content of each
-	Tiers   []int  // the tiers the run selects
+	// Settings is the fingerprint of the repository's own settings beside
+	// its history: what git reads to answer a test's question about it.
+	Settings string
+	Tiers    []int // the tiers the run selects
 	// Switches are the switch variables the module's tests declare that
 	// were on (given a non-empty value).
 	Switches []string
@@ -34,6 +37,7 @@ func (k RunKey) fingerprint() string {
 	h := newKeyHash(runFormat)
 	k.Key.items(h)
 	h.item([]byte(k.Ignored))
+	h.item([]byte(k.Settings))
 	tiers := slices.Sorted(slices.Values(k.Tiers))
 	h.count(len(tiers))
 	for _, t := range tiers {
