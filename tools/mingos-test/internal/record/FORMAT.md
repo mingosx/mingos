@@ -286,3 +286,18 @@ A run writes its record only when every selected test passed — at least
 one; tests left out behind a switch that is off do not stop it, and are
 listed in the record. A record that cannot be written leaves the run's
 outcome and exit code as they are; the summary says so.
+
+What the key leaves out. A plain run runs where it stands, so its tests
+can ask git about the repository, and git answers from more than the key
+holds. Three such things neither go into the key nor stop the record: the
+caller's global and system git configuration (a verdict does not look at
+them either); the history — the key takes HEAD's tree, so a commit that
+differs only in its message is recognised, and a test reading commit ids,
+messages or history reads something else than the recorded run did; and
+any setting of the repository's own configuration that makes git read or
+run another file but is not on the list above, which follows git's
+documentation — what it leaves out is missed. Where a test reads these, a
+run may stand on a record the same run would not pass now: "when in doubt,
+run" is not kept to the letter here, only narrowed. Such a wrong green
+stays on this machine; every verdict on the hosted machines judges from
+scratch, in a copy with a repository of its own.
