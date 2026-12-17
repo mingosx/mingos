@@ -263,13 +263,10 @@ func recordTests(ts []discover.Test) []record.Test {
 
 // settle says what became of the run record of a run that ran: written
 // when every selected test passed, the key could be taken, and the key
-// taken again now that the run is over is the same. What changed between
-// the first look at the key and the end of the run shows, unless it was
-// undone in between. What changed after the tests were found and before
-// the first look shows only when the first look refuses it, on the
-// conditions runKey checks (FORMAT.md lists them); anything else it keys
-// as it finds it, while the tests found are those of the state before.
-// The exit code stays the outcomes' own whatever happens to the record.
+// taken again now that the run is over is the same. What the two looks at
+// the key do not see is under "What the key leaves out" in FORMAT.md of
+// package record. The exit code stays the outcomes' own whatever happens
+// to the record.
 func (a *App) settle(ctx context.Context, tmp string, pre prepared, scope run.Scope, sum *report.Summary, code int, l ledger) *report.RunRecord {
 	rr := &report.RunRecord{RerunReason: rerunReason(l.found.Status), Records: l.records}
 	switch {

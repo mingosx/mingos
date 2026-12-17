@@ -16,15 +16,17 @@ const RunFormatVersion = 1
 
 var runFormat = format{name: RunFormatName, version: RunFormatVersion}
 
-// RunKey is everything a plain run's outcome depends on: what a verdict's
-// key holds, taken the same way, and what only a run in a working tree
-// adds. Every field takes part in the key; nothing else does. Only its
-// fingerprint is ever written.
+// RunKey is the key of a plain run's record: what a verdict's key holds,
+// taken the same way, and what only a run in a working tree adds. Every
+// field takes part in the key and nothing else does; FORMAT.md lists the
+// items under the run record's "What goes into the key" and what they
+// leave out under "What the key leaves out". Only its fingerprint is ever
+// written.
 type RunKey struct {
 	Key
-	Ignored string // fingerprint of the working tree's ignored files: the path and content of each
-	// Settings is the fingerprint of the repository's own settings beside
-	// its history: what git reads to answer a test's question about it.
+	Ignored string // fingerprint of the working tree's ignored files, as candidate.AsCommitted takes it
+	// Settings is the fingerprint of the repository's own settings files,
+	// as candidate.RepositorySettings takes it.
 	Settings string
 	Tiers    []int // the tiers the run selects
 	// Switches are the switch variables the module's tests declare that

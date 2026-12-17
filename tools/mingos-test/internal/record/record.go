@@ -1,8 +1,10 @@
 // Package record owns the two records mingos-test leaves so that the same
 // content is not run again: the pass record of a verdict, and the run
 // record of a plain run (run.go). Records are a derived cache: one file per
-// record in Store.Dir (<cache base>/mingos/test), keyed by everything the
-// tests' outcome depends on, recognised for MaxAge after they were written.
+// record in Store.Dir (<cache base>/mingos/test), keyed by the items
+// FORMAT.md lists under "What goes into the key" (for the run record, what
+// they leave out is under "What the key leaves out"), recognised for MaxAge
+// after they were written.
 // The two formats share their envelope, their store and the way a reader
 // judges a file; the format name opens every key, so a key of one format
 // never names a file of the other. FORMAT.md beside this file describes
@@ -50,7 +52,8 @@ type format struct {
 
 var passFormat = format{name: FormatName, version: FormatVersion}
 
-// Key is everything a verdict's outcome depends on. Every field takes part
+// Key is the key of a verdict's pass record: the items FORMAT.md lists
+// under the pass record's "What goes into the key". Every field takes part
 // in the key; nothing else does. Only its fingerprint is ever written.
 type Key struct {
 	Tree  string            // tree object id of the candidate commit

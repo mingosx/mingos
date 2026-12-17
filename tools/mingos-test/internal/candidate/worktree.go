@@ -19,7 +19,8 @@ import (
 // CodeNotRecordable says the checkout holds something a plain run's key
 // cannot stand for: an ignored directory git lists whole (a nested
 // repository), an ignored entry or a setting file that is not a file or a
-// link, or a setting of the repository's own that names another file.
+// link, or one of the settings of the repository's own configuration that
+// refusedSetting names.
 const CodeNotRecordable = "not_recordable"
 
 // AsCommitted checks that the checkout of c is the commit, both as git
@@ -100,20 +101,18 @@ func indexIsCommit(ctx context.Context, g Git, c Candidate) error {
 	return nil
 }
 
-// settingFiles are the files and directories of a git directory that hold
-// the repository's own settings rather than its history: what git reads
-// to answer a test's question beside the tree and the index.
+// settingFiles are the files and directories of a git directory that the
+// run key fingerprints as the repository's own settings rather than its
+// history.
 var settingFiles = []string{"config", "config.worktree", "info", "hooks", "objects/info/alternates", "objects/info/http-alternates", "shallow"}
 
-// RepositorySettings fingerprints what the repository of c holds of its
-// own beside its history and its index — settingFiles of the checkout's
-// git directory and of the common one, each file by path and content — so
-// that a test asking git about the repository (git check-attr, git config)
-// gets the same answer under the same key. The history is left out: a
-// commit differing only in its message has the same tree. A setting of the
-// repository's own configuration that makes git read or run another file
-// (attributes, excludes, hooks, the working tree, the file system monitor,
-// includes) cannot be fingerprinted: CodeNotRecordable.
+// RepositorySettings fingerprints settingFiles of the checkout's git
+// directory and of the common one, each file by path and content (a link
+// by its target). It refuses with CodeNotRecordable when the repository's
+// own configuration (scopes local and worktree) sets a key refusedSetting
+// names, or when an entry below settingFiles is neither a file nor a
+// link. What this leaves out is under "What the key leaves out" in
+// FORMAT.md of package record.
 func RepositorySettings(ctx context.Context, g Git, c Candidate) (string, error) {
 	names, err := g.ask(ctx, c.Top, "config", "--list", "--show-scope", "--name-only")
 	if err != nil {
@@ -121,7 +120,7 @@ func RepositorySettings(ctx context.Context, g Git, c Candidate) (string, error)
 	}
 	for _, line := range strings.Split(string(names), "\n") {
 		scope, key, ok := strings.Cut(line, "\t")
-		if ok && (scope == "local" || scope == "worktree") && namesAnotherFile(strings.ToLower(key)) {
+		if ok && (scope == "local" || scope == "worktree") && refusedSetting(strings.ToLower(key)) {
 			return "", cli.NewError(CodeNotRecordable, fmt.Sprintf("the repository's own configuration sets %s, which makes git read another file: what that file holds cannot be fingerprinted", key), "", nil)
 		}
 	}
@@ -148,9 +147,10 @@ func RepositorySettings(ctx context.Context, g Git, c Candidate) (string, error)
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// namesAnotherFile says a configuration key, lower-cased, makes git read
-// or run a file the key names.
-func namesAnotherFile(key string) bool {
+// refusedSetting says a configuration key, lower-cased, is one of those
+// that stop a run record because each makes git read or run a file the
+// key cannot stand for. Other keys that name a file are not on it.
+func refusedSetting(key string) bool {
 	switch key {
 	case "core.attributesfile", "core.excludesfile", "core.hookspath", "core.worktree", "core.fsmonitor", "include.path":
 		return true

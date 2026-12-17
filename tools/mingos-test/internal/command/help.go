@@ -103,12 +103,10 @@ func runDoc(notRecorded []string) CommandDoc {
 		Name:  CommandRun,
 		Usage: runUsage,
 		Summary: "Tests the working tree of the current directory as it is now, tiers 1 and 2 (--full: all three). " +
-			"When no test is named and neither --seed nor --timeout is given, it takes the key of the run — the checkout's HEAD tree, " +
-			"the module, this program's content, go's settings, the whitelisted variables, the word list given or not and its content, " +
-			"the ignored files of the working tree by path and content (a symbolic link, committed or ignored, by the path it holds only, not by what lies there), the repository's own settings (config, config.worktree, info/, hooks/ and the like of its git directories, by path and content; not its history), the tiers and the switches turned on — " +
-			"provided the directory lies in a git working tree whose index is HEAD's tree with no entry flagged or unmerged and whose files are exactly HEAD (index flags and status settings do not hide a change; an untracked file that is not ignored counts as one), " +
-			"whose own configuration sets nothing that makes git read another file (core.attributesFile, core.excludesFile, core.hooksPath, core.worktree, core.fsmonitor, include.path, includeIf.*.path) " +
-			"and go builds nothing from outside it (the module, a replace with a local path, the go.work it uses). " +
+			"When no test is named, neither --seed nor --timeout is given, and the directory is a clean checkout of HEAD " +
+			"(an untracked file that is not ignored counts as a change) meeting the other conditions under \"When a run looks its record up, and when it writes one\" " +
+			"in tools/mingos-test/internal/record/FORMAT.md, it takes the key of the run: the items listed there under the run record's \"What goes into the key\". " +
+			"What the key leaves out, and so what can make a run stand on a record the same run would not pass now, is under \"What the key leaves out\" there. " +
 			"A run record of that key written less than 7 days ago is recognised: no test starts, exit 0, and the summary reports the recorded run's " +
 			"seed (seed_source \"record\"), parallelism, outcomes, platform_excluded, out_of_scope and switched_off; its readings and duration are its own. " +
 			"Otherwise it runs, and writes the run record when every selected test passed (at least one; tests behind a switch that is off do not stop it) and the key, taken again after the run, is the one taken before it. " +

@@ -65,9 +65,9 @@ that are more than an hour old.
   wrote it. Any change to the format raises the writer version; a change an
   older reader would misread raises the reader version too. A change to
   what goes into the key raises the writer version.
-- `key` (string): `sha256:` and the lower-case hex SHA-256 of everything
-  the verdict's outcome depends on (below). Nothing of what goes into it is
-  written anywhere in plain text.
+- `key` (string): `sha256:` and the lower-case hex SHA-256 of the items
+  listed under "What goes into the key" (below). Nothing of what goes into
+  it is written anywhere in plain text.
 - `written` (string, RFC 3339 with a zone): when the record was written,
   by the writer's clock.
 - `attempt` (integer, at least 1): which real run of this key passed — 1,
@@ -245,6 +245,9 @@ Written and hashed as for the pass record, in this order:
    (`//mingos:switch`) that were on — given a non-empty value — then each
    name, sorted: a run with a switch on and one with it off have two keys.
 
+The key holds these items and nothing else; what that leaves out is under
+[What the key leaves out](#what-the-key-leaves-out).
+
 ### When a run looks its record up, and when it writes one
 
 Only a plain run looks a record up: no test named, no `--seed`, no
@@ -292,50 +295,56 @@ tree, a setting of the repository, this program, go's settings or the word
 list that changed between the first look at the key and the end of the run
 stops the record (`changed_during_run`). The first look comes after the
 tests were found; what changed in between is seen only when the first
-look refuses it on one of the conditions listed above (see below). A record that
+look refuses it on one of the conditions listed above (see
+[What the key leaves out](#what-the-key-leaves-out)). A record that
 cannot be written leaves the run's outcome and exit code as they are; the
 summary says so.
 
-What the key leaves out. A plain run runs where it stands, so its tests
-can ask git about the repository, and git answers from more than the key
-holds. These neither go into the key nor stop the record: the caller's
-global and system git configuration (a verdict does not look at them
-either); the history — the key takes HEAD's tree, so a commit that
-differs only in its message is recognised, and a test reading commit ids,
-messages or history reads something else than the recorded run did; any
-setting of the repository's own configuration that makes git read or run
-another file but is not on the list above — the list names those seven,
-not every setting of git that names a file (`mailmap.file`,
-`blame.ignoreRevsFile`, `diff.orderFile`, `commit.template` and the like
-are not on it), and what it leaves out is missed; a setting file or
-directory of the repository (`config`, `info/`, `hooks/` and the like) that
-is a symbolic link, of which only the link — where it points — is keyed,
-not what it points to. Where a test reads these, a run may stand on a
-record the same run would not pass now.
+### What the key leaves out
 
-Two gaps in time, besides, need no test to read anything: what they let
-through is a record standing for a state no run went through whole. A
-change made and undone while the run was going is not seen by the two
-looks at the key, before and after. And a change made after the run
-found its tests and before its first look at the key — a short gap — that
-the first look refuses on one of the
-conditions listed under "When a run looks its record up" stops the record
-there; any other the first look takes into the key as it finds it, and
-neither look sees it (as measured: a commit landing that adds a test
-function to an existing test file, a new ignored test file, a go setting
-written with `go env -w`). The run then selects its tests as the state
-before held them, so what the change adds is not selected and does not
-run; it runs them on the state after, and records them under the key of
-the state after, which later runs with that key stand on.
+The key holds the items listed under the run record's "What goes into the
+key" and nothing else. Any state on disk that is neither among them nor
+refused by the conditions under "When a run looks its record up, and when
+it writes one" can make a run stand on a record the same run would not
+pass now. The gaps known are these; the list is not exhaustive.
 
-A symbolic link in the working tree — committed, or ignored — counts by
-the path it holds, not by what lies there: one that leads outside the
-working tree lets go and the tests read content the key does not hold, and
-when that content changes the run stands on its record all the same.
+- What git answers from beyond the key. A plain run runs where it stands,
+  so its tests can ask git about the repository, and git answers from more
+  than the key holds. These neither go into the key nor stop the record;
+  they matter where a test reads them:
+  - the caller's global and system git configuration (a verdict does not
+    look at them either);
+  - the history: the key takes HEAD's tree, so a commit that differs only
+    in its message is recognised, and a test reading commit ids, messages
+    or history reads something else than the recorded run did;
+  - any setting of the repository's own configuration that makes git read
+    or run another file but is not among the seven the conditions name —
+    those seven are not every setting of git that names a file
+    (`mailmap.file`, `blame.ignoreRevsFile`, `diff.orderFile`,
+    `commit.template` and the like are not among them), and what they
+    leave out is missed;
+  - a setting file or directory of the repository (`config`, `info/`,
+    `hooks/` and the like) that is a symbolic link, of which only the link
+    — where it points — is keyed, not what it points to.
+- A symbolic link in the working tree — committed, or ignored — counts by
+  the path it holds, not by what lies there: one that leads outside the
+  working tree lets go and the tests read content the key does not hold,
+  and when that content changes the run stands on its record all the same.
+- Two gaps in time, which need no test to read anything: what they let
+  through is a record standing for a state no run went through whole.
+  - A change made and undone while the run was going is not seen by the
+    two looks at the key, before and after.
+  - A change made after the run found its tests and before its first look
+    at the key — a short gap — that the first look refuses on one of the
+    conditions stops the record there; any other the first look takes into
+    the key as it finds it, and neither look sees it (as measured: a commit
+    landing that adds a test function to an existing test file, a new
+    ignored test file, a go setting written with `go env -w`). The run then
+    selects its tests as the state before held them, so what the change
+    adds is not selected and does not run; it runs them on the state
+    after, and records them under the key of the state after, which later
+    runs with that key stand on.
 
-This list is not exhaustive. The key holds the items listed under "What
-goes into the key" and nothing else; any state on disk that is not among
-them can make a run stand on a record the same run would not pass now.
 For all of these "when in doubt, run" is not kept to the letter, only
 narrowed. Such a wrong green stays on this machine; every verdict on the
 hosted machines judges from scratch, in a copy with a repository of its own.
