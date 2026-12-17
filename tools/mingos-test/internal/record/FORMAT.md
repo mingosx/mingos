@@ -196,9 +196,18 @@ Same directory, same file naming (`<64 hex digits>.json`, the digits of its
     their switch was off, each with its package, name (`test`) and the
     variable that turns it on (`variable`).
 
-A reader judges a run record file in the order the pass record's
-[reader](#how-a-reader-judges-a-record) does, with this format's fields in
-step 5: `run_id` empty or `passed` empty is `unparsable` too.
+A reader judges a run record file in steps 1 to 4 of the pass record's
+[reader](#how-a-reader-judges-a-record), the versions counting this
+format's. Step 5 is narrower here: in a record whose `min_writer_version`
+is not above 1 a field not listed above, at any level, is `unparsable`;
+in any record so is a field of the wrong type, `written` missing or not
+RFC 3339 with a zone, `key` not `sha256:` and 64 lower-case hex digits,
+`run` missing or `null`, `run_id` missing or empty, `passed` missing or
+empty, or `platform_excluded`, `out_of_scope` or `switched_off` missing or
+`null`. A field inside `run` or inside a test that is missing or `null` and
+not named here — `seed`, `parallelism`, a test's `package`, `test`, `tier`
+or `variable`, a `null` in place of a test — is read as zero or empty, not
+refused. Only this program writes run records, whole and in one rename.
 
 ### What goes into the key
 
