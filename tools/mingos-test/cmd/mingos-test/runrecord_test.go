@@ -479,7 +479,10 @@ func TestRunRunsAgainWhenTheTreeChangesButNotWhenOnlyTheMessageDoes(t *testing.T
 // Oracle: with a record of the clean commit, each row leaves the working
 // tree differing from HEAD and runs; the rows that break a test exit 1 — a
 // run standing on the record would say 0 — and the harmless untracked file
-// exits 0 having run its tests; none of them touches the cache base. Four
+// exits 0 having run its tests; none of them touches the cache base. Two
+// more rows leave every file on disk as committed and only the index
+// different — r/r.go taken out of it, or a change to it staged — and run
+// green (exit 0), having run, recording nothing (review code r1 H1). Six
 // rows show in git status --porcelain; three do not, and differ all the
 // same (review r1 H1; the verdict's dirty check meets the same three in
 // internal/candidate): the broken r/r.go flagged assume-unchanged, the same
@@ -499,6 +502,10 @@ func TestRunOnAWorkingTreeThatDiffersFromItsHeadNeitherRecognisesNorRecords(t *t
 	calls := verdictTestCalls(t, log)
 
 	broken := "package r\n\nfunc Value() int { return 2 }\n"
+	committed, err := os.ReadFile(filepath.Join(s.dir, "r", "r.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	rows := []struct {
 		name     string
 		dirty    func()
@@ -510,6 +517,21 @@ func TestRunOnAWorkingTreeThatDiffersFromItsHeadNeitherRecognisesNorRecords(t *t
 			func() { s.git(t, "checkout", "-q", "--", "r/r.go") }, false, 1},
 		{"the same change only staged", func() { s.write(t, "r/r.go", broken); s.git(t, "add", "r/r.go") },
 			func() { s.git(t, "reset", "-q"); s.git(t, "checkout", "-q", "--", "r/r.go") }, false, 1},
+		// The index differs from HEAD while every file on disk is the
+		// commit's: what go builds is the commit, but a test that reads the
+		// index (git ls-files, as repo_test.go and ci_test.go do) sees
+		// something else, so it is an uncommitted change all the same
+		// (review code r1 H1).
+		{"a tracked file taken out of the index only (git rm --cached)",
+			func() { s.git(t, "rm", "-q", "--cached", "r/r.go") },
+			func() { s.git(t, "reset", "-q") }, false, 0},
+		{"a change staged, the file on disk put back as committed",
+			func() {
+				s.write(t, "r/r.go", broken)
+				s.git(t, "add", "r/r.go")
+				s.write(t, "r/r.go", string(committed))
+			},
+			func() { s.git(t, "reset", "-q") }, false, 0},
 		{"untracked failing test file", func() { s.write(t, "r/zz_untracked_test.go", rrBrokenTest) },
 			func() { rrRemove(t, s, "r/zz_untracked_test.go") }, false, 1},
 		{"untracked harmless file", func() { s.write(t, "notes.txt", "not committed\n") },
@@ -1487,4 +1509,122 @@ func TestRunInALinkedWorktreeRecordsAndStandsOnItsRecord(t *testing.T) {
 	back := rrRun(t, wt, env, false, "the linked worktree back at c1")
 	verdictMustExit(t, back, 0, "the linked worktree back at c1")
 	rrStoodOn(t, back, log, calls, "the linked worktree back at c1")
+}
+
+// rrRunMayRecord runs the entry like rrRun but lets the run either leave the
+// cache base as it was or add exactly one record below mingos/test: for a
+// state the run may key (and record) or refuse to record, both being「宁多勿漏」.
+func rrRunMayRecord(t *testing.T, s *sample, env map[string]string, what string) *result {
+	t.Helper()
+	xdg := env["XDG_CACHE_HOME"]
+	before := snapshotTree(t, xdg)
+	r := runEntry(t, runSpec{dir: s.dir, env: env})
+	after := snapshotTree(t, xdg)
+	records := verdictRecordsDir(xdg)
+	var bad, written []string
+	for p, v := range after {
+		w, ok := before[p]
+		switch {
+		case ok && w == v:
+		case !ok && v == "dir" && (p == filepath.Join(xdg, "mingos") || p == records):
+		case !ok && v != "dir" && strings.HasPrefix(p, records+string(filepath.Separator)):
+			written = append(written, p)
+		default:
+			bad = append(bad, "added or changed "+p)
+		}
+	}
+	for p := range before {
+		if _, ok := after[p]; !ok {
+			bad = append(bad, "removed "+p)
+		}
+	}
+	if len(written) > 1 {
+		bad = append(bad, fmt.Sprintf("%d new files below mingos/test, want at most one record", len(written)))
+	}
+	if len(bad) > 0 {
+		slices.Sort(bad)
+		t.Errorf("%s: the run changed the cache base %s beyond adding one record (an existing record is never rewritten): %v", what, xdg, bad)
+	}
+	return r
+}
+
+// Intent 怎么做「盘上有而提交里没有、又会被 go 编进去或被测试读到的东西（被忽略规则盖住的源文件这类）怎么判，由
+// 树照「宁多勿漏」定」; 他要什么「这张最坏的事是认错账——该红的被当成绿：键宁多勿漏，拿不准的情形一律照跑」.
+// A plain run runs where it stands, so its tests can ask git about the
+// repository they are in — this module's ci_test.go asks `git check-attr`
+// — and git answers from more than the tree: the repository's
+// info/attributes and its configuration (core.attributesFile, say). A
+// verdict never meets this (it runs in a copy with a repository of its
+// own); a run standing on a record made before such a change shows a green
+// the tests would not give now (review code r1 M1).
+// Oracle: with a record of the clean commit, a line written into the
+// repository's info/attributes, and separately core.attributesFile set in
+// the repository's configuration to a file outside it, each leave git status
+// empty and the files on disk as committed; the run runs (a go test call,
+// run_record not reused), exits 0, and either records or not but never
+// rewrites the record it found. Each undone, the run stands on the first
+// record again.
+//
+//mingos:tier 2
+func TestRunDoesNotStandOnARecordWhenGitStateTestsCanReadBesideTheTreeChanged(t *testing.T) {
+	t.Parallel()
+	s, _ := rrSample(t, nil)
+	shim, log := verdictGoShim(t)
+	env := rrEnv(t.TempDir(), shim)
+	verdictMustExit(t, rrRun(t, s, env, true, "the clean commit"), 0, "the clean commit")
+	calls := verdictTestCalls(t, log)
+
+	gitDir := s.git(t, "rev-parse", "--absolute-git-dir")
+	attrs := filepath.Join(gitDir, "info", "attributes")
+	outside := filepath.Join(t.TempDir(), "attributes")
+	if err := os.WriteFile(outside, []byte("* text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		name  string
+		apply func()
+		undo  func()
+	}{
+		{"a line in the repository's info/attributes",
+			func() {
+				if err := os.MkdirAll(filepath.Dir(attrs), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(attrs, []byte("* text\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			func() {
+				if err := os.Remove(attrs); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{"core.attributesFile set in the repository's configuration",
+			func() { s.git(t, "config", "core.attributesFile", outside) },
+			func() { s.git(t, "config", "--unset", "core.attributesFile") }},
+	}
+	config := filepath.Join(gitDir, "config")
+	for _, row := range rows {
+		configBefore, err := os.ReadFile(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.apply()
+		if out := s.git(t, "status", "--porcelain"); out != "" {
+			t.Fatalf("%s: precondition: git status shows %q; want nothing", row.name, out)
+		}
+		if got := s.git(t, "check-attr", "text", "--", "r/r.go"); !strings.HasSuffix(got, ": text: set") {
+			t.Fatalf("%s: precondition: git check-attr says %q; want text set", row.name, got)
+		}
+		r := rrRunMayRecord(t, s, env, row.name)
+		verdictMustExit(t, r, 0, row.name)
+		calls = rrRan(t, r, log, calls, row.name)
+		row.undo()
+		if configAfter, err := os.ReadFile(config); err != nil || string(configAfter) != string(configBefore) {
+			t.Fatalf("%s: precondition: undoing it did not leave the repository's configuration byte for byte as it was (err %v):\n%s\nwant\n%s", row.name, err, configAfter, configBefore)
+		}
+		back := rrRun(t, s, env, false, row.name+" undone")
+		verdictMustExit(t, back, 0, row.name+" undone")
+		rrStoodOn(t, back, log, calls, row.name+" undone")
+	}
 }
