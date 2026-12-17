@@ -16,11 +16,16 @@ package candidate_test
 // a valid tar whose content is the commit's — so only what comes after it,
 // and how the program ends, is made up:
 //   - fakePad: after the archive, padBytes more zero bytes, more than any
-//     system's default pipe holds (Windows about 4KB, macOS and Linux 64KB);
-//     every write blocks until the reader takes it, so a reader that stops
-//     at the end-of-archive marker leaves it unable to finish and to exit.
-//     Done writing, it logs and exits 0.
+//     system's default pipe holds (64KB measured on macOS, docs/go-stack.md;
+//     Linux 64KB and Windows about 4KB by their documentation, not measured
+//     here); every write blocks until the reader takes it, so a reader that
+//     stops at the end-of-archive marker leaves it unable to finish and to
+//     exit. Done writing, it logs and exits 0.
 //   - fakeHang: the archive, then neither exits nor closes its output.
+//   - fakeSlowStart: does nothing for fakeSlow, then writes the archive and
+//     exits 0: a git slow to start on a busy machine.
+//   - fakeSlowWrite: writes the archive in pieces of slowPiece bytes spread
+//     over fakeSlow, then exits 0: a git slow to write on a busy machine.
 //   - fakeFailAfter: the archive and the padding, then the failure text on
 //     stderr and exit failCode: git failing after its whole output.
 //   - fakeFail: the failure text on stderr and exit failCode, nothing on
@@ -47,11 +52,15 @@ const (
 	fakeHang      = "hang"
 	fakeFailAfter = "fail-after"
 	fakeFail      = "fail"
+	fakeSlowStart = "slow-start"
+	fakeSlowWrite = "slow-write"
 
-	padBytes = 1 << 20 // 1 MiB of zero bytes after the archive: far over 64KB
-	failCode = 77
-	failText = "fatal: sample failure: the object store cannot be read"
-	fakeLife = 2 * time.Minute
+	padBytes  = 1 << 20 // 1 MiB of zero bytes after the archive: far over 64KB
+	failCode  = 77
+	failText  = "fatal: sample failure: the object store cannot be read"
+	fakeLife  = 2 * time.Minute
+	fakeSlow  = 30 * time.Second // how slow a busy machine may make git: the intent's「慢到 30 秒」
+	slowPiece = 512
 )
 
 var _ = fakeGit()
@@ -101,6 +110,10 @@ func runFakeGit(mode, real, logPath string, args []string) int {
 		logf("%s: failed with %d", mode, failCode)
 		return failCode
 	}
+	if mode == fakeSlowStart {
+		logf("%s: waiting %v before anything", mode, fakeSlow)
+		time.Sleep(fakeSlow)
+	}
 	var archive, stderr bytes.Buffer
 	cmd := exec.Command(real, args...)
 	cmd.Stdout, cmd.Stderr = &archive, &stderr
@@ -108,9 +121,28 @@ func runFakeGit(mode, real, logPath string, args []string) int {
 		fmt.Fprintf(os.Stderr, "fake git: the real git archive failed: %v: %s\n", err, stderr.String())
 		return 95
 	}
+	if mode == fakeSlowWrite {
+		data := archive.Bytes()
+		pause := fakeSlow / time.Duration((len(data)+slowPiece-1)/slowPiece)
+		for len(data) > 0 {
+			n := min(slowPiece, len(data))
+			if _, err := os.Stdout.Write(data[:n]); err != nil {
+				logf("%s: writing the archive: %v", mode, err)
+				return 94
+			}
+			data = data[n:]
+			time.Sleep(pause)
+		}
+		logf("%s: wrote the archive (%d bytes) over %v", mode, archive.Len(), fakeSlow)
+		return 0
+	}
 	if _, err := os.Stdout.Write(archive.Bytes()); err != nil {
 		logf("%s: writing the archive: %v", mode, err)
 		return 94
+	}
+	if mode == fakeSlowStart {
+		logf("%s: wrote the archive (%d bytes) after waiting", mode, archive.Len())
+		return 0
 	}
 	if mode == fakeHang {
 		logf("%s: wrote the archive (%d bytes); holding stdout open", mode, archive.Len())

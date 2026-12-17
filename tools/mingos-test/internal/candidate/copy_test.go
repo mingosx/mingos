@@ -65,6 +65,15 @@ func readLog(t *testing.T, logPath string) string {
 	return string(data)
 }
 
+// roomyLimit is the limit of the copies that must not reach it: three
+// times as long as a busy machine may make git (fakeSlow), so only an
+// implementation that never ends reaches it; roomyCancel ends the copy a
+// little later and stays inside the tier-2 time limit of a test (2m).
+const (
+	roomyLimit  = 3 * fakeSlow
+	roomyCancel = roomyLimit + 10*time.Second
+)
+
 // errorCode is the code of a *cli.Error, or "" and false.
 func errorCode(err error) (*cli.Error, bool) {
 	var e *cli.Error
@@ -87,7 +96,7 @@ func errorCode(err error) (*cli.Error, bool) {
 //mingos:tier 2
 func TestCopyReadsGitArchiveToItsEndBeyondTheEndOfArchiveMarker(t *testing.T) {
 	c, fake, dst, logPath := fakeCopy(t, fakePad)
-	if err := copyWithin(t, c, fake, dst, 30*time.Second, 35*time.Second); err != nil {
+	if err := copyWithin(t, c, fake, dst, roomyLimit, roomyCancel); err != nil {
 		t.Fatalf("Copy with %d bytes after the end-of-archive marker: %v; want the copy made", padBytes, err)
 	}
 	want := map[string]string{"a.go": "package a\n\nconst Limit = 10\n", "go.mod": "module sample.invalid/a\n\ngo 1.27\n"}
@@ -124,33 +133,55 @@ var limitInText = regexp.MustCompile(`1\.5 ?s|1500 ?ms`)
 
 // 他要什么「取副本卡到时限被杀时，报的是超时，不再报成「git archive: exit status 1」」; 怎么做「到取副本
 // 时限被杀的那条路，错误对象在机读上分得出是自己的时限到了…，说明里带时限」; 测什么「假 git 写完不退出也
-// 不关输出——到时限后错误对象的机读信号是超时那一种、说明里带时限」.
-// Oracle: the fake writes the real archive and then holds stdout open
-// without exiting, so the copy can only end at the limit given, 1500ms.
+// 不关输出——到时限后错误对象的机读信号是超时那一种、说明里带时限」; [裁] 2026-12-17 17:01「要的是每一趟
+// 都绿，不是机器不忙时绿…假 git 起得慢、写得慢、机器忙（慢到 30 秒），这条的结局仍只由被测代码决定」.
+// Oracle: in every row the copy cannot be done within the limit given,
+// 1500ms, however fast or slow the machine is:
+//   - git writes the archive and then holds stdout open without exiting;
+//   - git does nothing for fakeSlow (30s) before writing the archive;
+//   - git writes the archive in pieces spread over fakeSlow.
+//
 // The error must carry the code copy_timed_out — the timeout's own code,
 // chosen over a field of copy_failed because a caller's next step differs
 // (开发标准 3.3: a reused code must point the same way to a fix; copy_failed
-// points at git) — and its message must name the limit. The context is
-// cancelled only at ten times the limit (测试标准 4.2「真定时器的时序竞速，前提相差至少十倍」):
-// an implementation that ignores the limit, or calls the cancellation its
-// timeout, is caught by the code or the message. Without the change, the
-// copy ends at the cancellation as copy_failed.
-// It waits for a real timer (1.5s): tier 3 (测试标准 2.3「真等待」).
+// points at git) — and its message must name the limit. Where git is when
+// the limit comes (not started, half way through the archive, or past it)
+// is up to the machine; the outcome is not: the limit ends the copy in each
+// case. On a machine so busy that the first row's git has not written its
+// archive by then, that row is no longer different from the other two —
+// logged, not failed. The context is cancelled only at 2×fakeSlow (60s,
+// forty times the limit; 测试标准 4.2「真定时器的时序竞速，前提相差至少十倍」), after
+// the slow rows' git has ended by itself: an implementation that ignores
+// the limit makes the slow rows' copy (no error) or ends at the
+// cancellation as copy_failed; one that calls the cancellation its timeout
+// is caught by the message. Without the change every row ends without
+// copy_timed_out.
+// It waits for a real timer (1.5s per row): tier 3 (测试标准 2.3「真等待」).
 //
 //mingos:tier 3
 func TestCopyAtItsTimeLimitReportsATimeout(t *testing.T) {
 	const limit = 1500 * time.Millisecond
-	c, fake, dst, logPath := fakeCopy(t, fakeHang)
-	err := copyWithin(t, c, fake, dst, limit, 10*limit)
-	e, ok := errorCode(err)
-	if !ok || e.Code != "copy_timed_out" {
-		t.Fatalf("Copy from a git that never ends: %v; want an error with code copy_timed_out", err)
-	}
-	if !limitInText.MatchString(e.Message) {
-		t.Errorf("the timeout's message %q does not name the limit, %v", e.Message, limit)
-	}
-	if log := readLog(t, logPath); !strings.Contains(log, fakeHang+": wrote the archive") {
-		t.Errorf("the fake git's log is %q; it never got to write the archive and hang", log)
+	for _, r := range []struct{ name, mode string }{
+		{"git writes the archive and never ends", fakeHang},
+		{"git starts slower than the limit", fakeSlowStart},
+		{"git writes slower than the limit", fakeSlowWrite},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			c, fake, dst, logPath := fakeCopy(t, r.mode)
+			err := copyWithin(t, c, fake, dst, limit, 2*fakeSlow)
+			e, ok := errorCode(err)
+			if !ok || e.Code != "copy_timed_out" {
+				t.Fatalf("Copy from a git that cannot be done within %v: %v; want an error with code copy_timed_out", limit, err)
+			}
+			if !limitInText.MatchString(e.Message) {
+				t.Errorf("the timeout's message %q does not name the limit, %v", e.Message, limit)
+			}
+			if r.mode == fakeHang {
+				if log, _ := os.ReadFile(logPath); !strings.Contains(string(log), fakeHang+": wrote the archive") {
+					t.Logf("the fake git had not written its archive when the limit came (log %q): this run took the slow rows' path", log)
+				}
+			}
+		})
 	}
 }
 
@@ -171,7 +202,8 @@ var failCodeInText = regexp.MustCompile(`\b77\b`)
 //     for git's exit, loses it. Without the change this row ends at the
 //     cancellation as copy_failed without git's code or text.
 //
-// The limit is far off (30s): no row may end at it.
+// The limit is far off (roomyLimit): no row may end at it, however slow
+// the machine makes git (fakeSlow).
 //
 //mingos:tier 2
 func TestCopyReportsGitsOwnFailureWithItsCodeAndTextNotAsATimeout(t *testing.T) {
@@ -181,7 +213,7 @@ func TestCopyReportsGitsOwnFailureWithItsCodeAndTextNotAsATimeout(t *testing.T) 
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			c, fake, dst, logPath := fakeCopy(t, r.mode)
-			err := copyWithin(t, c, fake, dst, 30*time.Second, 35*time.Second)
+			err := copyWithin(t, c, fake, dst, roomyLimit, roomyCancel)
 			e, ok := errorCode(err)
 			if !ok || e.Code != candidate.CodeCopyFailed {
 				t.Fatalf("Copy from a git that exits %d: %v; want an error with code %s", failCode, err, candidate.CodeCopyFailed)
