@@ -3,7 +3,6 @@ package record_test
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -135,7 +134,7 @@ func TestPublishedRunSamplesReadAsTheirNamesSay(t *testing.T) {
 	if !r.Written.Equal(recordT0) {
 		t.Errorf("the file WriteRun left was written at %v; want the store's clock %v, not the %v the caller passed", r.Written, recordT0, in.Written)
 	}
-	got, want := r.Run, in.Run
+	got, want := r.Run, rrRunInput().Run // a fresh copy: a writer that changed what it was handed in place must not change the answer too (review r7 L1)
 	if got.RunID != want.RunID || got.Seed != want.Seed || got.Parallelism != want.Parallelism ||
 		!slices.Equal(got.Passed, want.Passed) || !slices.Equal(got.PlatformExcluded, want.PlatformExcluded) ||
 		!slices.Equal(got.OutOfScope, want.OutOfScope) || !slices.Equal(got.SwitchedOff, want.SwitchedOff) {
@@ -190,8 +189,10 @@ func TestPublishedRunSamplesReadAsTheirNamesSay(t *testing.T) {
 	if heading == "" {
 		t.Fatalf("FORMAT.md has no section (## …) on the run record")
 	}
-	if !strings.Contains(heading, fmt.Sprintf("format version %d", w)) {
+	if m := regexp.MustCompile(`format version ([0-9]+)`).FindStringSubmatch(heading); m == nil {
 		t.Errorf("FORMAT.md's run record section is headed %q; want it to say format version %d, the version the writer writes", heading, w)
+	} else if n, _ := strconv.Atoi(m[1]); n != w {
+		t.Errorf("FORMAT.md's run record section is headed %q, format version %d; the writer writes min_writer_version %d (review r7 L2)", heading, n, w)
 	}
 	for _, f := range slices.Concat(slices.Sorted(maps.Keys(fields)), slices.Sorted(maps.Keys(runFields))) {
 		if !strings.Contains(section, "`"+f+"`") {
@@ -204,11 +205,16 @@ func TestPublishedRunSamplesReadAsTheirNamesSay(t *testing.T) {
 // FORMAT.md「any listed field missing」is unparsable.
 // Oracle: test standard 1.6「约束由几个独立条件合取时，每个条件要有一条只违反它的反例」and 1.4
 // 「坏样本从真数据破坏出来」(review r6 M1): take the file the store itself wrote
-// and break exactly one required part of it — a field gone or null, run_id
+// and break exactly one of these parts of it — an envelope field
+// (min_reader_version, min_writer_version, key, written), run, its run_id,
+// passed, platform_excluded, out_of_scope, switched_off: gone or null, run_id
 // or passed empty — and DecodeRun refuses it as unparsable, without a
 // panic (a reader that falls over on a bad record does not run instead).
+// Not covered here (review r7 M1, ruled out of this card): a scalar inside
+// run (seed, parallelism) or inside a list entry (package, test, tier,
+// variable) gone, or a null list entry.
 // The unbroken file reads, so each row fails only for what it broke.
-func TestRunRecordMissingAnyRequiredPartIsUnparsable(t *testing.T) {
+func TestRunRecordMissingAnEnvelopeFieldTheRunItsIDOrAListIsUnparsable(t *testing.T) {
 	data := rrWriteRun(t, rrRunInput())
 	if _, err := record.DecodeRun(data); err != nil {
 		t.Fatalf("the unbroken file does not read: %v\n%s", err, data)
