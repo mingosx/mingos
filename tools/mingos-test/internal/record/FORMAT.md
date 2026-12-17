@@ -290,7 +290,7 @@ tree, a setting of the repository, this program, go's settings or the word
 list that changed between the first look at the key and the end of the run
 stops the record (`changed_during_run`). The first look comes after the
 tests were found; what changed in between is seen only when the first
-look refuses it, as any condition above does (below). A record that
+look refuses it on one of the conditions listed above (see below). A record that
 cannot be written leaves the run's outcome and exit code as they are; the
 summary says so.
 
@@ -315,15 +315,13 @@ Two gaps in time, besides, need no test to read anything: what they let
 through is a record standing for a state no run went through whole. A
 change made and undone while the run was going is not seen by the two
 looks at the key, before and after. And a change made after the run
-found its tests and before its first look at the key — a short gap — is
-seen by neither look unless the first look
-refuses it: one that leaves the working tree differing from HEAD (a change
-to a tracked file, an untracked file that is not ignored) or sets one of
-the seven settings above stops the record there; anything else the first
-look takes into the key as it finds it (a commit landing — a test function
-added to an existing file, a switch taken off, a test moved from tier 3
-into the run's tiers —, a new ignored test file, a go setting written with
-`go env -w`, as measured). The run then selects its tests as the state
+found its tests and before its first look at the key — a short gap — that
+the first look refuses on one of the
+conditions listed under "When a run looks its record up" stops the record
+there; any other the first look takes into the key as it finds it, and
+neither look sees it (as measured: a commit landing that adds a test
+function to an existing test file, a new ignored test file, a go setting
+written with `go env -w`). The run then selects its tests as the state
 before held them, so what the change adds is not selected and does not
 run; it runs them on the state after, and records them under the key of
 the state after, which later runs with that key stand on.
