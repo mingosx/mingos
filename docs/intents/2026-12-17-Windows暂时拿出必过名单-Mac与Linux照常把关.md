@@ -1,5 +1,7 @@
 ---
 nodded: 2026-12-17T13:21+08:00
+branch: intent/2026-12-17-Windows暂时拿出必过名单-Mac与Linux照常把关
+worktree: /Users/min/.luban/worktrees/2026-12-17-Windows暂时拿出必过名单-Mac与Linux照常把关
 nodded_by: 主会话摆「A 先把 Windows 拿出必过名单、另开一张单专修 / B 先修好 Windows 再说」，他回「A」——这一张就是 A 的拿出那一半，专修另开
 ---
 
