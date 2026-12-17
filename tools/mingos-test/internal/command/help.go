@@ -63,7 +63,9 @@ const (
 )
 
 // Help builds the self-description from the definition above.
-func Help() HelpDoc {
+// notRecorded are the codes a plain run's run_record.not_recorded carries,
+// from the code that sets them.
+func Help(notRecorded []string) HelpDoc {
 	return HelpDoc{
 		Type:    "help",
 		Name:    Name,
@@ -82,22 +84,41 @@ func Help() HelpDoc {
 			"With NAME unset or empty the switch is off: the test is not selected, not counted, and listed in the summary's switched_off with its variable — " +
 			"so a run that exits 0 did not run it; named on the command line it is recorded unprocessed with reason switched_off. " +
 			"Give NAME a non-empty value to turn it on; the test process sees the value only if the sealing module's environment whitelist passes NAME. A switch without a name, or with two, stops the run like a bad tier directive.",
-		Commands:     []CommandDoc{runDoc(), verdictDoc()},
+		Commands:     []CommandDoc{runDoc(notRecorded), verdictDoc()},
 		Options:      Options,
 		ExitCodes:    Codes,
 		WrapperCodes: WrapperCodes,
-		Formats: []Format{{Name: record.FormatName, Version: record.FormatVersion,
-			Description: "the pass record a verdict leaves below the cache base (mingos/test); described with samples in tools/mingos-test/internal/record (FORMAT.md, samples/)"}},
+		Formats: []Format{
+			{Name: record.FormatName, Version: record.FormatVersion,
+				Description: "the pass record a verdict leaves below the cache base (mingos/test); described with samples in tools/mingos-test/internal/record (FORMAT.md, samples/)"},
+			{Name: record.RunFormatName, Version: record.RunFormatVersion,
+				Description: "the run record a plain run leaves below the cache base (mingos/test), beside the pass records; described with samples in tools/mingos-test/internal/record (FORMAT.md, samples/run/)"},
+		},
 		Relation: "--help prints this document; as JSON when stdout is not a terminal, as text when it is. `" + CommandVerdict + " --help` prints the same document.",
 	}
 }
 
-func runDoc() CommandDoc {
+func runDoc(notRecorded []string) CommandDoc {
 	return CommandDoc{
-		Name:    CommandRun,
-		Usage:   runUsage,
-		Summary: "Tests the working tree of the current directory as it is now, tiers 1 and 2 (--full: all three). Writes no pass record.",
-		Writes: "Nothing in the project; its own temporary area under TMPDIR is removed before it exits. " +
+		Name:  CommandRun,
+		Usage: runUsage,
+		Summary: "Tests the working tree of the current directory as it is now, tiers 1 and 2 (--full: all three). " +
+			"When no test is named and neither --seed nor --timeout is given, it takes the key of the run — the checkout's HEAD tree, " +
+			"the module, this program's content, go's settings, the whitelisted variables, the word list given or not and its content, " +
+			"the ignored files of the working tree by path and content, the tiers and the switches turned on — provided the directory lies in a git working tree " +
+			"that holds exactly HEAD (index flags and status settings do not hide a change; an untracked file that is not ignored counts as one) " +
+			"and go builds nothing from outside it (the module, a replace with a local path, the go.work it uses). " +
+			"A run record of that key written less than 7 days ago is recognised: no test starts, exit 0, and the summary reports the recorded run's " +
+			"seed (seed_source \"record\"), parallelism, outcomes, platform_excluded, out_of_scope and switched_off; its readings and duration are its own. " +
+			"Otherwise it runs, and writes the run record when every selected test passed (at least one; tests behind a switch that is off do not stop it). " +
+			"A run's summary carries \"run_record\": reused, recorded, run_id (when reused: the run_id of the run that wrote the record), record_written, " +
+			"rerun_reason (\"\", \"expired\", \"broken\", \"too_new\"), records {path, source} and, when it neither stood on a record nor wrote one, " +
+			"not_recorded {code, message} with code one of " + strings.Join(notRecorded, ", ") + ". " +
+			"Run records are not pass records: a verdict never stands on one, nor a run on a verdict's, and --full and the default scope do not stand for each other. " +
+			"What happens to the record never changes the run's outcome or exit code.",
+		Writes: "One run record below the cache base, in mingos/test (the verdict's directory: $" + basedir.VarXDGCacheHome + " when it holds an absolute path, " +
+			"else $" + basedir.VarHome + "/.cache; " + basedir.VarLocalAppData + " on Windows), when it records; nothing in the project. " +
+			"Its own temporary area under TMPDIR is removed before it exits. " +
 			"The go commands it starts run with the caller's environment and write only what go always writes: " +
 			"its build cache (GOCACHE when given) and telemetry. Test processes see a sealed home instead of the real one.",
 		Arguments: []Argument{{Name: "TestName", Repeatable: true,

@@ -80,6 +80,38 @@ type Summary struct {
 	RunnerOutput     string            `json:"runner_output,omitempty"`
 	// Verdict is there on a verdict's summary only.
 	Verdict *Verdict `json:"verdict,omitempty"`
+	// RunRecord is there on a plain run's summary only.
+	RunRecord *RunRecord `json:"run_record,omitempty"`
+}
+
+// RunRecord is what a plain run did with its run record: exactly one of
+// Reused, Recorded and NotRecorded says so.
+type RunRecord struct {
+	// Reused: the record of this run's key was recognised and no test ran;
+	// the summary's counts, outcomes, exclusions and seed are the recorded
+	// run's. Recorded: every selected test passed and this run wrote the
+	// record.
+	Reused   bool `json:"reused"`
+	Recorded bool `json:"recorded"`
+	// RunID is, when reused, the run_id of the run that wrote the record.
+	RunID string `json:"run_id,omitempty"`
+	// RecordWritten is when the record reused or written was written
+	// (RFC 3339); "" when there is none.
+	RecordWritten string `json:"record_written"`
+	// RerunReason says why a record of this key was there and not
+	// recognised: "", "expired", "broken" or "too_new".
+	RerunReason string `json:"rerun_reason"`
+	// NotRecorded says why the run neither stood on a record nor wrote one;
+	// "" when it did either.
+	NotRecorded *Reason `json:"not_recorded,omitempty"`
+	// Records is where the records are; absent when there is no cache base.
+	Records *RecordsDir `json:"records,omitempty"`
+}
+
+// Reason is a condition with a stable code and what it was here.
+type Reason struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // Verdict is what a verdict adds to the summary: which commit it judged
