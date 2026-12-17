@@ -1,7 +1,8 @@
 package mingos
 
 // The gate's checks on the workflow file and the files that go with it
-// (intent 2026-12-17「门：改动申请经托管机器三个系统跑全量，全绿自动合进主干，主干上锁」).
+// (intent 2026-12-17「门：改动申请经托管机器三个系统跑全量，全绿自动合进主干，主干上锁」;
+// its machines narrowed by intent 2026-12-17「Windows 暂时拿出必过名单，Mac 与 Linux 照常把关」).
 //
 // 测什么「门测试按键名匹配、不锚缩进与行序；它只防以后改漏一处，「逻辑对不对」的判据是真仓上
 // 的对照」: the workflow is read by its structure — keys, not indentation or
@@ -530,15 +531,26 @@ func renderYAML(n *yNode) string {
 // The judge. Each breach is "code(where)"; the codes are grouped below by
 // the sentence of the intent they keep.
 
-// hostedLabels are the machines 怎么做 names:「`macos-15`、`macos-26`、托管 macOS
-// 27 那个标签（首跑前核名字）、`ubuntu-24.04`、`ubuntu-24.04-arm`、`windows-2025`」.
+// hostedLabels are the machines the matrix holds, exactly: intent「Windows 暂时
+// 拿出必过名单」测什么「门测试核矩阵恰好是五个标签（`macos-15`、`macos-26`、`xcode-27`、
+// `ubuntu-24.04`、`ubuntu-24.04-arm`），没有任何 Windows 标签」— the gate's intent
+// named a sixth, `windows-2025`, taken out until the repair that intent
+// leaves to another puts it back (他要什么「专修那张修好后把 Windows 放回矩阵即可」).
 // The hosted macOS 27 machine is published as `xcode-27` (actions/
 // runner-images README, read 2026-12-17: "Xcode 27 | arm64 | `xcode-27` or
 // `xcode-27-xlarge`"; review r3 高1); no `macos-27` is published (review r4
 // 中1), so it is refused like any other label of no hosted machine. Labels
 // are matched whole: the larger and the Intel machines (-large, -xlarge,
 // -intel) are other machines and do not count (review r1 拿不准4).
-var hostedLabels = [][]string{{"macos-15"}, {"macos-26"}, {"xcode-27"}, {"ubuntu-24.04"}, {"ubuntu-24.04-arm"}, {"windows-2025"}}
+var hostedLabels = [][]string{{"macos-15"}, {"macos-26"}, {"xcode-27"}, {"ubuntu-24.04"}, {"ubuntu-24.04-arm"}}
+
+// isWindowsLabel is whether a label names a Windows machine. GitHub matches
+// runs-on labels without regard to case, so neither does this; every hosted
+// Windows label (windows-2025, windows-2022, windows-latest, windows-11-arm…)
+// starts with the word.
+func isWindowsLabel(l string) bool {
+	return strings.HasPrefix(strings.ToLower(l), "windows")
+}
 
 func labelPresent(want []string, have []string) bool {
 	for _, h := range have {
@@ -1064,6 +1076,16 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 			add("label_missing", want[0])
 		}
 	}
+	// Exactly those five: a Windows machine is named as such (测什么「没有任何
+	// Windows 标签」); any other label is one machine too many.
+	for _, l := range labels {
+		switch {
+		case isWindowsLabel(l):
+			add("label_windows", l)
+		case !slices.ContainsFunc(hostedLabels, func(want []string) bool { return slices.Contains(want, l) }):
+			add("label_unexpected", l)
+		}
+	}
 
 	// Time limits: every job, the gate too.
 	for _, id := range jobs.keys {
@@ -1191,8 +1213,10 @@ var workflowGroups = []struct {
 	// 拿不到加密变量」— pull_request_target hands secrets to fork code.
 	{"pull_request and merge_group trigger it, with no path filter and no pull_request_target",
 		[]string{"trigger_missing", "paths_filter", "pull_request_target"}},
-	// 测什么「矩阵含上面六个标签」.
-	{"the matrix holds the six hosted labels, no self-hosted machine", []string{"label_missing", "runs_on_unreadable", "label_self_hosted"}},
+	// Intent「Windows 暂时拿出必过名单」测什么「门测试核矩阵恰好是五个标签…，没有任何 Windows 标签」
+	// (it replaces the gate's 测什么「矩阵含上面六个标签」); no self-hosted machine.
+	{"the matrix holds exactly the five hosted labels: no Windows, no other machine, no self-hosted machine",
+		[]string{"label_missing", "label_windows", "label_unexpected", "runs_on_unreadable", "label_self_hosted"}},
 	// 怎么做「每台装钉死版本的 Go…判决之前工作区里一个文件都不写），每台 Mac 先核系统主版本…，跑 `go tool
 	// mingos-test verdict HEAD`」: the steps of a test job, and nothing else.
 	{"every test job runs checkout, setup-go, at most a macOS check, and the verdict last, nothing else",
@@ -1337,7 +1361,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        os: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -1397,7 +1421,6 @@ const reorderedWorkflow = `jobs:
                 include:
                 -   runner: ubuntu-24.04
                 -   runner: ubuntu-24.04-arm
-                -   runner: windows-2025
         steps:
         -   uses: actions/checkout@v5
         -   with:
@@ -1468,9 +1491,18 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"paths on pull_request", []edit{{"  pull_request:\n", "  pull_request:\n    paths: ['**.go']\n"}}, "paths_filter(pull_request)"},
 		{"paths-ignore on merge_group", []edit{{"  merge_group:\n", "  merge_group:\n    paths-ignore:\n      - docs/**\n"}}, "paths_filter(merge_group)"},
 		{"pull_request_target as well", []edit{{"  merge_group:\n", "  merge_group:\n  pull_request_target:\n"}}, "pull_request_target(on)"},
-		{"no Windows", []edit{{", windows-2025]", "]"}}, "label_missing(windows-2025)"},
+		{"Windows back in the matrix", []edit{{", ubuntu-24.04-arm]", ", ubuntu-24.04-arm, windows-2025]"}}, "label_windows(windows-2025)"},
+		{"another Windows machine in the matrix", []edit{{", ubuntu-24.04-arm]", ", ubuntu-24.04-arm, windows-2022]"}}, "label_windows(windows-2022)"},
+		{"Windows by its latest label", []edit{{", ubuntu-24.04-arm]", ", ubuntu-24.04-arm, windows-latest]"}}, "label_windows(windows-latest)"},
+		{"Windows on arm", []edit{{", ubuntu-24.04-arm]", ", ubuntu-24.04-arm, windows-11-arm]"}}, "label_windows(windows-11-arm)"},
+		{"Windows written in capitals", []edit{{", ubuntu-24.04-arm]", ", ubuntu-24.04-arm, Windows-2025]"}}, "label_windows(Windows-2025)"},
+		{"Windows brought in through include", []edit{{"        os: [macos-15", "        include:\n          - os: windows-2025\n        os: [macos-15"}}, "label_windows(windows-2025)"},
+		{"Windows instead of Linux on arm", []edit{{", ubuntu-24.04-arm]", ", windows-11-arm]"}}, "label_windows(windows-11-arm)"},
+		{"Windows in a job of its own", []edit{{"  gate:\n", "  win:\n    runs-on: windows-2025\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, win]"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.win.result }}\" = success ]"}}, "label_windows(windows-2025)"},
+		{"Windows in a one-label runs-on list", []edit{{"  gate:\n", "  win:\n    runs-on: [windows-2025]\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, win]"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.win.result }}\" = success ]"}}, "label_windows(windows-2025)"},
+		{"a sixth machine besides the five", []edit{{", ubuntu-24.04-arm]", ", ubuntu-24.04-arm, ubuntu-22.04]"}}, "label_unexpected(ubuntu-22.04)"},
 		{"macOS 14 instead of 27", []edit{{"xcode-27,", "macos-14,"}}, "label_missing(xcode-27)"},
-		{"no Linux on arm", []edit{{" ubuntu-24.04-arm,", ""}}, "label_missing(ubuntu-24.04-arm)"},
+		{"no Linux on arm", []edit{{", ubuntu-24.04-arm]", "]"}}, "label_missing(ubuntu-24.04-arm)"},
 		{"runs-on names no matrix key", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: ${{ matrix.runner }}"}}, "runs_on_unreadable(test)"},
 		{"test job without a time limit", []edit{{"    timeout-minutes: 45\n", ""}}, "no_timeout(test)"},
 		{"gate without a time limit", []edit{{"    timeout-minutes: 5\n", ""}}, "no_timeout(gate)"},
@@ -1504,9 +1536,9 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"a step of the gate may fail", []edit{{"      - run: |\n          [ \"${{ needs", "      - continue-on-error: true\n        run: |\n          [ \"${{ needs"}}, "gate_step_skippable(gate.steps[0])"},
 		{"a step of the gate skipped in the queue", []edit{{"      - run: |\n          [ \"${{ needs", "      - if: github.event_name == 'pull_request'\n        run: |\n          [ \"${{ needs"}}, "gate_step_skippable(gate.steps[0])"},
 		{"two jobs named gate", []edit{{"  gate:\n", "  other:\n    name: gate\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: echo hi\n  gate:\n"}}, "gate_twice(gate)"},
-		{"continue-on-error by expression", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: ${{ matrix.os == 'windows-2025' }}\n"}}, "continue_on_error(test)"},
-		{"Windows listed but excluded", []edit{{"        os: [macos-15", "        exclude:\n          - os: windows-2025\n        os: [macos-15"}}, "runs_on_unreadable(test)"},
-		{"Linux on arm only, no x64", []edit{{" ubuntu-24.04, ubuntu-24.04-arm,", " ubuntu-24.04-arm,"}}, "label_missing(ubuntu-24.04)"},
+		{"continue-on-error by expression", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: ${{ matrix.os == 'xcode-27' }}\n"}}, "continue_on_error(test)"},
+		{"a machine listed but excluded", []edit{{"        os: [macos-15", "        exclude:\n          - os: ubuntu-24.04\n        os: [macos-15"}}, "runs_on_unreadable(test)"},
+		{"Linux on arm only, no x64", []edit{{" ubuntu-24.04, ubuntu-24.04-arm]", " ubuntu-24.04-arm]"}}, "label_missing(ubuntu-24.04)"},
 		{"the larger macOS 27 machine", []edit{{"xcode-27,", "xcode-27-xlarge,"}}, "label_missing(xcode-27)"},
 		{"set -n: the script read, nothing run", []edit{{"          printf '%s\\n'", "          set -n\n          printf '%s\\n'"}}, "verdict_step_shape"},
 		{"the list written into the step summary by printf", []edit{{"> \"$RUNNER_TEMP/words.txt\"", "> \"$GITHUB_STEP_SUMMARY\""}, {"MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\"", "MINGOS_FORBIDDEN_WORDS_FILE=\"$GITHUB_STEP_SUMMARY\""}}, "verdict_step_shape"},
@@ -1535,7 +1567,7 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"the verdict twice", []edit{{"      - name: verdict\n", "      - shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n      - name: verdict\n"}}, "test_job_steps"},
 		{"the macOS check twice", []edit{{"      - name: verdict\n", "      - if: runner.os == 'macOS'\n        run: sw_vers -productVersion\n      - name: verdict\n"}}, "test_job_steps"},
 		{"the job's defaults override the workflow's bash", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"permissions:\n", "defaults:\n  run:\n    shell: bash\npermissions:\n"}, {"    timeout-minutes: 45\n", "    timeout-minutes: 45\n    defaults:\n      run:\n        shell: pwsh\n"}}, "verdict_step_shape"},
-		{"a self-hosted machine in the matrix", []edit{{", windows-2025]", ", windows-2025, self-hosted]"}}, "label_self_hosted(test)"},
+		{"a self-hosted machine in the matrix", []edit{{", ubuntu-24.04-arm]", ", ubuntu-24.04-arm, self-hosted]"}}, "label_self_hosted(test)"},
 		// The next three rows (want "") are written otherwise and still keep
 		// every promise: no breach. The rows after them are breaches again.
 		{"the macOS check first", []edit{{"      - name: the macOS major version is the label's\n        if: runner.os == 'macOS'\n        shell: bash\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ] || { echo \"macOS $got on $LABEL\"; exit 1; }\n", ""}, {"    steps:\n      - uses: actions/checkout@v5\n", "    steps:\n      - if: runner.os == 'macOS'\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ]\n      - uses: actions/checkout@v5\n"}}, ""},
@@ -1544,7 +1576,7 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"gate needs one test job of two", []edit{{"  gate:\n", "  other:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - run: sw_vers -productVersion\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.other.result }}\" = success ]"}}, "gate_needs_missing(other)"},
 		{"gate reads one result of two", []edit{{"  gate:\n", "  other:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - run: sw_vers -productVersion\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, other]"}}, "gate_no_result_check(other)"},
 		{"the macOS 27 machine in a job of its own, without the version check", []edit{{"xcode-27, ", ""}, {"  gate:\n", "  mac27:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, mac27]"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.mac27.result }}\" = success ]"}}, "mac_no_version_check(mac27)"},
-		{"the machines as one runs-on list", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]"}}, "runs_on_unreadable(test)"},
+		{"the machines as one runs-on list", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm]"}}, "runs_on_unreadable(test)"},
 		{"a plain step after the verdict", []edit{{"  gate:\n", "      - run: go env\n  gate:\n"}}, "test_job_steps"},
 		{"the macOS check after the verdict", []edit{{"      - name: the macOS major version is the label's\n        if: runner.os == 'macOS'\n        shell: bash\n        env:\n          LABEL: ${{ matrix.os }}\n        run: |\n          got=\"$(sw_vers -productVersion)\"\n          [ \"${got%%.*}\" = \"${LABEL##*-}\" ] || { echo \"macOS $got on $LABEL\"; exit 1; }\n", ""}, {"  gate:\n", "      - if: runner.os == 'macOS'\n        run: sw_vers -productVersion\n  gate:\n"}}, "test_job_steps"},
 		{"setup-go twice", []edit{{"      - name: verdict\n", "      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n"}}, "test_job_steps"},
