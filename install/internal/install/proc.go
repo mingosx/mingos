@@ -18,10 +18,10 @@ const maxVersion = 64 << 10
 
 // endGrace bounds the wait for a program once it has been ended. On Unix
 // closing the read end ends a pending read, so the grace bounds what is
-// left: the wait for the killed group. On Windows whether closing a
-// synchronous pipe ends a pending read is not checked — the close itself
-// may wait for it — so no bound is claimed there for a child left holding
-// the output.
+// left: the wait for the killed group. On Windows, Go 1.27.4's Close of a
+// pipe calls CancelIoEx on it and then waits for the pending read to return
+// (internal/poll/fd_windows.go); whether that ends the read was not run on
+// Windows, so no bound is claimed there for a child left holding the output.
 const endGrace = 5 * time.Second
 
 // AbortedError is a run the caller aborted by a signal while a program's

@@ -47,8 +47,14 @@ const askLimit = 30 * time.Second
 
 // pipeGrace is how long a git command of Copy that was ended at Copy's limit
 // may keep its pipes open — through a child of its own that outlives it —
-// before they are closed: Copy returns at its limit plus this, whatever git
-// left behind.
+// before exec closes them (Cmd.WaitDelay). What that bounds: on macOS, with
+// a child holding git's stdout and stderr, Copy returned at its limit plus
+// this (measured). Not bounded: a child holding stdout once every holder of
+// git's stderr has closed it — Go 1.27.4's os/exec then closes no pipe
+// (watchCtx) and the read waits for the child. On Windows it was not run:
+// there Go 1.27.4's Close of a pipe calls CancelIoEx and then waits for the
+// pending read (internal/poll/fd_windows.go), and whether that ends the
+// read is not known, so no bound is claimed there.
 const pipeGrace = 5 * time.Second
 
 // errCopyLimit is the cause of Copy's context ending at Copy's own limit,
@@ -272,7 +278,8 @@ func Copy(ctx context.Context, g Git, c Candidate, dst string, limit time.Durati
 }
 
 // copyCommand is a git command of Copy, run in dir with env: ctx ending
-// kills it, and pipeGrace later closes the pipes a child of it still holds.
+// kills it, and pipeGrace later exec closes the pipes a child of it still
+// holds, as far as pipeGrace says.
 func copyCommand(ctx context.Context, git, dir string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, git, args...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, pipeGrace
