@@ -518,10 +518,11 @@ func TestRunOnAWorkingTreeThatDiffersFromItsHeadNeitherRecognisesNorRecords(t *t
 		{"the same change only staged", func() { s.write(t, "r/r.go", broken); s.git(t, "add", "r/r.go") },
 			func() { s.git(t, "reset", "-q"); s.git(t, "checkout", "-q", "--", "r/r.go") }, false, 1},
 		// The index differs from HEAD while every file on disk is the
-		// commit's: what go builds is the commit, but a test that reads the
-		// index (git ls-files, as repo_test.go and ci_test.go do) sees
-		// something else, so it is an uncommitted change all the same
-		// (review code r1 H1).
+		// commit's: what go builds is the commit, yet the working tree is not
+		// the checkout's head — the intent's「工作区就是检出头（没有没提交的改动……）」
+		// — and a test that reads the index (git ls-files, as repo_test.go
+		// and ci_test.go do) sees the first row's difference (review code r1
+		// H1; review r9 L1).
 		{"a tracked file taken out of the index only (git rm --cached)",
 			func() { s.git(t, "rm", "-q", "--cached", "r/r.go") },
 			func() { s.git(t, "reset", "-q") }, false, 0},
@@ -1512,8 +1513,11 @@ func TestRunInALinkedWorktreeRecordsAndStandsOnItsRecord(t *testing.T) {
 }
 
 // rrRunMayRecord runs the entry like rrRun but lets the run either leave the
-// cache base as it was or add exactly one record below mingos/test: for a
+// cache base as it was or add exactly one new file below mingos/test: for a
 // state the run may key (and record) or refuse to record, both being「宁多勿漏」.
+// Every file that was there before must be there after, unchanged; whether
+// a new file is a record under a new key is not looked at here (review r9
+// L3) — the rows' later runs show which record stands.
 func rrRunMayRecord(t *testing.T, s *sample, env map[string]string, what string) *result {
 	t.Helper()
 	xdg := env["XDG_CACHE_HOME"]
@@ -1553,17 +1557,29 @@ func rrRunMayRecord(t *testing.T, s *sample, env map[string]string, what string)
 // A plain run runs where it stands, so its tests can ask git about the
 // repository they are in — this module's ci_test.go asks `git check-attr`
 // — and git answers from more than the tree: the repository's
-// info/attributes and its configuration (core.attributesFile, say). A
-// verdict never meets this (it runs in a copy with a repository of its
-// own); a run standing on a record made before such a change shows a green
-// the tests would not give now (review code r1 M1).
+// info/attributes and its configuration (core.attributesFile, say, and the
+// file it names). A verdict never meets this (it runs in a copy with a
+// repository of its own); a run standing on a record made before such a
+// change shows a green the tests would not give now (review code r1 M1).
+// The sample has no .gitattributes, so these reach git's answer; in this
+// module's own repository a committed `* -text` outranks core.attributesFile
+// for that one attribute (review r9 L2) — the rule is about what git
+// answers, not about that attribute.
 // Oracle: with a record of the clean commit, a line written into the
 // repository's info/attributes, and separately core.attributesFile set in
 // the repository's configuration to a file outside it, each leave git status
 // empty and the files on disk as committed; the run runs (a go test call,
 // run_record not reused), exits 0, and either records or not but never
-// rewrites the record it found. Each undone, the run stands on the first
-// record again.
+// changes a file the cache base held. The rows share one cache base, so a
+// later row's run also may not stand on what an earlier row's run recorded
+// (review r9). Each undone, the run stands on the first record again. Last,
+// with core.attributesFile set again and a run done (which may stand on what
+// the second row recorded, the state being the same), the file it names changes
+// (git check-attr now answers differently): the run runs again — a record
+// made while the file held its old content does not stand for the new one
+// (review r9 M1); undone, the first record stands again. Ruled by the
+// tester under「盘上有而提交里没有……被测试读到的东西……由树照「宁多勿漏」定」, confirmed
+// as the intent's [裁] (2026-12-18).
 //
 //mingos:tier 2
 func TestRunDoesNotStandOnARecordWhenGitStateTestsCanReadBesideTheTreeChanged(t *testing.T) {
@@ -1627,4 +1643,28 @@ func TestRunDoesNotStandOnARecordWhenGitStateTestsCanReadBesideTheTreeChanged(t 
 		verdictMustExit(t, back, 0, row.name+" undone")
 		rrStoodOn(t, back, log, calls, row.name+" undone")
 	}
+
+	const pointed = "the file core.attributesFile names changes"
+	s.git(t, "config", "core.attributesFile", outside)
+	first := rrRunMayRecord(t, s, env, pointed+": before the change")
+	verdictMustExit(t, first, 0, pointed+": before the change")
+	// Same state as the second row's: standing on what that row recorded is
+	// as right as running; only what follows the change is pinned.
+	calls = verdictTestCalls(t, log)
+	if err := os.WriteFile(outside, []byte("* text\n* diff=zqv\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.git(t, "status", "--porcelain"); out != "" {
+		t.Fatalf("%s: precondition: git status shows %q; want nothing", pointed, out)
+	}
+	if got := s.git(t, "check-attr", "diff", "--", "r/r.go"); !strings.HasSuffix(got, ": diff: zqv") {
+		t.Fatalf("%s: precondition: git check-attr says %q; want diff zqv", pointed, got)
+	}
+	after := rrRunMayRecord(t, s, env, pointed)
+	verdictMustExit(t, after, 0, pointed)
+	calls = rrRan(t, after, log, calls, pointed)
+	s.git(t, "config", "--unset", "core.attributesFile")
+	back := rrRun(t, s, env, false, pointed+", undone")
+	verdictMustExit(t, back, 0, pointed+", undone")
+	rrStoodOn(t, back, log, calls, pointed+", undone")
 }
