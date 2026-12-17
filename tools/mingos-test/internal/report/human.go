@@ -73,6 +73,10 @@ func (h *Human) Version(v string) error {
 
 func (h *Human) Start(s Start) error {
 	h.total, h.seed = s.Selected, s.Seed
+	if s.SeedSource == SeedFromRecord {
+		step(h.Err, "认账", fmt.Sprintf("%d 条测试的记录 · %s · 这次一条不跑", s.Selected, scopeText(s.Scope)))
+		return nil
+	}
 	step(h.Err, "运行", fmt.Sprintf("%d 条测试 · %s · 种子 %d · 并行 %d", s.Selected, scopeText(s.Scope), s.Seed, s.Parallelism))
 	return nil
 }
@@ -108,6 +112,9 @@ func (h *Human) summary(s Summary, out io.Writer) {
 	if s.Verdict != nil {
 		fmt.Fprintf(out, "判决        %s\n", verdictText(*s.Verdict))
 	}
+	if s.RunRecord != nil {
+		fmt.Fprintf(out, "记账        %s\n", runRecordText(*s.RunRecord))
+	}
 	listed, shown := 0, ""
 	for _, o := range s.Outcomes {
 		if o.Outcome == run.Pass {
@@ -133,6 +140,8 @@ func (h *Human) summary(s Summary, out io.Writer) {
 	}
 	took := (time.Duration(s.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
 	switch {
+	case ok && s.SeedSource == SeedFromRecord:
+		fmt.Fprintf(out, "%s %d 条全部通过——是记录里那一趟的结果，这次一条没跑（用时 %v）\n", mark(true, h.ColorOut), s.Counts.Selected, took)
 	case ok:
 		fmt.Fprintf(out, "%s %d 条全部通过（用时 %v）\n", mark(true, h.ColorOut), s.Counts.Selected, took)
 	case s.Counts.Selected == 0:
@@ -210,6 +219,26 @@ func verdictText(v Verdict) string {
 		text += " · 记录写不进：" + v.RecordError
 	}
 	return text + " · 记录目录 " + v.Records.Path + "（取自 " + v.Records.Source + "）"
+}
+
+// runRecordText says what a plain run did with its run record.
+func runRecordText(r RunRecord) string {
+	var text string
+	switch {
+	case r.Reused:
+		text = "认了 " + r.RecordWritten + " 写下的记录（那一趟 " + r.RunID + "），没跑测试"
+	case r.Recorded:
+		text = "已落记录（" + r.RecordWritten + "）"
+	case r.NotRecorded != nil:
+		text = "没认也没记（" + r.NotRecorded.Code + "）：" + r.NotRecorded.Message
+	}
+	if why, ok := rerunReasons[r.RerunReason]; ok {
+		text += " · " + why
+	}
+	if r.Records != nil {
+		text += " · 记录目录 " + r.Records.Path + "（取自 " + r.Records.Source + "）"
+	}
+	return text
 }
 
 var rerunReasons = map[string]string{

@@ -104,9 +104,9 @@ var both = Commands
 // Options lists every option. Switches take no value (there is no way to
 // turn one off: leave it out).
 var Options = []Option{
-	{Name: "--full", Type: "bool", Commands: []string{CommandRun}, Description: "run every tier, tier 3 included; without it only tiers 1 and 2 run (tests named on the command line run whatever their tier); a verdict always runs every tier and takes no --full"},
-	{Name: "--seed", Value: "N", Type: "integer", Default: "random", Commands: both, Description: "seed for the shuffled test order; give a run's reported seed to replay its order (the tests then run one at a time)"},
-	{Name: "--timeout", Value: "DURATION", Type: "duration", Default: "per tier: 10s, 2m, 10m for each selected test of tier 1, 2, 3, summed per package", Commands: []string{CommandRun}, Description: "time limit for each test package (Go duration such as 90s or 5m); at the limit the package's whole process group is killed and its running test fails with reason \"timeout\"; a verdict always keeps the tier limits, which are part of what its pass record stands for, and takes no --timeout"},
+	{Name: "--full", Type: "bool", Commands: []string{CommandRun}, Description: "run every tier, tier 3 included; without it only tiers 1 and 2 run (tests named on the command line run whatever their tier); its run record is its own, a default run's does not stand for it nor it for a default run; a verdict always runs every tier and takes no --full"},
+	{Name: "--seed", Value: "N", Type: "integer", Default: "random", Commands: both, Description: "seed for the shuffled test order; give a run's reported seed to replay its order (the tests then run one at a time); a run given it neither stands on a run record nor writes one"},
+	{Name: "--timeout", Value: "DURATION", Type: "duration", Default: "per tier: 10s, 2m, 10m for each selected test of tier 1, 2, 3, summed per package", Commands: []string{CommandRun}, Description: "time limit for each test package (Go duration such as 90s or 5m); at the limit the package's whole process group is killed and its running test fails with reason \"timeout\"; a verdict always keeps the tier limits, which are part of what its pass record stands for, and takes no --timeout; a run given it neither stands on a run record nor writes one"},
 	{Name: "--help", Short: "-h", Type: "bool", Commands: both, Description: "print this description and exit 0; JSON when stdout is not a terminal"},
 	{Name: "--version", Type: "bool", Commands: both, Description: "print the program version and exit 0"},
 }

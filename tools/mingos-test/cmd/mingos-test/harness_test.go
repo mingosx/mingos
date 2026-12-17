@@ -15,6 +15,11 @@ package main
 // a per-run temp dir) and no XDG_* variables — and the
 // harness checks after every run that nothing was written into it except
 // Go's own build cache and telemetry at their default locations ([补] 19:19).
+// A plain run may record below the cache base, which in that fake home is
+// $HOME/.cache/mingos/test; samples made here never get one, because their
+// go.mod replace leads outside their repository and such a run records
+// nothing (runrecord_test.go's file comment). Loosen that rule and every
+// green run here writes into the fake home and fails this check.
 //
 // Contract this file reads (the machine output of mingos-test, JSON Lines
 // on stdout):

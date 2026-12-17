@@ -72,14 +72,13 @@ func (a *App) Run(ctx context.Context) int {
 	if a.Request.Command == command.CommandVerdict {
 		return a.verdict(ctx, tmp, start)
 	}
-	sum, code, err := a.test(ctx, tmp, start, trial{dir: a.Dir, scope: a.scope(),
-		read: func(ctx context.Context, root string) readings.Readings {
-			return readings.Read(ctx, readings.Git{Path: a.GitPath, Env: append(slices.Clone(a.Env), "GIT_OPTIONAL_LOCKS=0"), Dir: root})
-		}})
-	if err != nil {
-		return a.fail(ctx, err)
-	}
-	return report.Delivered(code, a.Out.Summary(sum))
+	return a.plain(ctx, tmp, start)
+}
+
+// readWorkingTree takes the readings of a plain run: the working tree as
+// it is.
+func (a *App) readWorkingTree(ctx context.Context, root string) readings.Readings {
+	return readings.Read(ctx, readings.Git{Path: a.GitPath, Env: append(slices.Clone(a.Env), "GIT_OPTIONAL_LOCKS=0"), Dir: root})
 }
 
 // trial is one pass over the tests of a module: the directory go is asked
@@ -95,14 +94,31 @@ type trial struct {
 // returns the summary, not yet written, with the exit code its outcomes
 // call for. An error means no test could start.
 func (a *App) test(ctx context.Context, tmp string, start time.Time, t trial) (report.Summary, int, error) {
-	pre, err := a.prepare(ctx, tmp, t.dir)
+	pre, sel, err := a.ready(ctx, tmp, t)
 	if err != nil {
 		return report.Summary{}, 0, err
 	}
-	sel := run.Select(pre.packages, t.scope, func(variable string) bool {
-		v, _ := lookup(a.Env, variable) // an empty value counts as not given
-		return v != ""
-	})
+	return a.execute(ctx, tmp, start, t, pre, sel)
+}
+
+// ready prepares a trial and selects its tests; an error means no test
+// can start.
+func (a *App) ready(ctx context.Context, tmp string, t trial) (prepared, run.Selection, error) {
+	pre, err := a.prepare(ctx, tmp, t.dir)
+	if err != nil {
+		return prepared{}, run.Selection{}, err
+	}
+	return pre, run.Select(pre.packages, t.scope, a.switchedOn), nil
+}
+
+// switchedOn says a switch variable is on: given a non-empty value.
+func (a *App) switchedOn(variable string) bool {
+	v, _ := lookup(a.Env, variable)
+	return v != ""
+}
+
+// execute runs the selected tests of a prepared trial, as test says.
+func (a *App) execute(ctx context.Context, tmp string, start time.Time, t trial, pre prepared, sel run.Selection) (report.Summary, int, error) {
 	reads := t.read(ctx, pre.root)
 	seed, seedSource, parallelism := a.seed()
 	startErr := a.Out.Start(report.Start{Type: "start", Version: command.Version, RunID: a.RunID, Command: a.Command,

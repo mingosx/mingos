@@ -80,7 +80,7 @@ func entry(out report.Output) int {
 	case errors.As(err, &usage):
 		return report.Delivered(cli.ExitUsage, out.Error(cli.NewError("usage", usage.Message, command.HelpHint, nil)))
 	case req.Help:
-		return printed(out.Help(command.Help()))
+		return printed(out.Help(command.Help(app.NotRecordedCodes)))
 	case req.Version:
 		return printed(out.Version(command.Version))
 	}

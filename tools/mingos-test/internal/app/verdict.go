@@ -297,9 +297,9 @@ func (a *App) entrySources(ctx context.Context, tmp string, c candidate.Candidat
 var builtFileLists = []string{"GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles",
 	"SwigFiles", "SwigCXXFiles", "SysoFiles", "EmbedFiles"}
 
-// seedFromRecord is the seed source of a reused verdict: the seed of the
-// run its record stands for.
-const seedFromRecord = "record"
+// seedFromRecord is the seed source of a run or verdict a record stands
+// for: the seed of the recorded run.
+const seedFromRecord = report.SeedFromRecord
 
 // fileSum fingerprints a file by its content.
 func fileSum(path string) (string, error) {
@@ -320,16 +320,26 @@ func fullScope() run.Scope { return run.Scope{Tiers: command.Tiers, Full: true, 
 // words reads the private word list. Without it a verdict is no pass: the
 // scan of the repository would stay switched off.
 func (a *App) words() ([]byte, error) {
-	path, _ := lookup(a.Env, testseal.WordsVar)
+	given, data, err := a.wordList()
 	hint := testseal.WordsVar + "=/path/to/the/word/list " + command.Rerun(a.Command[1:])
-	if path == "" {
+	switch {
+	case !given:
 		return nil, cli.NewError(codeNoWords, testseal.WordsVar+" is not given (or empty): a verdict without the private word list is not a pass", hint, nil)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	case err != nil:
 		return nil, cli.NewError(codeWordsUnreadable, "the word list named by "+testseal.WordsVar+" cannot be read: "+err.Error(), hint, nil)
 	}
 	return data, nil
+}
+
+// wordList reads the private word list: given says its variable holds a
+// path (not empty), data is the content read there.
+func (a *App) wordList() (given bool, data []byte, err error) {
+	path, _ := lookup(a.Env, testseal.WordsVar)
+	if path == "" {
+		return false, nil, nil
+	}
+	data, err = os.ReadFile(path)
+	return true, data, err
 }
 
 // testEnv is what the tests see of the caller's environment through the
