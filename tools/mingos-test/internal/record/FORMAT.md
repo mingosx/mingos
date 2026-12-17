@@ -1,17 +1,31 @@
-# The pass record, format version 1
+# The records of mingos-test: the pass record and the run record
 
-`mingos-test` owns this format (`mingos-test.pass-record` in its
-`--help`, under `formats`). A verdict (`go tool mingos-test verdict
-<commit>`) whose every selected test passed leaves one record, so that the
-same content judged again under the same settings is recognised instead of
-run again. The Go package beside this file
+`mingos-test` owns two record formats, each listed in its `--help` under
+`formats` with the version it writes:
+
+- `mingos-test.pass-record`, version 1: a verdict (`go tool mingos-test
+  verdict <commit>`) whose every selected test passed leaves one, so that
+  the same content judged again under the same settings is recognised
+  instead of run again. Most of this file describes it.
+- `mingos-test.run-record`, version 1: a plain run (`go tool mingos-test`,
+  with or without `--full`) of a clean checkout whose every selected test
+  passed leaves one, so that the same run again starts no test. It shares
+  the directory, the file naming, the envelope and the way a reader judges
+  a file with the pass record; what differs is in
+  [The run record](#the-run-record-format-version-1) at the end.
+
+The Go package beside this file
 (`github.com/mingosx/mingos/tools/mingos-test/internal/record`) reads and
-writes records (`Store`, `Decode`); `samples/` holds the owner's samples,
-each named after the outcome it must give (`ok*.json` decodes,
-`<problem>*.json` is refused with that problem).
+writes both (`Store`, `Decode` for pass records, `DecodeRun` for run
+records); `samples/` holds the pass record's samples and `samples/run/` the
+run record's, each named after the outcome it must give (`ok*.json`
+decodes, `<problem>*.json` is refused with that problem).
 
 A record is a derived cache: deleting any record, or the whole directory,
-loses nothing — the next verdict of that content runs again.
+loses nothing — the next verdict or run of that content runs again. The
+format name opens every key (below), so a key of one format never names a
+file of the other: a verdict never finds a run record, nor a run a pass
+record.
 
 ## Where
 
@@ -24,9 +38,11 @@ One directory per user, built on the cache base directory:
 - Windows: `%LOCALAPPDATA%\mingos\test`.
 
 Every verdict's summary names the directory and the variable it came from
-(`verdict.records`).
+(`verdict.records`), and so does a plain run's (`run_record.records`).
 
-## One file per record
+## The pass record, format version 1
+
+### One file per record
 
 The file is `<64 hex digits>.json`: the digits of the record's `key`. A
 file is replaced in one rename, written first to a temporary file
@@ -67,7 +83,7 @@ that are more than an hour old.
   - `platform_excluded` (list, may be empty): the tests not selected
     because they build only on other systems, the same way.
 
-## What goes into the key
+### What goes into the key
 
 Each item below is written as its length (unsigned varint) followed by its
 bytes, in this order, and the whole is hashed — so no two keys share a
@@ -101,7 +117,7 @@ hash however their values run together:
 The seed is not in the key. Neither is the time limit: a verdict keeps
 the tier limits and takes no `--timeout`.
 
-## How a reader judges a record
+### How a reader judges a record
 
 In this order; the first that applies decides.
 
@@ -123,7 +139,7 @@ In this order; the first that applies decides.
    `attempt` below 1. Written by a newer version, fields it added are
    ignored.
 
-## How a verdict uses a record
+### How a verdict uses a record
 
 The verdict looks for the file of its key:
 
@@ -146,3 +162,98 @@ is there is unknown, so it is neither trusted nor replaced.
 
 Only a verdict in which every selected test passed — at least one, none
 left out behind a switch, the word list given — writes a record.
+
+## The run record, format version 1
+
+Same directory, same file naming (`<64 hex digits>.json`, the digits of its
+`key`), same temporary files and clean-up as the pass record.
+
+```json
+{"min_reader_version": 1, "min_writer_version": 1,
+ "key": "sha256:<64 lower-case hex digits>",
+ "written": "2026-12-17T12:00:00Z",
+ "run": {"run_id": "5f0c3a9e7b1d2468ace0135792468bdf", "seed": 854476130, "parallelism": 8,
+         "passed": [{"package": "example.invalid/m/p", "test": "TestX", "tier": 1}],
+         "platform_excluded": [{"package": "example.invalid/m/p", "test": "TestOnWindows", "tier": 1}],
+         "out_of_scope": [{"package": "example.invalid/m/p", "test": "TestDeep", "tier": 3}],
+         "switched_off": [{"package": "example.invalid/m/p", "test": "TestBehindASwitch", "variable": "EXAMPLE_SWITCH"}]}}
+```
+
+- `min_reader_version`, `min_writer_version`, `key`, `written`: as in the
+  pass record, the versions counting this format's versions.
+- `run` (object): what the passing run observed, as its summary reported
+  it — a run standing on the record reports these instead of anything of
+  its own:
+  - `run_id` (string, not empty): the `run_id` of its start line;
+  - `seed`, `parallelism` (integers): the seed of its shuffled order and
+    its parallelism;
+  - `passed` (list, at least one test): the tests that passed, each with
+    its package, name (`test`) and tier;
+  - `platform_excluded`, `out_of_scope` (lists, may be empty): the tests not
+    selected because they build only on other systems, and those built here
+    of a tier the run did not select, the same way;
+  - `switched_off` (list, may be empty): the tests not selected because
+    their switch was off, each with its package, name (`test`) and the
+    variable that turns it on (`variable`).
+
+A reader judges a run record file in the order the pass record's
+[reader](#how-a-reader-judges-a-record) does, with this format's fields in
+step 5: `run_id` empty or `passed` empty is `unparsable` too.
+
+### What goes into the key
+
+Written and hashed as for the pass record, in this order:
+
+1. the format name `mingos-test.run-record` and the format version (a
+   varint);
+2. items 2 to 7 of the pass record's key, taken the same way by the same
+   code — with the checkout's HEAD as the commit, the module go runs in the
+   caller's directory as the module, and the word list's content when
+   `MINGOS_FORBIDDEN_WORDS_FILE` is given (not empty) and readable;
+3. the fingerprint (`sha256:` and hex) of the ignored files in the working
+   tree: for each file git lists as ignored (`git ls-files --others
+   --ignored --exclude-standard`, which lists the files of an ignored
+   directory one by one), sorted by path, its path, a zero byte, the hex
+   SHA-256 of its content (`link:` and the target for a symbolic link) and
+   a newline — so an ignored file that turns up, goes or changes is another
+   key, and one left as it was is not;
+4. the number of tiers the run selects, then each tier (varints), sorted:
+   1 and 2 for a plain run, 1, 2 and 3 with `--full`;
+5. the number of switch variables the module's tests declare
+   (`//mingos:switch`) that were on — given a non-empty value — then each
+   name, sorted: a run with a switch on and one with it off have two keys.
+
+### When a run looks its record up, and when it writes one
+
+Only a plain run looks a record up: no test named, no `--seed`, no
+`--timeout`. It looks one up only when all of this holds, and otherwise
+runs as it always did, writes nothing and says why in the summary's
+`run_record.not_recorded`:
+
+- the caller's directory lies in a git working tree whose HEAD is a
+  commit, and the module go runs there is the one the commit's nearest
+  `go.mod` above that directory holds;
+- the working tree holds exactly HEAD's tree and no untracked file that is
+  not ignored: git compares it against a fresh index read from HEAD, so a
+  change hidden by `assume-unchanged`, `skip-worktree` or
+  `status.showUntrackedFiles` counts, and a change only staged counts as
+  what the working tree holds;
+- every module go builds from a directory — the main module and every
+  `replace` with a local path — lies, links followed, inside that working
+  tree, and so does the `go.work` go uses, when it uses one;
+- every ignored entry is a file or a symbolic link (an ignored nested
+  repository, which git lists as a directory, is not);
+- the cache base, the program's own file and go's settings can be read.
+
+It reads the file of its key as a verdict does (unparsable, another `key`,
+a `written` later than now: `rerun_reason` "broken", the record it writes
+replaces it; newer format: "too_new", left exactly as it is and nothing
+written; older than 7 days: "expired", replaced; otherwise recognised: no
+test runs, exit 0, and the summary says `run_record.reused` with the
+record's `run_id` and `written`). A file that cannot be read at all is
+neither trusted nor replaced: the run runs and writes nothing.
+
+A run writes its record only when every selected test passed — at least
+one; tests left out behind a switch that is off do not stop it, and are
+listed in the record. A record that cannot be written leaves the run's
+outcome and exit code as they are; the summary says so.
