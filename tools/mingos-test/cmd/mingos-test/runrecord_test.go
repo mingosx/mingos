@@ -1298,23 +1298,11 @@ func TestRunWhoseCacheBaseIsUnusableStillRunsAsBefore(t *testing.T) {
 	}
 }
 
-// Intent 怎么做「键照判决现有那几项的取法……检出头的树对象号、模块目录……」(review r1 M4; the
-// verdict's TestVerdictKeyFollowsTheModuleNotTheDirectoryItIsGivenIn); 他要什么「该红的被当成绿：
-// 键宁多勿漏」.
-// Oracle: one self-contained repository with two more modules, a/ (its test
-// passes) and b/ (its test fails), each replacing this module with the
-// committed copy. The run in a/ records; the run in a/x/, inside module a,
-// stands on that record; the run in b/ runs its tests and exits 1 — a run
-// standing on a/'s record would say 0. Then the clean check covers the
-// whole working tree, not the module given (intent「工作区就是检出头」; review
-// r2 L2, r3 L1): a file of zz_mingos — outside a/, built into a/ through its
-// replace — changed and not committed: the run in a/ runs; put back, the
-// run in a/ stands on its record; a file of b/ — built into nothing a/
-// builds — changed and not committed: the run in a/ runs.
-//
-//mingos:tier 2
-func TestRunKeyFollowsTheModuleAndAnyChangeInTheWorkingTreeCounts(t *testing.T) {
-	t.Parallel()
+// rrTwoModules is the self-contained sample with two more modules, a/ (its
+// test passes) and b/ (its test fails), each replacing this module with
+// the committed copy in zz_mingos/.
+func rrTwoModules(t *testing.T) *sample {
+	t.Helper()
 	gomod := func(m string) string {
 		return fmt.Sprintf("module %s\n\ngo 1.27\n\nrequire %s v0.0.0\n\nreplace %s => ../zz_mingos\n", m, moduleImportPath, moduleImportPath)
 	}
@@ -1329,79 +1317,153 @@ func TestRunKeyFollowsTheModuleAndAnyChangeInTheWorkingTreeCounts(t *testing.T) 
 		"b/y/main_test.go": testMain("y"),
 		"b/y/y_test.go":    "package y\n\nimport \"testing\"\n\nfunc TestInB(t *testing.T) { t.Fatal(\"module b fails\") }\n",
 	})
+	return s
+}
+
+// rrIn is a sample rooted at a directory inside s.
+func rrIn(s *sample, rel string) *sample {
+	return &sample{dir: filepath.Join(s.dir, filepath.FromSlash(rel)), module: s.module}
+}
+
+// Intent 怎么做「键照判决现有那几项的取法……检出头的树对象号、模块目录……」(review r1 M4; the
+// verdict's TestVerdictKeyFollowsTheModuleNotTheDirectoryItIsGivenIn); 他要什么「该红的被当成绿：
+// 键宁多勿漏」.
+// Oracle: in rrTwoModules, the run in a/ records; the run in a/x/, inside
+// module a, stands on that record; the run in b/ runs its tests and exits
+// 1 — a run standing on a/'s record would say 0.
+//
+//mingos:tier 2
+func TestRunKeyFollowsTheModuleNotTheDirectoryItIsGivenIn(t *testing.T) {
+	t.Parallel()
+	s := rrTwoModules(t)
 	shim, log := verdictGoShim(t)
 	env := rrEnv(t.TempDir(), shim)
-	in := func(rel string) *sample {
-		return &sample{dir: filepath.Join(s.dir, filepath.FromSlash(rel)), module: s.module}
-	}
-
-	a := rrRun(t, in("a"), env, true, "run in a/")
+	a := rrRun(t, rrIn(s, "a"), env, true, "run in a/")
 	verdictMustExit(t, a, 0, "run in a/")
 	calls := verdictTestCalls(t, log)
-	sub := rrRun(t, in("a/x"), env, false, "run in a/x/, inside module a")
+	sub := rrRun(t, rrIn(s, "a/x"), env, false, "run in a/x/, inside module a")
 	verdictMustExit(t, sub, 0, "run in a/x/, inside module a")
 	rrStoodOn(t, sub, log, calls, "run in a/x/, inside module a")
-	b := rrRun(t, in("b"), env, false, "run in b/")
+	b := rrRun(t, rrIn(s, "b"), env, false, "run in b/")
 	verdictMustExit(t, b, 1, "run in b/, whose test fails")
-	calls = rrRan(t, b, log, calls, "run in b/")
+	rrRan(t, b, log, calls, "run in b/")
+}
+
+// Intent 怎么做「工作区就是检出头（没有没提交的改动，未跟踪的文件也算改动）」— the whole working
+// tree, not the module the run is given in (review r2 L2, r3 L1, r4 L1:
+// split out of the module-key test, where it was reported three times).
+// Oracle: in rrTwoModules, the run in a/ records. Each row then changes
+// something outside a/ and runs in a/, which must run its tests and leave
+// the cache base untouched; undone, the run in a/ stands on its record
+// again: a tracked file of zz_mingos changed (built into a/ through the
+// replace); an untracked Go file added to zz_mingos/shared/basedir (built
+// into a/ as well); a tracked file of b/ changed (built into nothing a/
+// builds).
+//
+//mingos:tier 2
+func TestRunCleanCheckCoversTheWholeWorkingTreeNotTheModule(t *testing.T) {
+	t.Parallel()
+	s := rrTwoModules(t)
+	shim, log := verdictGoShim(t)
+	env := rrEnv(t.TempDir(), shim)
+	verdictMustExit(t, rrRun(t, rrIn(s, "a"), env, true, "run in a/"), 0, "run in a/")
+	calls := verdictTestCalls(t, log)
 
 	basedir := filepath.Join(s.dir, "zz_mingos", "shared", "basedir")
 	entries, err := os.ReadDir(basedir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var file string
+	var tracked string
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ".go") {
-			file = filepath.Join(basedir, e.Name())
+			tracked = filepath.Join(basedir, e.Name())
 			break
 		}
 	}
-	data, err := os.ReadFile(file)
+	trackedData, err := os.ReadFile(tracked)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, append(data, []byte("\n// zqv: changed and not committed.\n")...), 0o644); err != nil {
+	bTest := filepath.Join(s.dir, "b", "y", "y_test.go")
+	bData, err := os.ReadFile(bTest)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if s.git(t, "status", "--porcelain") == "" {
-		t.Fatalf("precondition: git status --porcelain shows nothing after changing %s", file)
+	untracked := filepath.Join(basedir, "zz_untracked.go")
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	dirty := rrRun(t, in("a"), env, false, "run in a/ with zz_mingos changed, outside a/")
-	verdictMustExit(t, dirty, 0, "run in a/ with zz_mingos changed, outside a/")
-	calls = rrRan(t, dirty, log, calls, "run in a/ with zz_mingos changed, outside a/")
-	if err := os.WriteFile(file, data, 0o644); err != nil {
-		t.Fatal(err)
+	rows := []struct {
+		name        string
+		dirty, undo func()
+	}{
+		{"a tracked file of zz_mingos changed",
+			func() {
+				write(tracked, append(slices.Clone(trackedData), []byte("\n// zqv: changed and not committed.\n")...))
+			},
+			func() { write(tracked, trackedData) }},
+		{"an untracked Go file in zz_mingos/shared/basedir",
+			func() {
+				write(untracked, []byte("package basedir\n\n// zqvUntracked is not committed.\nconst zqvUntracked = 1\n"))
+			},
+			func() {
+				if err := os.Remove(untracked); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{"a tracked file of b/ changed",
+			func() { write(bTest, append(slices.Clone(bData), []byte("\n// zqv: changed and not committed.\n")...)) },
+			func() { write(bTest, bData) }},
 	}
-	if out := s.git(t, "status", "--porcelain"); out != "" {
-		t.Fatalf("precondition: putting %s back left %q", file, out)
+	for _, row := range rows {
+		row.dirty()
+		if s.git(t, "status", "--porcelain") == "" {
+			t.Fatalf("%s: precondition: git status --porcelain shows nothing", row.name)
+		}
+		r := rrRun(t, rrIn(s, "a"), env, false, "run in a/, "+row.name)
+		verdictMustExit(t, r, 0, "run in a/, "+row.name)
+		calls = rrRan(t, r, log, calls, "run in a/, "+row.name)
+		row.undo()
+		if out := s.git(t, "status", "--porcelain"); out != "" {
+			t.Fatalf("%s: precondition: undoing it left %q", row.name, out)
+		}
+		back := rrRun(t, rrIn(s, "a"), env, false, "run in a/, "+row.name+" undone")
+		verdictMustExit(t, back, 0, "run in a/, "+row.name+" undone")
+		rrStoodOn(t, back, log, calls, "run in a/, "+row.name+" undone")
 	}
-	back := rrRun(t, in("a"), env, false, "run in a/ with zz_mingos put back")
-	verdictMustExit(t, back, 0, "run in a/ with zz_mingos put back")
-	rrStoodOn(t, back, log, calls, "run in a/ with zz_mingos put back")
-	s.write(t, "b/y/y_test.go", "package y\n\nimport \"testing\"\n\n// TestInB is changed and not committed.\nfunc TestInB(t *testing.T) { t.Fatal(\"module b fails\") }\n")
-	elsewhere := rrRun(t, in("a"), env, false, "run in a/ with b/ changed")
-	verdictMustExit(t, elsewhere, 0, "run in a/ with b/ changed")
-	rrRan(t, elsewhere, log, calls, "run in a/ with b/ changed")
 }
 
 // Intent 测什么「真仓上验……这张自己的树里，开发提交实现之后同一个提交的第二趟「跑」」: the runs this
 // intent saves happen in checkouts made by git worktree add, whose .git is a
-// file (review r3 L2).
-// Oracle: a linked worktree of the self-contained sample, checked out at
-// the same commit (detached, clean): the run there records, and the same
-// run again stands on that record — no go test call, run_record.reused.
+// file, while the main checkout holds another commit and is often not clean
+// (review r3 L2, r4 M1).
+// Oracle: a linked worktree of the self-contained sample at commit c1
+// (detached, clean), with the main checkout holding an untracked file. The
+// run in the linked worktree records, and the same run again stands on that
+// record. A commit c2 made in the linked worktree breaks Value: the run
+// there runs and exits 1 — the main checkout's HEAD is still c1, so a run
+// that read the main checkout's tree would stand on c1's record and say 0.
+// Back at c1, the run stands on the record.
 //
 //mingos:tier 2
 func TestRunInALinkedWorktreeRecordsAndStandsOnItsRecord(t *testing.T) {
 	t.Parallel()
 	s, _ := rrSample(t, nil)
+	c1 := s.git(t, "rev-parse", "HEAD")
 	dir := filepath.Join(t.TempDir(), "linked")
 	s.git(t, "worktree", "add", "-q", "--detach", dir)
 	if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || fi.IsDir() {
 		t.Fatalf("precondition: %s/.git should be a file in a linked worktree (%v)", dir, err)
 	}
 	wt := &sample{dir: dir, module: s.module}
+	s.write(t, "zz_main_only.txt", "untracked, in the main checkout only\n")
+	if s.git(t, "status", "--porcelain") == "" {
+		t.Fatalf("precondition: the main checkout should not be clean")
+	}
 	if out := wt.git(t, "status", "--porcelain"); out != "" {
 		t.Fatalf("precondition: the linked worktree is not clean: %q", out)
 	}
@@ -1412,4 +1474,17 @@ func TestRunInALinkedWorktreeRecordsAndStandsOnItsRecord(t *testing.T) {
 	again := rrRun(t, wt, env, false, "the same run again in the linked worktree")
 	verdictMustExit(t, again, 0, "the same run again in the linked worktree")
 	rrStoodOn(t, again, log, calls, "the same run again in the linked worktree")
+
+	wt.write(t, "r/r.go", "package r\n\nfunc Value() int { return 2 }\n")
+	wt.git(t, "commit", "-q", "-am", "break Value, in the linked worktree")
+	if main := s.git(t, "rev-parse", "HEAD"); main != c1 {
+		t.Fatalf("precondition: the main checkout's HEAD moved to %s", main)
+	}
+	broken := rrRun(t, wt, env, false, "the linked worktree at a commit that breaks Value")
+	verdictMustExit(t, broken, 1, "the linked worktree at a commit that breaks Value")
+	calls = rrRan(t, broken, log, calls, "the linked worktree at a commit that breaks Value")
+	wt.git(t, "checkout", "-q", "--detach", c1)
+	back := rrRun(t, wt, env, false, "the linked worktree back at c1")
+	verdictMustExit(t, back, 0, "the linked worktree back at c1")
+	rrStoodOn(t, back, log, calls, "the linked worktree back at c1")
 }
