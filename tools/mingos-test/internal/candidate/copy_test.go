@@ -159,8 +159,8 @@ var limitInText = regexp.MustCompile(`1\.5 ?s|1500 ?ms`)
 //   - git writes the archive and then holds stdout open without exiting;
 //   - git does nothing for fakeSlow (30s) before writing the archive;
 //   - git writes the archive in pieces spread over fakeSlow;
-//   - git writes the archive and ends, but holds on when asked to commit
-//     the copy: the limit comes while the copy's repository is being made
+//   - git writes the archive and ends, but holds on when asked to init the
+//     copy's repository: the limit comes while that repository is being made
 //     ([裁] 2026-12-17 17:01「时限盖整个取副本…卡在哪一步到时限都报超时」;
 //     review r2 拿不准 Q1).
 //
@@ -172,15 +172,19 @@ var limitInText = regexp.MustCompile(`1\.5 ?s|1500 ?ms`)
 // is up to the machine; the outcome is not: the limit ends the copy in each
 // case. On a machine so busy that the limit comes before the first row's
 // git has written its archive, or before the last row's has been asked to
-// commit, that row takes another row's path — logged, not failed. An
+// init, that row takes another row's path — logged, not failed; on every
+// path, when the limit comes, no git the fake started is running. An
 // implementation whose limit does not stop git — it ignores the limit,
 // keeps it without ending git there, or covers the archive only — sees
 // git end well about 30s in and makes the copy (no error): red. The
 // context is cancelled only at 4×fakeSlow (120s, eighty times the limit;
-// 测试标准 4.2「真定时器的时序竞速，前提相差至少十倍」), so only a machine adding more
-// than 90s to a git would push git's own end past it and let such an
-// implementation through (review r2 低2). Without the change every row
-// ends without copy_timed_out.
+// 测试标准 4.2「真定时器的时序竞速，前提相差至少十倍」). Such an implementation gets
+// through only if git's own end comes after that: the copy then starts
+// git five times (archive, init, add, commit, rev-parse) and ends about
+// 30s plus five starts in, so a machine making every start of git more
+// than 18s slow lets it through (review r2 低2, r3 低1) — within the
+// intent's 30s of slowness, past what the hosted machines take (well under
+// a second). Without the change every row ends without copy_timed_out.
 // It waits for a real timer (1.5s per row): tier 3 (测试标准 2.3「真等待」); a
 // wrong implementation takes up to 4×fakeSlow a row, within the tier-3
 // time limit of 10m.
@@ -189,10 +193,10 @@ var limitInText = regexp.MustCompile(`1\.5 ?s|1500 ?ms`)
 func TestCopyAtItsTimeLimitReportsATimeout(t *testing.T) {
 	const limit = 1500 * time.Millisecond
 	for _, r := range []struct{ name, mode string }{
-		{"git writes the archive and never ends", fakeHang},
+		{"git writes the archive and holds on past the limit", fakeHang},
 		{"git starts slower than the limit", fakeSlowStart},
 		{"git writes slower than the limit", fakeSlowWrite},
-		{"git holds on at making the copy's repository", fakeHangAtCommit},
+		{"git holds on at making the copy's repository", fakeHangAtInit},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			c, fake, dst, logPath := fakeCopy(t, r.mode)
@@ -208,8 +212,8 @@ func TestCopyAtItsTimeLimitReportsATimeout(t *testing.T) {
 			if r.mode == fakeHang && !strings.Contains(string(log), fakeHang+": wrote the archive") {
 				t.Logf("the fake git had not written its archive when the limit came (log %q): this run took the slow rows' path", log)
 			}
-			if r.mode == fakeHangAtCommit && !strings.Contains(string(log), fakeHangAtCommit+": asked to commit") {
-				t.Logf("the limit came before the copy got to its commit (log %q): this run took an earlier row's path", log)
+			if r.mode == fakeHangAtInit && !strings.Contains(string(log), fakeHangAtInit+": asked to init") {
+				t.Logf("the limit came before the copy got to its init (log %q): this run took an earlier row's path", log)
 			}
 		})
 	}

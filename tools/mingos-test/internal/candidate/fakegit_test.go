@@ -11,7 +11,7 @@ package candidate_test
 // `git archive`; every other git command a copy runs (init, add, commit,
 // rev-parse) is handed to the real git, whose path it is given, so the
 // copy's repository and the tree check stay the real git's (but for
-// fakeHangAtCommit, below).
+// fakeHangAtInit, below).
 //
 // What `git archive` writes is the real git's own archive of the commit —
 // a valid tar whose content is the commit's — taken by the test before
@@ -38,10 +38,20 @@ package candidate_test
 //     stderr and exit failCode: git failing after its whole output.
 //   - fakeFail: the failure text on stderr and exit failCode, nothing on
 //     stdout: git failing outright.
-//   - fakeHangAtCommit: the archive, then exit 0, as git does; but asked to
-//     commit the copy, it does nothing for fakeSlow before handing the
-//     commit to the real git: a copy held up after the archive, at making
-//     the copy's repository.
+//   - fakeHangAtInit: the archive, then exit 0, as git does; but asked to
+//     init the copy's repository — the first git command after the archive —
+//     it does nothing for fakeSlow before handing the init to the real git:
+//     a copy held up after the archive, at making the copy's repository.
+//     It holds on at the first command after the archive so that no real git
+//     it handed a command to can be running when Copy's limit kills it
+//     (review r3 中1: on Windows that real git would outlive it and hold the
+//     test's temporary directory).
+//
+// Which command git is asked for is read as the first argument that is not
+// an option (gitCommand): a Copy that put a global option taking a value
+// of its own (-C dir, -c key=value) before the command would not be seen
+// asking for an archive or an init, and these tests would fail it (review
+// r1 低2, r3 低2).
 //
 // No git here holds on for ever: each that holds on ends by itself, the way
 // git does, fakeSlow later. Only a limit that stops git makes the copy end
@@ -67,13 +77,13 @@ const (
 	fakeArchiveVar = "MINGOS_FAKEGIT_ARCHIVE" // a file holding the real git's archive of the commit
 	fakeCommitVar  = "MINGOS_FAKEGIT_COMMIT"  // the commit that archive is of
 
-	fakePad          = "pad"
-	fakeHang         = "hang"
-	fakeFailAfter    = "fail-after"
-	fakeFail         = "fail"
-	fakeSlowStart    = "slow-start"
-	fakeSlowWrite    = "slow-write"
-	fakeHangAtCommit = "hang-at-commit"
+	fakePad        = "pad"
+	fakeHang       = "hang"
+	fakeFailAfter  = "fail-after"
+	fakeFail       = "fail"
+	fakeSlowStart  = "slow-start"
+	fakeSlowWrite  = "slow-write"
+	fakeHangAtInit = "hang-at-init"
 
 	padBytes  = 1 << 20 // 1 MiB of zero bytes after the archive: far over 64KB
 	failCode  = 77
@@ -113,10 +123,10 @@ func runFakeGit(mode, real, logPath, archivePath, commit string, args []string) 
 		}
 	}
 	cmdName := gitCommand(args)
-	if mode == fakeHangAtCommit && cmdName == "commit" {
-		logf("%s: asked to commit; holding on for %v", mode, fakeSlow)
+	if mode == fakeHangAtInit && cmdName == "init" {
+		logf("%s: asked to init; holding on for %v", mode, fakeSlow)
 		time.Sleep(fakeSlow)
-		logf("%s: committing after all", mode)
+		logf("%s: initialising after all", mode)
 	}
 	if cmdName != "archive" {
 		cmd := exec.Command(real, args...)
@@ -169,7 +179,7 @@ func runFakeGit(mode, real, logPath, archivePath, commit string, args []string) 
 		logf("%s: writing the archive: %v", mode, err)
 		return 94
 	}
-	if mode == fakeSlowStart || mode == fakeHangAtCommit {
+	if mode == fakeSlowStart || mode == fakeHangAtInit {
 		logf("%s: wrote the archive (%d bytes)", mode, archive.Len())
 		return 0
 	}
