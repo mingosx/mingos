@@ -1671,14 +1671,17 @@ func TestRunDoesNotStandOnARecordWhenGitStateTestsCanReadBesideTheTreeChanged(t 
 
 // rrTouchTest stands for another session sharing the working tree: when the
 // file touchFlag names exists, it writes an untracked file at the root of
-// the repository while the run is going (the test's directory is r/).
-const rrTouchTest = "package r\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\t\"testing\"\n)\n\n// TestTouchesTheTreeWhenAsked writes ../zz_touched.txt while the run is\n// going, when the file touchFlag names exists.\nfunc TestTouchesTheTreeWhenAsked(t *testing.T) {\n\tif _, err := os.Stat(touchFlag); err != nil {\n\t\treturn\n\t}\n\tif err := os.WriteFile(filepath.Join(\"..\", \"zz_touched.txt\"), []byte(\"written while the run was going\\n\"), 0o644); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+// the repository while the run is going (the test's directory is r/); when
+// that file says "commit", it commits the new file too, so the run ends on a
+// clean working tree whose head has moved on.
+const rrTouchTest = "package r\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n\t\"path/filepath\"\n\t\"testing\"\n)\n\n// TestTouchesTheTreeWhenAsked writes ../zz_touched.txt while the run is\n// going, when the file touchFlag names exists, and commits it when that file\n// says commit.\nfunc TestTouchesTheTreeWhenAsked(t *testing.T) {\n\tflag, err := os.ReadFile(touchFlag)\n\tif err != nil {\n\t\treturn\n\t}\n\tif err := os.WriteFile(filepath.Join(\"..\", \"zz_touched.txt\"), []byte(\"written while the run was going\\n\"), 0o644); err != nil {\n\t\tt.Fatal(err)\n\t}\n\tif string(flag) != \"commit\" {\n\t\treturn\n\t}\n\tfor _, args := range [][]string{{\"add\", \"zz_touched.txt\"}, {\"-c\", \"user.name=sample\", \"-c\", \"user.email=sample@sample.invalid\", \"-c\", \"commit.gpgsign=false\", \"commit\", \"-q\", \"-m\", \"committed while the run was going\"}} {\n\t\tif out, err := exec.Command(\"git\", append([]string{\"-C\", \"..\"}, args...)...).CombinedOutput(); err != nil {\n\t\t\tt.Fatalf(\"git %v: %v\\n%s\", args, err, out)\n\t\t}\n\t}\n}\n"
 
 // rrRunTouched runs the entry in s like rrRun with wantWrite false, but lets
-// the sample's tree gain exactly the file touched (the only change the run
-// may leave there, made by a test of the sample, not by the entry); home,
-// TMPDIR and the cache base are checked as rrRun checks them.
-func rrRunTouched(t *testing.T, s *sample, env map[string]string, touched, what string) *result {
+// the sample's tree gain the file touched and, when committed, change what
+// lies below .git (the only changes the run may leave there, made by a test
+// of the sample, not by the entry); home, TMPDIR and the cache base are
+// checked as rrRun checks them.
+func rrRunTouched(t *testing.T, s *sample, env map[string]string, touched string, committed bool, what string) *result {
 	t.Helper()
 	xdg := env["XDG_CACHE_HOME"]
 	cacheBefore := snapshotTree(t, xdg)
@@ -1709,13 +1712,20 @@ func rrRunTouched(t *testing.T, s *sample, env map[string]string, touched, what 
 		t.Fatalf("%s: precondition: the sample's test did not write %s during the run", what, touched)
 	}
 	delete(treeAfter, touched)
+	gitDir := filepath.Join(s.dir, ".git")
+	underGit := func(p string) bool {
+		return committed && (p == gitDir || strings.HasPrefix(p, gitDir+string(filepath.Separator)))
+	}
 	for p, v := range treeAfter {
+		if underGit(p) {
+			continue
+		}
 		if w, ok := treeBefore[p]; !ok || (w != v && v != "dir") {
 			t.Errorf("%s: %s added or changed in the sample during the run; want only %s", what, p, touched)
 		}
 	}
 	for p := range treeBefore {
-		if _, ok := treeAfter[p]; !ok {
+		if _, ok := treeAfter[p]; !ok && !underGit(p) {
 			t.Errorf("%s: %s removed from the sample during the run", what, p)
 		}
 	}
@@ -1736,7 +1746,13 @@ func rrRunTouched(t *testing.T, s *sample, env map[string]string, touched, what 
 // into the working tree while the run is going — the run records nothing
 // (the cache base is as it was). The file and the flag removed, the tree is
 // the commit again: the run runs (no record to stand on) and records; the
-// same run again stands on that record.
+// same run again stands on that record. Then, in a fresh cache base, the flag
+// says commit: while the run is going the test writes the file and commits it, so the run ends on a
+// clean working tree at a new head — it records nothing either, neither for
+// the head it started at nor for the one it ended at (review r11 M1: a run
+// that only checks for a clean tree when it ends, or takes its key only then,
+// records a run of the one content as the other's). The flag removed, the
+// new head runs and records; the same run again stands on that record.
 //
 //mingos:tier 2
 func TestRunDuringWhichTheWorkingTreeChangedRecordsNothing(t *testing.T) {
@@ -1752,7 +1768,7 @@ func TestRunDuringWhichTheWorkingTreeChangedRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	touched := filepath.Join(s.dir, "zz_touched.txt")
-	during := rrRunTouched(t, s, env, touched, "a run during which the tree changed")
+	during := rrRunTouched(t, s, env, touched, false, "a run during which the tree changed")
 	verdictMustExit(t, during, 0, "a run during which the tree changed")
 	calls := rrRan(t, during, log, 0, "a run during which the tree changed")
 
@@ -1769,4 +1785,28 @@ func TestRunDuringWhichTheWorkingTreeChangedRecordsNothing(t *testing.T) {
 	again := rrRun(t, s, env, false, "the same run again")
 	verdictMustExit(t, again, 0, "the same run again")
 	rrStoodOn(t, again, log, calls, "the same run again")
+
+	// A cache base of its own: the head is the one just recorded, and the
+	// flag lies outside what the key covers, so on the first cache base the
+	// run would stand on that record and start no test.
+	env = rrEnv(t.TempDir(), shim)
+	if err := os.WriteFile(flag, []byte("commit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	headBefore := s.git(t, "rev-parse", "HEAD")
+	moved := rrRunTouched(t, s, env, touched, true, "a run during which a commit was made")
+	verdictMustExit(t, moved, 0, "a run during which a commit was made")
+	calls = rrRan(t, moved, log, calls, "a run during which a commit was made")
+	if out := s.git(t, "status", "--porcelain"); out != "" || s.git(t, "rev-parse", "HEAD") == headBefore {
+		t.Fatalf("precondition: the run did not end on a clean tree at a new head: status %q", out)
+	}
+	if err := os.Remove(flag); err != nil {
+		t.Fatal(err)
+	}
+	newHead := rrRun(t, s, env, true, "the new head after that run")
+	verdictMustExit(t, newHead, 0, "the new head after that run")
+	calls = rrRan(t, newHead, log, calls, "the new head after that run")
+	newAgain := rrRun(t, s, env, false, "the new head again")
+	verdictMustExit(t, newAgain, 0, "the new head again")
+	rrStoodOn(t, newAgain, log, calls, "the new head again")
 }
