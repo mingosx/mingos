@@ -105,7 +105,7 @@ func runDoc(notRecorded []string) CommandDoc {
 		Summary: "Tests the working tree of the current directory as it is now, tiers 1 and 2 (--full: all three). " +
 			"When no test is named and neither --seed nor --timeout is given, it takes the key of the run — the checkout's HEAD tree, " +
 			"the module, this program's content, go's settings, the whitelisted variables, the word list given or not and its content, " +
-			"the ignored files of the working tree by path and content, the repository's own settings (config, config.worktree, info/, hooks/ and the like of its git directories, by path and content; not its history), the tiers and the switches turned on — " +
+			"the ignored files of the working tree by path and content (a symbolic link, committed or ignored, by the path it holds only, not by what lies there), the repository's own settings (config, config.worktree, info/, hooks/ and the like of its git directories, by path and content; not its history), the tiers and the switches turned on — " +
 			"provided the directory lies in a git working tree whose index is HEAD's tree with no entry flagged or unmerged and whose files are exactly HEAD (index flags and status settings do not hide a change; an untracked file that is not ignored counts as one), " +
 			"whose own configuration sets nothing that makes git read another file (core.attributesFile, core.excludesFile, core.hooksPath, core.worktree, core.fsmonitor, include.path, includeIf.*.path) " +
 			"and go builds nothing from outside it (the module, a replace with a local path, the go.work it uses). " +

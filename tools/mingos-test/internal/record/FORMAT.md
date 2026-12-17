@@ -226,7 +226,8 @@ Written and hashed as for the pass record, in this order:
    directory one by one), sorted by path, its path, a zero byte, the hex
    SHA-256 of its content (`link:` and the target for a symbolic link) and
    a newline — so an ignored file that turns up, goes or changes is another
-   key, and one left as it was is not;
+   key, and one left as it was is not; an ignored symbolic link counts by
+   the path it holds only, not by what lies at that path;
 4. the fingerprint (`sha256:` and hex) of the repository's own settings,
    which git reads to answer a test's question about the repository
    (`git check-attr`, `git config`): of the checkout's git directory and
@@ -327,6 +328,14 @@ before held them, so what the change adds is not selected and does not
 run; it runs them on the state after, and records them under the key of
 the state after, which later runs with that key stand on.
 
+A symbolic link in the working tree — committed, or ignored — counts by
+the path it holds, not by what lies there: one that leads outside the
+working tree lets go and the tests read content the key does not hold, and
+when that content changes the run stands on its record all the same.
+
+This list is not exhaustive. The key holds the items listed under "What
+goes into the key" and nothing else; any state on disk that is not among
+them can make a run stand on a record the same run would not pass now.
 For all of these "when in doubt, run" is not kept to the letter, only
 narrowed. Such a wrong green stays on this machine; every verdict on the
 hosted machines judges from scratch, in a copy with a repository of its own.
