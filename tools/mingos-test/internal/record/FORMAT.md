@@ -270,7 +270,8 @@ runs as it always did, writes nothing and says why in the summary's
   `replace` with a local path — lies, links followed, inside that working
   tree, and so does the `go.work` go uses, when it uses one;
 - every ignored entry and every setting file is a file or a symbolic link
-  (an ignored nested repository, which git lists as a directory, is not);
+  (an ignored nested repository, which git lists as a directory, is not)
+  and can be read;
 - the cache base, the program's own file, go's settings and the word list,
   when one is given, can be read.
 
