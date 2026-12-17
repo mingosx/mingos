@@ -74,7 +74,7 @@ func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
 	}
 
 	copyDir := filepath.Join(tmp, "copy")
-	if err := candidate.Copy(ctx, j.git, c, copyDir); err != nil {
+	if err := candidate.Copy(ctx, j.git, c, copyDir, candidate.CopyLimit); err != nil {
 		return a.fail(ctx, err)
 	}
 	copyGit := candidate.CopyEnv(a.Env, copyDir)

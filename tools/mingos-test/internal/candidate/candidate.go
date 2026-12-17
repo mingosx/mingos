@@ -42,10 +42,10 @@ const (
 )
 
 // Bounds of the git commands: a quick question, and the ones that carry the
-// whole content (archive, add).
+// whole content (archive, add). CopyLimit is the bound a verdict gives Copy.
 const (
 	askLimit  = 30 * time.Second
-	copyLimit = 5 * time.Minute
+	CopyLimit = 5 * time.Minute
 )
 
 // Git is the git binary and the caller's environment.
@@ -235,7 +235,8 @@ func (g Git) askWithInput(ctx context.Context, dir, input string, args ...string
 // repository of its own whose one commit holds that content. It then
 // checks the copy's tree is the candidate's tree: what git archive left out
 // or changed (export-ignore, export-subst, a submodule) cannot pass.
-func Copy(ctx context.Context, g Git, c Candidate, dst string) error {
+// limit bounds taking the content out (stub: not used yet).
+func Copy(ctx context.Context, g Git, c Candidate, dst string, limit time.Duration) error {
 	if err := outside(dst, c.Top, c.CommonDir); err != nil {
 		return err
 	}
@@ -273,7 +274,7 @@ func outside(dst string, roots ...string) error {
 
 // extract streams git archive of the commit into dst.
 func extract(ctx context.Context, g Git, c Candidate, dst string) error {
-	ctx, cancel := context.WithTimeout(ctx, copyLimit)
+	ctx, cancel := context.WithTimeout(ctx, CopyLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, g.Path, "--no-optional-locks", "archive", "--format=tar", c.Commit)
 	cmd.Dir, cmd.Env = c.Top, g.Env
@@ -373,7 +374,7 @@ func initRepository(ctx context.Context, g Git, c Candidate, dst string) error {
 	}
 	env := CopyEnv(g.Env, dst)
 	run := func(args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(ctx, copyLimit)
+		ctx, cancel := context.WithTimeout(ctx, CopyLimit)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, g.Path, args...)
 		cmd.Dir, cmd.Env = dst, env

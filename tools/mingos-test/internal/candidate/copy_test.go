@@ -1,0 +1,199 @@
+package candidate_test
+
+// Taking the candidate's content out (Copy), against the fake git of
+// fakegit_test.go. Intent 2026-12-17「Windows 放回必过名单：取副本读完包尾再等 git 退出」.
+//
+// Each test bounds itself: the context it gives Copy is cancelled (not
+// timed out) a while after the limit it passes, so an implementation that
+// never ends returns there with an error the assertions reject, instead of
+// hanging the package. A cancelled context is not Copy's own time limit
+// (开发标准 1.6「判超时锚本调用点自己的中止来源，分清「自己超时」与「外部取消」」).
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/tools/mingos-test/internal/candidate"
+)
+
+// fakeCopy prepares a repository with one commit (candidateRepo), resolves
+// HEAD with the real git, and gives the git a copy is to be taken with: the
+// fake, in mode, handing every command but archive to the real git. It
+// returns the candidate, that git, a destination that does not exist yet,
+// and the fake's log.
+func fakeCopy(t *testing.T, mode string) (candidate.Candidate, candidate.Git, string, string) {
+	t.Helper()
+	top, _, g := candidateRepo(t)
+	c, err := candidate.Resolve(context.Background(), g, top, "HEAD")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("this test binary, which is the fake git: %v", err)
+	}
+	logPath := filepath.Join(t.TempDir(), "fakegit.log")
+	fake := candidate.Git{Path: self, Env: append(slices.Clone(g.Env),
+		fakeModeVar+"="+mode, fakeRealVar+"="+g.Path, fakeLogVar+"="+logPath)}
+	return c, fake, filepath.Join(t.TempDir(), "copy"), logPath
+}
+
+// copyWithin runs Copy with limit, under a context cancelled after cancelAt.
+func copyWithin(t *testing.T, c candidate.Candidate, g candidate.Git, dst string, limit, cancelAt time.Duration) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := time.AfterFunc(cancelAt, cancel)
+	defer stop.Stop()
+	return candidate.Copy(ctx, g, c, dst, limit)
+}
+
+func readLog(t *testing.T, logPath string) string {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("the fake git's log %s: %v; git archive was never asked for", logPath, err)
+	}
+	return string(data)
+}
+
+// errorCode is the code of a *cli.Error, or "" and false.
+func errorCode(err error) (*cli.Error, bool) {
+	var e *cli.Error
+	return e, errors.As(err, &e)
+}
+
+// 怎么做「解包读到包尾标记之后，把 git 的标准输出读到文件尾，再等 git 退出」; 测什么「假 git 在包尾标记
+// 后再写超过 64KB 的空白、写不完不退出——取副本在时限内成功，副本的内容与包里的一致；没有这次改动时它卡到
+// 时限（改回去必红）」.
+// Oracle: the fake's archive is the real git's archive of a commit whose
+// files the test wrote (candidateRepo); after it come padBytes zero bytes
+// that block the fake until they are read. Copy must return nil — before
+// its limit, which would make it an error — and the copy must hold exactly
+// those files, byte for byte; the fake's log must say it wrote every byte
+// and so got to exit by itself (a Copy that killed it after the marker
+// and called that success is caught there). Without the change, Copy stops
+// reading at the marker and waits for a git that cannot finish: it fails
+// at the context's cancellation.
+//
+//mingos:tier 2
+func TestCopyReadsGitArchiveToItsEndBeyondTheEndOfArchiveMarker(t *testing.T) {
+	c, fake, dst, logPath := fakeCopy(t, fakePad)
+	if err := copyWithin(t, c, fake, dst, 30*time.Second, 35*time.Second); err != nil {
+		t.Fatalf("Copy with %d bytes after the end-of-archive marker: %v; want the copy made", padBytes, err)
+	}
+	want := map[string]string{"a.go": "package a\n\nconst Limit = 10\n", "go.mod": "module sample.invalid/a\n\ngo 1.27\n"}
+	entries, err := os.ReadDir(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		if e.Name() != ".git" {
+			got = append(got, e.Name())
+		}
+	}
+	if !slices.Equal(got, []string{"a.go", "go.mod"}) {
+		t.Errorf("the copy holds %q besides .git; want exactly the commit's a.go and go.mod", got)
+	}
+	for name, content := range want {
+		data, err := os.ReadFile(filepath.Join(dst, name))
+		if err != nil {
+			t.Errorf("the copy's %s: %v", name, err)
+		} else if string(data) != content {
+			t.Errorf("the copy's %s is %q; want the commit's %q", name, data, content)
+		}
+	}
+	if log := readLog(t, logPath); !strings.Contains(log, fakePad+": wrote the archive") || !strings.Contains(log, " and 1048576 bytes after it") {
+		t.Errorf("the fake git's log is %q; want it to have written the archive and all 1048576 bytes after it — Copy must read them, not end git", log)
+	}
+}
+
+// limitInText is how a text can name the limit TestCopyAtItsTimeLimitReportsATimeout
+// passes, 1500ms: Go's own rendering (1.5s), or seconds or milliseconds
+// written out.
+var limitInText = regexp.MustCompile(`1\.5 ?s|1500 ?ms`)
+
+// 他要什么「取副本卡到时限被杀时，报的是超时，不再报成「git archive: exit status 1」」; 怎么做「到取副本
+// 时限被杀的那条路，错误对象在机读上分得出是自己的时限到了…，说明里带时限」; 测什么「假 git 写完不退出也
+// 不关输出——到时限后错误对象的机读信号是超时那一种、说明里带时限」.
+// Oracle: the fake writes the real archive and then holds stdout open
+// without exiting, so the copy can only end at the limit given, 1500ms.
+// The error must carry the code copy_timed_out — the timeout's own code,
+// chosen over a field of copy_failed because a caller's next step differs
+// (开发标准 3.3: a reused code must point the same way to a fix; copy_failed
+// points at git) — and its message must name the limit. The context is
+// cancelled only at ten times the limit (测试标准 4.2「真定时器的时序竞速，前提相差至少十倍」):
+// an implementation that ignores the limit, or calls the cancellation its
+// timeout, is caught by the code or the message. Without the change, the
+// copy ends at the cancellation as copy_failed.
+// It waits for a real timer (1.5s): tier 3 (测试标准 2.3「真等待」).
+//
+//mingos:tier 3
+func TestCopyAtItsTimeLimitReportsATimeout(t *testing.T) {
+	const limit = 1500 * time.Millisecond
+	c, fake, dst, logPath := fakeCopy(t, fakeHang)
+	err := copyWithin(t, c, fake, dst, limit, 10*limit)
+	e, ok := errorCode(err)
+	if !ok || e.Code != "copy_timed_out" {
+		t.Fatalf("Copy from a git that never ends: %v; want an error with code copy_timed_out", err)
+	}
+	if !limitInText.MatchString(e.Message) {
+		t.Errorf("the timeout's message %q does not name the limit, %v", e.Message, limit)
+	}
+	if log := readLog(t, logPath); !strings.Contains(log, fakeHang+": wrote the archive") {
+		t.Errorf("the fake git's log is %q; it never got to write the archive and hang", log)
+	}
+}
+
+// failCodeInText finds failCode as a number of its own in a text (not as
+// two digits of a commit id).
+var failCodeInText = regexp.MustCompile(`\b77\b`)
+
+// 怎么做「git 自己非零退出的那条路不变」与「弃了的：…不等 git 退出（丢掉 git 自己的失败）」; 测什么
+// 「对照：假 git 自己非零退出并写了错误原文的，照旧报 git 失败、带出退出码与原文，不被说成超时」.
+// Oracle: the fake exits 77 with failText on stderr. The error must carry
+// copy_failed — not copy_timed_out — with the exit code and failText in
+// its message. Two rows:
+//   - git failing outright, nothing on stdout: what Copy did before the
+//     change too (this row guards it; it is green without the change).
+//   - git failing after the archive and padBytes more: Copy reads to the
+//     end and still reports git's failure — an implementation that ends git
+//     once it has the archive, or takes the copy as made without waiting
+//     for git's exit, loses it. Without the change this row ends at the
+//     cancellation as copy_failed without git's code or text.
+//
+// The limit is far off (30s): no row may end at it.
+//
+//mingos:tier 2
+func TestCopyReportsGitsOwnFailureWithItsCodeAndTextNotAsATimeout(t *testing.T) {
+	for _, r := range []struct{ name, mode string }{
+		{"git fails with nothing written", fakeFail},
+		{"git fails after the archive and the padding after it", fakeFailAfter},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			c, fake, dst, logPath := fakeCopy(t, r.mode)
+			err := copyWithin(t, c, fake, dst, 30*time.Second, 35*time.Second)
+			e, ok := errorCode(err)
+			if !ok || e.Code != candidate.CodeCopyFailed {
+				t.Fatalf("Copy from a git that exits %d: %v; want an error with code %s", failCode, err, candidate.CodeCopyFailed)
+			}
+			if !failCodeInText.MatchString(e.Message) || !strings.Contains(e.Message, failText) {
+				t.Errorf("the message %q does not carry git's exit code %d and its text %q", e.Message, failCode, failText)
+			}
+			if r.mode == fakeFailAfter {
+				if log := readLog(t, logPath); !strings.Contains(log, " and 1048576 bytes after it") {
+					t.Errorf("the fake git's log is %q; want all 1048576 bytes after the archive written before git failed", log)
+				}
+			}
+		})
+	}
+}
