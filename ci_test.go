@@ -544,10 +544,12 @@ func renderYAML(n *yNode) string {
 // -intel) are other machines and do not count (review r1 拿不准4).
 var hostedLabels = [][]string{{"macos-15"}, {"macos-26"}, {"xcode-27"}, {"ubuntu-24.04"}, {"ubuntu-24.04-arm"}}
 
-// isWindowsLabel is whether a label names a Windows machine. GitHub matches
-// runs-on labels without regard to case, so neither does this; every hosted
-// Windows label (windows-2025, windows-2022, windows-latest, windows-11-arm…)
-// starts with the word.
+// isWindowsLabel is whether a label names a Windows machine: every hosted
+// Windows label (actions/runner-images README, read 2026-12-17: windows-latest,
+// -2025, -2025-vs2026, -2022, -11-arm, -11-vs2026-arm) starts with the word.
+// Case is ignored here to err on the side of reporting: GitHub's docs say
+// "Labels are case-insensitive" for self-hosted runners only, and say
+// nothing about case for hosted ones (review r1 低2).
 func isWindowsLabel(l string) bool {
 	return strings.HasPrefix(strings.ToLower(l), "windows")
 }
@@ -1215,7 +1217,9 @@ var workflowGroups = []struct {
 		[]string{"trigger_missing", "paths_filter", "pull_request_target"}},
 	// Intent「Windows 暂时拿出必过名单」测什么「门测试核矩阵恰好是五个标签…，没有任何 Windows 标签」
 	// (it replaces the gate's 测什么「矩阵含上面六个标签」); no self-hosted machine.
-	{"the matrix holds exactly the five hosted labels: no Windows, no other machine, no self-hosted machine",
+	// It reads the test jobs' runs-on, not the gate's (review r1 低1): the gate
+	// only reads results and runs no test.
+	{"the test jobs run on exactly the five hosted labels: no Windows, no other machine, no self-hosted machine",
 		[]string{"label_missing", "label_windows", "label_unexpected", "runs_on_unreadable", "label_self_hosted"}},
 	// 怎么做「每台装钉死版本的 Go…判决之前工作区里一个文件都不写），每台 Mac 先核系统主版本…，跑 `go tool
 	// mingos-test verdict HEAD`」: the steps of a test job, and nothing else.
