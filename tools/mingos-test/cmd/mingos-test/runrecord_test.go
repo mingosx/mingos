@@ -35,8 +35,9 @@ package main
 //     verdict's values — when a record of the key was there and was not
 //     recognised. A run that does not look its record up leaves the object
 //     out or says reused false;
-//   - a reused run's counts, (package, test, outcome) list, switched_off and
-//     seed are those of the run behind the record.
+//   - a reused run's counts, (package, test, outcome) list, switched_off,
+//     scope, platform_excluded, out_of_scope and seed are those of the run
+//     behind the record.
 //
 // What the tree settled for「盘上有而提交里没有、又会被 go 编进去或被测试读到的东西……由树照
 // 「宁多勿漏」定」— pinned here on the side a caller sees, how is the
@@ -61,6 +62,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -349,12 +351,15 @@ func rrSwitchedOff(t *testing.T, r *result) []string {
 // (要改掉的旧规则「钉着旧行为的 `TestRunStillWritesNoRecord` 这张同批改」).
 // Oracle: a clean commit whose default-scope tests all pass, with one more
 // test behind a switch that is off. First run: exit 0; it ran (a go test
-// call, a mark); the switched test is listed in switched_off; exactly one
+// call, a mark); the switched test is listed in switched_off, TestOnWindows
+// in platform_excluded, the tier-3 TestDeep in out_of_scope; exactly one
 // file appears below <XDG>/mingos/test. Second run, same directory, command
 // and environment: exit 0; no go test call and no new mark; run_record
 // says reused, names the first run's start-line run_id, and gives an RFC
 // 3339 time within the first run's span; counts, the outcome list,
-// switched_off and seed are the first run's; the cache base is unchanged.
+// switched_off, scope (tiers 1 and 2, not full), platform_excluded,
+// out_of_scope and seed are the first run's (review r2 M2; test standard
+// 7.1「跑的范围」); the cache base is unchanged.
 //
 //mingos:tier 2
 func TestRunOfACleanCommitRecordsAndTheSameRunAgainStartsNoTest(t *testing.T) {
@@ -376,6 +381,9 @@ func TestRunOfACleanCommitRecordsAndTheSameRunAgainStartsNoTest(t *testing.T) {
 		t.Errorf("first run: run_record says reused, with no record there before\n%s", first.terminal)
 	}
 	firstSum := first.summary(t)
+	if !listed(firstSum.PlatformExcluded, s.pkg("r"), "TestOnWindows") || !listed(firstSum.OutOfScope, s.pkg("r"), "TestDeep") {
+		t.Fatalf("precondition: the first run lists TestOnWindows platform-excluded and TestDeep out of scope\n%s", first.terminal)
+	}
 	firstOff := rrSwitchedOff(t, first)
 	if !slices.ContainsFunc(firstOff, func(o string) bool { return strings.HasSuffix(o, ".TestBehindTheSwitch=ZQV_RR_SWITCH") }) {
 		t.Fatalf("precondition: switched_off %v lacks TestBehindTheSwitch with ZQV_RR_SWITCH", firstOff)
@@ -410,6 +418,23 @@ func TestRunOfACleanCommitRecordsAndTheSameRunAgainStartsNoTest(t *testing.T) {
 	}
 	if got := rrSwitchedOff(t, second); !slices.Equal(got, firstOff) {
 		t.Errorf("switched_off %v; want the recorded run's %v", got, firstOff)
+	}
+	if got, want := sum.Scope.Tiers, firstSum.Scope.Tiers; !slices.Equal(got, want) || sum.Scope.Full != firstSum.Scope.Full {
+		t.Errorf("scope %+v; want the recorded run's %+v — a reuse of tiers 1 and 2 is not a full run", sum.Scope, firstSum.Scope)
+	}
+	names := func(list []outcome) []string {
+		var out []string
+		for _, o := range list {
+			out = append(out, o.Package+"."+o.Test)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got, want := names(sum.PlatformExcluded), names(firstSum.PlatformExcluded); !slices.Equal(got, want) {
+		t.Errorf("platform_excluded %v; want the recorded run's %v", got, want)
+	}
+	if got, want := names(sum.OutOfScope), names(firstSum.OutOfScope); !slices.Equal(got, want) {
+		t.Errorf("out_of_scope %v; want the recorded run's %v", got, want)
 	}
 	if got, want := strings.TrimSpace(string(sum.Seed)), strings.TrimSpace(string(firstSum.Seed)); got != want {
 		t.Errorf("seed %s; want %s, the seed the recorded run ran with — a seed nothing ran with is a run that did not happen", got, want)
@@ -563,7 +588,7 @@ func rrRemove(t *testing.T, s *sample, rel string) {
 // the record again. r/zz_ignored_test.go turning up, failing: exit 1,
 // having run; gone again: stands on the record. The ignored fixture that
 // TestNoStrayFixture reads turning up: exit 1, having run.
-// Oracle, go inputs outside the repository: each of these runs twice, both
+// Oracle, a replace or a go.work outside the repository: each of these runs twice, both
 // times running its tests (exit 0), and leaves the cache base untouched — a
 // sample whose go.mod replace leads to this module's directory, outside its
 // working tree (the harness's usual sample); a self-contained sample whose
@@ -574,7 +599,7 @@ func rrRemove(t *testing.T, s *sample, rel string) {
 // home, before this intent — reported, not pinned here.)
 //
 //mingos:tier 2
-func TestRunCountsIgnoredFilesAndRecordsNothingWithGoInputsOutsideTheRepository(t *testing.T) {
+func TestRunCountsIgnoredFilesAndRecordsNothingWithAReplaceOrGoWorkOutsideTheRepository(t *testing.T) {
 	t.Parallel()
 	t.Run("ignored files", func(t *testing.T) {
 		t.Parallel()
@@ -732,9 +757,15 @@ func TestFullAndDefaultRunsDoNotStandForEachOther(t *testing.T) {
 	fullAgain := rrRun(t, s, env, false, "--full again", "--full")
 	verdictMustExit(t, fullAgain, 0, "--full again")
 	rrStoodOn(t, fullAgain, log, calls, "--full again")
+	if sc := fullAgain.summary(t).Scope; !sc.Full || !slices.Equal(sc.Tiers, []int{1, 2, 3}) {
+		t.Errorf("--full again, reused: scope %+v; want the recorded --full run's, full with tiers [1 2 3]", sc)
+	}
 	plainAgain := rrRun(t, s, env, false, "plain again")
 	verdictMustExit(t, plainAgain, 0, "plain again")
 	rrStoodOn(t, plainAgain, log, calls, "plain again")
+	if sc := plainAgain.summary(t).Scope; sc.Full || !slices.Equal(sc.Tiers, []int{1, 2}) {
+		t.Errorf("plain again, reused: scope %+v; want the recorded plain run's, tiers [1 2], not full", sc)
+	}
 
 	env2 := rrEnv(t.TempDir(), shim)
 	verdictMustExit(t, rrRun(t, s, env2, true, "--full first", "--full"), 0, "--full first")
@@ -799,8 +830,10 @@ func TestRunThatFailedLeftTestsUnprocessedOrSelectedNothingRecordsNothing(t *tes
 // record; one more directory at the end of PATH (whitelisted) — runs; the
 // word list given (it was not) — runs; the same list again — stands on its
 // record; the list's content changed at the same path — runs; a GOENV file
-// setting GOFLAGS=-tags=zqvenvone (what go env -w writes) — runs, and the
-// same file again stands on its record; ZQV_RR_SWITCH given, turning on a
+// setting GOFLAGS=-tags=zqvenvone (what go env -w writes) — runs, the same
+// file again stands on its record, and the same path with its content
+// changed to -tags=zqvenvtwo runs (the path alone is in go env -changed:
+// only reading go's settings tells the two apart; review r2 M1); ZQV_RR_SWITCH given, turning on a
 // test that fails — runs and exits 1; ZQV_RR_ON given, turning on a test
 // that passes — runs and records its own; then the plain environment again
 // stands on the first record and still lists TestOnlyWhenOn in
@@ -865,6 +898,10 @@ func TestRunKeyCoversGoSettingsWhitelistedValuesTheWordListAndSwitches(t *testin
 	sameGoEnv := rrRun(t, s, withGoEnv, false, "the same GOENV file again")
 	verdictMustExit(t, sameGoEnv, 0, "the same GOENV file again")
 	rrStoodOn(t, sameGoEnv, log, calls, "the same GOENV file again")
+	if err := os.WriteFile(goenv, []byte("GOFLAGS=-tags=zqvenvtwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed("the same GOENV path now setting GOFLAGS=-tags=zqvenvtwo", withGoEnv, 0, true)
 
 	changed("ZQV_RR_SWITCH given, turning on a failing test", rrEnv(xdg, shim, "ZQV_RR_SWITCH", "on"), 1, false)
 	changed("ZQV_RR_ON given, turning on a passing test", rrEnv(xdg, shim, "ZQV_RR_ON", "on"), 0, true)
@@ -878,7 +915,7 @@ func TestRunKeyCoversGoSettingsWhitelistedValuesTheWordListAndSwitches(t *testin
 		t.Errorf("plain after a run with ZQV_RR_ON lists TestOnlyWhenOn among its outcomes; with ZQV_RR_ON not given it did not run")
 	}
 
-	secrets := append(append([]string{list, "zqvextrapathdir", "zqvtag", "zqvenvone", goenv, shared.cache}, wordsA...), wordsB...)
+	secrets := append(append([]string{list, "zqvextrapathdir", "zqvtag", "zqvenvone", "zqvenvtwo", goenv, shared.cache}, wordsA...), wordsB...)
 	for _, f := range verdictFiles(t, xdg) {
 		data, err := os.ReadFile(filepath.Join(xdg, f))
 		if err != nil {
@@ -989,7 +1026,8 @@ func TestRunRecordsAndVerdictRecordsNeverStandForEachOther(t *testing.T) {
 
 // Intent 不许弄坏「「跑」在……不是 git 仓的目录里照旧能跑、结局照旧」; 测什么「不是 git 仓的目录里照旧能跑、结局
 // 照旧」:「不认不记」.
-// Oracle: the self-contained sample with its .git removed runs twice: exit
+// Oracle: the self-contained sample with its .git removed — git rev-parse
+// there fails, so no repository encloses it (review r2 L3) — runs twice: exit
 // 0 both times, its tests run both times, the cache base untouched.
 //
 //mingos:tier 2
@@ -998,6 +1036,11 @@ func TestRunOutsideAGitRepositoryRunsAsBeforeAndRecordsNothing(t *testing.T) {
 	s, mark := rrSample(t, nil)
 	if err := os.RemoveAll(filepath.Join(s.dir, ".git")); err != nil {
 		t.Fatal(err)
+	}
+	probe := exec.Command(gitBin(), "-C", s.dir, "rev-parse", "--git-dir")
+	probe.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+	if out, err := probe.CombinedOutput(); err == nil {
+		t.Fatalf("precondition: %s still lies in a git repository (%s)", s.dir, strings.TrimSpace(string(out)))
 	}
 	shim, log := verdictGoShim(t)
 	env := rrEnv(t.TempDir(), shim)
@@ -1160,8 +1203,9 @@ func TestRunRecordFormatIsVersionedPublishedAndSelfDescribed(t *testing.T) {
 			Version int    `json:"version"`
 		} `json:"formats"`
 		Commands []struct {
-			Name   string `json:"name"`
-			Writes string `json:"writes"`
+			Name    string `json:"name"`
+			Summary string `json:"summary"`
+			Writes  string `json:"writes"`
 		} `json:"commands"`
 	}
 	if err := json.Unmarshal(r.stdout, &h); err != nil {
@@ -1171,6 +1215,9 @@ func TestRunRecordFormatIsVersionedPublishedAndSelfDescribed(t *testing.T) {
 	for _, c := range h.Commands {
 		if c.Name == "run" {
 			runDeclared = strings.Contains(c.Writes, "mingos/test")
+			if strings.Contains(c.Summary, "no pass record") || strings.Contains(c.Writes, "no pass record") {
+				t.Errorf("help's run command still says it writes no pass record (intent「自述里「Writes no pass record」跟着改」):\n%s\n%s", c.Summary, c.Writes)
+			}
 		}
 	}
 	if !runDeclared {
@@ -1250,7 +1297,10 @@ func TestRunWhoseCacheBaseIsUnusableStillRunsAsBefore(t *testing.T) {
 // passes) and b/ (its test fails), each replacing this module with the
 // committed copy. The run in a/ records; the run in a/x/, inside module a,
 // stands on that record; the run in b/ runs its tests and exits 1 — a run
-// standing on a/'s record would say 0.
+// standing on a/'s record would say 0. Then a file of zz_mingos — outside
+// a/, inside the working tree, built into a/ through its replace — changed
+// and not committed: the run in a/ runs (intent「工作区就是检出头」is the
+// whole working tree; review r2 L2).
 //
 //mingos:tier 2
 func TestRunKeyFollowsTheModuleNotTheDirectoryItIsGivenIn(t *testing.T) {
@@ -1283,5 +1333,31 @@ func TestRunKeyFollowsTheModuleNotTheDirectoryItIsGivenIn(t *testing.T) {
 	rrStoodOn(t, sub, log, calls, "run in a/x/, inside module a")
 	b := rrRun(t, in("b"), env, false, "run in b/")
 	verdictMustExit(t, b, 1, "run in b/, whose test fails")
-	rrRan(t, b, log, calls, "run in b/")
+	calls = rrRan(t, b, log, calls, "run in b/")
+
+	basedir := filepath.Join(s.dir, "zz_mingos", "shared", "basedir")
+	entries, err := os.ReadDir(basedir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".go") {
+			file = filepath.Join(basedir, e.Name())
+			break
+		}
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(data, []byte("\n// zqv: changed and not committed.\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s.git(t, "status", "--porcelain") == "" {
+		t.Fatalf("precondition: git status --porcelain shows nothing after changing %s", file)
+	}
+	dirty := rrRun(t, in("a"), env, false, "run in a/ with zz_mingos changed, outside a/")
+	verdictMustExit(t, dirty, 0, "run in a/ with zz_mingos changed, outside a/")
+	rrRan(t, dirty, log, calls, "run in a/ with zz_mingos changed, outside a/")
 }
