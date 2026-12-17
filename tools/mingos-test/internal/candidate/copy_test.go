@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -25,10 +26,11 @@ import (
 )
 
 // fakeCopy prepares a repository with one commit (candidateRepo), resolves
-// HEAD with the real git, and gives the git a copy is to be taken with: the
-// fake, in mode, handing every command but archive to the real git. It
-// returns the candidate, that git, a destination that does not exist yet,
-// and the fake's log.
+// HEAD with the real git, takes the real git's archive of that commit into
+// a file of its own (the one the fake will write), and gives the git a copy
+// is to be taken with: the fake, in mode, handing every command but
+// archive to the real git. It returns the candidate, that git, a
+// destination that does not exist yet, and the fake's log.
 func fakeCopy(t *testing.T, mode string) (candidate.Candidate, candidate.Git, string, string) {
 	t.Helper()
 	top, _, g := candidateRepo(t)
@@ -40,9 +42,21 @@ func fakeCopy(t *testing.T, mode string) (candidate.Candidate, candidate.Git, st
 	if err != nil {
 		t.Fatalf("this test binary, which is the fake git: %v", err)
 	}
-	logPath := filepath.Join(t.TempDir(), "fakegit.log")
+	side := t.TempDir()
+	cmd := exec.Command(g.Path, "archive", "--format=tar", c.Commit)
+	cmd.Dir, cmd.Env = top, g.Env
+	archive, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the real git archive of %s: %v", c.Commit, err)
+	}
+	archivePath := filepath.Join(side, "archive.tar")
+	if err := os.WriteFile(archivePath, archive, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(side, "fakegit.log")
 	fake := candidate.Git{Path: self, Env: append(slices.Clone(g.Env),
-		fakeModeVar+"="+mode, fakeRealVar+"="+g.Path, fakeLogVar+"="+logPath)}
+		fakeModeVar+"="+mode, fakeRealVar+"="+g.Path, fakeLogVar+"="+logPath,
+		fakeArchiveVar+"="+archivePath, fakeCommitVar+"="+c.Commit)}
 	return c, fake, filepath.Join(t.TempDir(), "copy"), logPath
 }
 
@@ -66,9 +80,13 @@ func readLog(t *testing.T, logPath string) string {
 }
 
 // roomyLimit is the limit of the copies that must not reach it: three
-// times as long as a busy machine may make git (fakeSlow), so only an
-// implementation that never ends reaches it; roomyCancel ends the copy a
-// little later and stays inside the tier-2 time limit of a test (2m).
+// times fakeSlow (90s). A copy starts git five times (archive, init, add,
+// commit, rev-parse), each through the fake: these copies stay clear of
+// the limit while the five together take under 90s — a machine making
+// each of them 30s slow would make a right implementation fail them too
+// (review r2 低1); the hosted machines take well under a second. roomyCancel
+// ends a copy that never ends a little later, inside the tier-2 time limit
+// of a test (2m; the entry sums it per package).
 const (
 	roomyLimit  = 3 * fakeSlow
 	roomyCancel = roomyLimit + 10*time.Second
@@ -136,10 +154,15 @@ var limitInText = regexp.MustCompile(`1\.5 ?s|1500 ?ms`)
 // 不关输出——到时限后错误对象的机读信号是超时那一种、说明里带时限」; [裁] 2026-12-17 17:01「要的是每一趟
 // 都绿，不是机器不忙时绿…假 git 起得慢、写得慢、机器忙（慢到 30 秒），这条的结局仍只由被测代码决定」.
 // Oracle: in every row the copy cannot be done within the limit given,
-// 1500ms, however fast or slow the machine is:
+// 1500ms, however fast or slow the machine is, and git ends well by itself
+// about fakeSlow (30s) later if nothing stops it:
 //   - git writes the archive and then holds stdout open without exiting;
 //   - git does nothing for fakeSlow (30s) before writing the archive;
-//   - git writes the archive in pieces spread over fakeSlow.
+//   - git writes the archive in pieces spread over fakeSlow;
+//   - git writes the archive and ends, but holds on when asked to commit
+//     the copy: the limit comes while the copy's repository is being made
+//     ([裁] 2026-12-17 17:01「时限盖整个取副本…卡在哪一步到时限都报超时」;
+//     review r2 拿不准 Q1).
 //
 // The error must carry the code copy_timed_out — the timeout's own code,
 // chosen over a field of copy_failed because a caller's next step differs
@@ -147,16 +170,20 @@ var limitInText = regexp.MustCompile(`1\.5 ?s|1500 ?ms`)
 // points at git) — and its message must name the limit. Where git is when
 // the limit comes (not started, half way through the archive, or past it)
 // is up to the machine; the outcome is not: the limit ends the copy in each
-// case. On a machine so busy that the first row's git has not written its
-// archive by then, that row is no longer different from the other two —
-// logged, not failed. The context is cancelled only at 2×fakeSlow (60s,
-// forty times the limit; 测试标准 4.2「真定时器的时序竞速，前提相差至少十倍」), after
-// the slow rows' git has ended by itself: an implementation that ignores
-// the limit makes the slow rows' copy (no error) or ends at the
-// cancellation as copy_failed; one that calls the cancellation its timeout
-// is caught by the message. Without the change every row ends without
-// copy_timed_out.
-// It waits for a real timer (1.5s per row): tier 3 (测试标准 2.3「真等待」).
+// case. On a machine so busy that the limit comes before the first row's
+// git has written its archive, or before the last row's has been asked to
+// commit, that row takes another row's path — logged, not failed. An
+// implementation whose limit does not stop git — it ignores the limit,
+// keeps it without ending git there, or covers the archive only — sees
+// git end well about 30s in and makes the copy (no error): red. The
+// context is cancelled only at 4×fakeSlow (120s, eighty times the limit;
+// 测试标准 4.2「真定时器的时序竞速，前提相差至少十倍」), so only a machine adding more
+// than 90s to a git would push git's own end past it and let such an
+// implementation through (review r2 低2). Without the change every row
+// ends without copy_timed_out.
+// It waits for a real timer (1.5s per row): tier 3 (测试标准 2.3「真等待」); a
+// wrong implementation takes up to 4×fakeSlow a row, within the tier-3
+// time limit of 10m.
 //
 //mingos:tier 3
 func TestCopyAtItsTimeLimitReportsATimeout(t *testing.T) {
@@ -165,10 +192,11 @@ func TestCopyAtItsTimeLimitReportsATimeout(t *testing.T) {
 		{"git writes the archive and never ends", fakeHang},
 		{"git starts slower than the limit", fakeSlowStart},
 		{"git writes slower than the limit", fakeSlowWrite},
+		{"git holds on at making the copy's repository", fakeHangAtCommit},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			c, fake, dst, logPath := fakeCopy(t, r.mode)
-			err := copyWithin(t, c, fake, dst, limit, 2*fakeSlow)
+			err := copyWithin(t, c, fake, dst, limit, 4*fakeSlow)
 			e, ok := errorCode(err)
 			if !ok || e.Code != "copy_timed_out" {
 				t.Fatalf("Copy from a git that cannot be done within %v: %v; want an error with code copy_timed_out", limit, err)
@@ -176,10 +204,12 @@ func TestCopyAtItsTimeLimitReportsATimeout(t *testing.T) {
 			if !limitInText.MatchString(e.Message) {
 				t.Errorf("the timeout's message %q does not name the limit, %v", e.Message, limit)
 			}
-			if r.mode == fakeHang {
-				if log, _ := os.ReadFile(logPath); !strings.Contains(string(log), fakeHang+": wrote the archive") {
-					t.Logf("the fake git had not written its archive when the limit came (log %q): this run took the slow rows' path", log)
-				}
+			log, _ := os.ReadFile(logPath)
+			if r.mode == fakeHang && !strings.Contains(string(log), fakeHang+": wrote the archive") {
+				t.Logf("the fake git had not written its archive when the limit came (log %q): this run took the slow rows' path", log)
+			}
+			if r.mode == fakeHangAtCommit && !strings.Contains(string(log), fakeHangAtCommit+": asked to commit") {
+				t.Logf("the limit came before the copy got to its commit (log %q): this run took an earlier row's path", log)
 			}
 		})
 	}
