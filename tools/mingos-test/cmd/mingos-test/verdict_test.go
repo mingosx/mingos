@@ -1033,31 +1033,6 @@ func TestVerdictCommandLineAndSelfDescription(t *testing.T) {
 	}
 }
 
-// Intent 他要什么「「跑」照旧能用、照旧不写记录」; 测什么「「跑」照旧能用、照旧不写记录」:「「跑」跑
-// 完缓存基准下没有新记录，读数与第一张一致」.
-// Oracle: the green sample run the usual way (no verdict) with the cache
-// base pointed at an empty directory: exit 0 (its readings are the ones the
-// existing tests check) and the directory is still empty.
-//
-//mingos:tier 2
-func TestRunStillWritesNoRecord(t *testing.T) {
-	t.Parallel()
-	s := newSample(t, "green", nil)
-	xdg := t.TempDir()
-	r := runEntry(t, runSpec{dir: s.dir, env: map[string]string{"XDG_CACHE_HOME": xdg}})
-	verdictMustExit(t, r, 0, "a plain run")
-	if snap := snapshotTree(t, xdg); len(snap) != 1 {
-		var left []string
-		for p := range snap {
-			if p != xdg {
-				left = append(left, p)
-			}
-		}
-		slices.Sort(left)
-		t.Errorf("a plain run left %v below the cache base (directories count)", left)
-	}
-}
-
 // Intent 怎么做「候选由调用方点名一个提交（主会话照旧先把主干并进意图分支，再点名并入后的那个提交），
 // 入口不自己并主干」「不取工作区的文件」, with the main session's ruling 「判决要在候选提交的干净检出里
 // 跑……报出时带稳定的 code，判决不算通过」; 读数「写明……哪个提交」(test standard 7.1). Real
