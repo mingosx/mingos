@@ -266,10 +266,17 @@ runs as it always did, writes nothing and says why in the summary's
   change hidden by an index flag or by `status.showUntrackedFiles` counts;
 - the repository's own configuration (scopes `local` and `worktree`) sets
   none of `core.attributesFile`, `core.excludesFile`, `core.hooksPath`,
-  `core.worktree`, `core.fsmonitor`, `include.path`, `includeIf.*.path`:
-  each makes git read or run a file whose content the key cannot stand for
-  (the caller's global and system configuration count for nothing here, as
-  for a verdict);
+  `core.worktree`, `core.fsmonitor`, `include.path`, `includeIf.*.path`,
+  whatever the value. `core.attributesFile`, `core.excludesFile`,
+  `include.path` and `includeIf.*.path` name a file git reads,
+  `core.hooksPath` a directory of hooks git runs, `core.worktree` the
+  directory git takes as the working tree, and `core.fsmonitor` a hook
+  program git runs or, set to `true`, git's built-in monitor daemon: what
+  they lead git to the key cannot stand for. The condition goes by the
+  key, not the value, so `core.fsmonitor` set to `false`, which leads git
+  nowhere, is refused too — that costs runs, never a wrong green (the
+  caller's global and system configuration count for nothing here, as for
+  a verdict);
 - every module go builds from a directory — the main module and every
   `replace` with a local path — lies, links followed, inside that working
   tree, and so does the `go.work` go uses, when it uses one;
@@ -317,12 +324,11 @@ pass now. The gaps known are these; the list is not exhaustive.
   - the history: the key takes HEAD's tree, so a commit that differs only
     in its message is recognised, and a test reading commit ids, messages
     or history reads something else than the recorded run did;
-  - any setting of the repository's own configuration that makes git read
-    or run another file but is not among the seven the conditions name —
-    those seven are not every setting of git that names a file
-    (`mailmap.file`, `blame.ignoreRevsFile`, `diff.orderFile`,
-    `commit.template` and the like are not among them), and what they
-    leave out is missed;
+  - any setting of the repository's own configuration that names a file
+    git reads or runs but is not one of the seven keys the conditions
+    name — those keys are not every such setting (`mailmap.file`,
+    `blame.ignoreRevsFile`, `diff.orderFile`, `commit.template` and the
+    like are not among them), and what they leave out is missed;
   - a setting file or directory of the repository (`config`, `info/`,
     `hooks/` and the like) that is a symbolic link, of which only the link
     — where it points — is keyed, not what it points to.

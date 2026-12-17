@@ -121,7 +121,7 @@ func RepositorySettings(ctx context.Context, g Git, c Candidate) (string, error)
 	for _, line := range strings.Split(string(names), "\n") {
 		scope, key, ok := strings.Cut(line, "\t")
 		if ok && (scope == "local" || scope == "worktree") && refusedSetting(strings.ToLower(key)) {
-			return "", cli.NewError(CodeNotRecordable, fmt.Sprintf("the repository's own configuration sets %s, which makes git read another file: what that file holds cannot be fingerprinted", key), "", nil)
+			return "", cli.NewError(CodeNotRecordable, fmt.Sprintf("the repository's own configuration sets %s, whatever its value one of the settings a run record is refused for (tools/mingos-test/internal/record/FORMAT.md, \"When a run looks its record up, and when it writes one\")", key), "", nil)
 		}
 	}
 	gitDir, err := g.ask(ctx, c.Top, "rev-parse", "--absolute-git-dir")
@@ -147,9 +147,11 @@ func RepositorySettings(ctx context.Context, g Git, c Candidate) (string, error)
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// refusedSetting says a configuration key, lower-cased, is one of those
-// that stop a run record because each makes git read or run a file the
-// key cannot stand for. Other keys that name a file are not on it.
+// refusedSetting says a configuration key, lower-cased, is one of the
+// seven whose setting, whatever its value, stops a run record; why each is
+// on the list, and that other keys naming a file are not, is under "When a
+// run looks its record up, and when it writes one" in FORMAT.md of
+// package record.
 func refusedSetting(key string) bool {
 	switch key {
 	case "core.attributesfile", "core.excludesfile", "core.hookspath", "core.worktree", "core.fsmonitor", "include.path":
