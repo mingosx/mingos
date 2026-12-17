@@ -1,5 +1,7 @@
 ---
 nodded: 2026-12-17T15:48+08:00
+branch: intent/2026-12-17-Windows放回必过名单-取副本读完包尾再等git退出
+worktree: /Users/min/.luban/worktrees/2026-12-17-Windows放回必过名单-取副本读完包尾再等git退出
 ---
 
 # Windows 放回必过名单：取副本读完包尾再等 git 退出
