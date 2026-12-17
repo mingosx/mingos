@@ -39,6 +39,10 @@ const (
 	codeNoExecutable      = "no_executable_path"
 )
 
+// copyLimit bounds taking the candidate's content out into a copy and
+// making the copy's repository.
+const copyLimit = 5 * time.Minute
+
 // Reasons a record of the key was not recognised, as the summary says them.
 const (
 	rerunExpired = "expired"
@@ -74,7 +78,7 @@ func (a *App) verdict(ctx context.Context, tmp string, start time.Time) int {
 	}
 
 	copyDir := filepath.Join(tmp, "copy")
-	if err := candidate.Copy(ctx, j.git, c, copyDir, candidate.CopyLimit); err != nil {
+	if err := candidate.Copy(ctx, j.git, c, copyDir, copyLimit); err != nil {
 		return a.fail(ctx, err)
 	}
 	copyGit := candidate.CopyEnv(a.Env, copyDir)

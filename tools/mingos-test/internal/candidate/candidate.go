@@ -39,14 +39,21 @@ const (
 	CodeDirtyWorktree   = "dirty_worktree"
 	CodeCopyInside      = "copy_inside_repository"
 	CodeCopyFailed      = "copy_failed"
+	CodeCopyTimedOut    = "copy_timed_out"
 )
 
-// Bounds of the git commands: a quick question, and the ones that carry the
-// whole content (archive, add). CopyLimit is the bound a verdict gives Copy.
-const (
-	askLimit  = 30 * time.Second
-	CopyLimit = 5 * time.Minute
-)
+// askLimit bounds a quick git question.
+const askLimit = 30 * time.Second
+
+// pipeGrace is how long a git command of Copy that was ended at Copy's limit
+// may keep its pipes open — through a child of its own that outlives it —
+// before they are closed: Copy returns at its limit plus this, whatever git
+// left behind.
+const pipeGrace = 5 * time.Second
+
+// errCopyLimit is the cause of Copy's context ending at Copy's own limit,
+// told apart from the caller's context ending.
+var errCopyLimit = errors.New("the copy's time limit")
 
 // Git is the git binary and the caller's environment.
 type Git struct {
@@ -235,7 +242,11 @@ func (g Git) askWithInput(ctx context.Context, dir, input string, args ...string
 // repository of its own whose one commit holds that content. It then
 // checks the copy's tree is the candidate's tree: what git archive left out
 // or changed (export-ignore, export-subst, a submodule) cannot pass.
-// limit bounds taking the content out (stub: not used yet).
+//
+// limit bounds all of it. Reaching it ends the git command then running and
+// fails with CodeCopyTimedOut, naming the limit; ctx ending first is the
+// caller's doing, not the limit, and fails like any other failure, with
+// CodeCopyFailed.
 func Copy(ctx context.Context, g Git, c Candidate, dst string, limit time.Duration) error {
 	if err := outside(dst, c.Top, c.CommonDir); err != nil {
 		return err
@@ -243,13 +254,29 @@ func Copy(ctx context.Context, g Git, c Candidate, dst string, limit time.Durati
 	if err := os.Mkdir(dst, 0o700); err != nil {
 		return cli.NewError(CodeCopyFailed, err.Error(), "", nil)
 	}
-	if err := extract(ctx, g, c, dst); err != nil {
-		return cli.NewError(CodeCopyFailed, "taking "+c.Commit+" out of the repository: "+err.Error(), "", nil)
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, errCopyLimit)
+	defer cancel()
+	step := "taking " + c.Commit + " out of the repository"
+	err := extract(ctx, g, c, dst)
+	if err == nil {
+		step = "making the copy's repository"
+		err = initRepository(ctx, g, c, dst)
 	}
-	if err := initRepository(ctx, g, c, dst); err != nil {
-		return cli.NewError(CodeCopyFailed, "making the copy's repository: "+err.Error(), "", nil)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(context.Cause(ctx), errCopyLimit):
+		return cli.NewError(CodeCopyTimedOut, fmt.Sprintf("%s did not end within the copy's time limit, %v, and was stopped there: %v", step, limit, err), "", nil)
 	}
-	return nil
+	return cli.NewError(CodeCopyFailed, step+": "+err.Error(), "", nil)
+}
+
+// copyCommand is a git command of Copy, run in dir with env: ctx ending
+// kills it, and pipeGrace later closes the pipes a child of it still holds.
+func copyCommand(ctx context.Context, git, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, git, args...)
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, pipeGrace
+	return cmd
 }
 
 // outside refuses a copy inside the working tree or the git directory the
@@ -272,12 +299,15 @@ func outside(dst string, roots ...string) error {
 	return nil
 }
 
-// extract streams git archive of the commit into dst.
+// extract streams git archive of the commit into dst. git's output goes on
+// past the end-of-archive marker — zeros padding it to a whole record
+// (docs/go-stack.md) — so extract reads it to its end, not to the marker,
+// and only then waits for git: a git that cannot write all of it never
+// exits.
 func extract(ctx context.Context, g Git, c Candidate, dst string) error {
-	ctx, cancel := context.WithTimeout(ctx, CopyLimit)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, g.Path, "--no-optional-locks", "archive", "--format=tar", c.Commit)
-	cmd.Dir, cmd.Env = c.Top, g.Env
+	cmd := copyCommand(ctx, g.Path, c.Top, g.Env, "--no-optional-locks", "archive", "--format=tar", c.Commit)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -290,8 +320,8 @@ func extract(ctx context.Context, g Git, c Candidate, dst string) error {
 	untarErr := untar(tar.NewReader(stdout), dst)
 	if untarErr != nil {
 		cancel() // stop git; what it still writes goes nowhere
-		_, _ = io.Copy(io.Discard, stdout)
 	}
+	_, readErr := io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
 	switch {
 	case untarErr != nil:
@@ -299,7 +329,7 @@ func extract(ctx context.Context, g Git, c Candidate, dst string) error {
 	case waitErr != nil:
 		return fmt.Errorf("git archive: %v: %s", waitErr, strings.TrimSpace(stderr.String()))
 	}
-	return nil
+	return readErr
 }
 
 // untar writes every entry of r below dst: directories, files (executable
@@ -374,10 +404,7 @@ func initRepository(ctx context.Context, g Git, c Candidate, dst string) error {
 	}
 	env := CopyEnv(g.Env, dst)
 	run := func(args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(ctx, CopyLimit)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, g.Path, args...)
-		cmd.Dir, cmd.Env = dst, env
+		cmd := copyCommand(ctx, g.Path, dst, env, args...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
