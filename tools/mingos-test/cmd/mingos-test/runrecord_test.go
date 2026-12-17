@@ -1069,13 +1069,16 @@ func TestRunOutsideAGitRepositoryRunsAsBeforeAndRecordsNothing(t *testing.T) {
 // records — and the next run stands on it. Written 6 days ago: stands on it.
 // Written by a newer writer version, or needing a newer reader: runs,
 // "too_new", and that file — bytes, inode, modification time — stays as it
-// was, nothing else written.
+// was, nothing else written. "Runs" means tests started — a go test call
+// the shim logged — not only what run_record says (review r3 M1: a run
+// that hands a stale record on as a rerun and rewrites it would keep a
+// chance green alive for ever).
 //
 //mingos:tier 2
 func TestRunDoesNotTrustARecordThatIsBrokenExpiredOrNewer(t *testing.T) {
 	t.Parallel()
 	s, _ := rrSample(t, nil)
-	shim, _ := verdictGoShim(t)
+	shim, log := verdictGoShim(t)
 	seed := t.TempDir()
 	verdictMustExit(t, rrRun(t, s, rrEnv(seed, shim), true, "the run that writes the record"), 0, "the run that writes the record")
 	recs := verdictRecords(t, seed)
@@ -1105,7 +1108,8 @@ func TestRunDoesNotTrustARecordThatIsBrokenExpiredOrNewer(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			t.Parallel()
+			// One after another: the rows share the go shim's log, and the
+			// shim's directory is part of PATH, so of the key.
 			xdg := t.TempDir()
 			path := filepath.Join(verdictRecordsDir(xdg), rel)
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -1116,8 +1120,14 @@ func TestRunDoesNotTrustARecordThatIsBrokenExpiredOrNewer(t *testing.T) {
 			}
 			before := verdictIdentity(t, path)
 			env := rrEnv(xdg, shim) // the seed run's PATH: the same key
+			calls := verdictTestCalls(t, log)
 			r := rrRun(t, s, env, row.recognised, row.name)
 			verdictMustExit(t, r, 0, row.name)
+			if row.reused {
+				rrStoodOn(t, r, log, calls, row.name)
+			} else {
+				calls = rrRan(t, r, log, calls, row.name)
+			}
 			info, ok := rrRecordOf(t, r)
 			if !ok {
 				t.Fatalf("no run_record object; want one saying what became of the record\n%s", r.terminal)
@@ -1140,9 +1150,7 @@ func TestRunDoesNotTrustARecordThatIsBrokenExpiredOrNewer(t *testing.T) {
 			if row.recognised {
 				again := rrRun(t, s, env, false, row.name+", run once more")
 				verdictMustExit(t, again, 0, row.name+", run once more")
-				if !rrReused(t, again) {
-					t.Errorf("run once more: run_record.reused not true; want the record the rerun wrote recognised\n%s", again.terminal)
-				}
+				rrStoodOn(t, again, log, calls, row.name+", run once more")
 			}
 		})
 	}
@@ -1297,13 +1305,15 @@ func TestRunWhoseCacheBaseIsUnusableStillRunsAsBefore(t *testing.T) {
 // passes) and b/ (its test fails), each replacing this module with the
 // committed copy. The run in a/ records; the run in a/x/, inside module a,
 // stands on that record; the run in b/ runs its tests and exits 1 — a run
-// standing on a/'s record would say 0. Then a file of zz_mingos — outside
-// a/, inside the working tree, built into a/ through its replace — changed
-// and not committed: the run in a/ runs (intent「工作区就是检出头」is the
-// whole working tree; review r2 L2).
+// standing on a/'s record would say 0. Then the clean check covers the
+// whole working tree, not the module given (intent「工作区就是检出头」; review
+// r2 L2, r3 L1): a file of zz_mingos — outside a/, built into a/ through its
+// replace — changed and not committed: the run in a/ runs; put back, the
+// run in a/ stands on its record; a file of b/ — built into nothing a/
+// builds — changed and not committed: the run in a/ runs.
 //
 //mingos:tier 2
-func TestRunKeyFollowsTheModuleNotTheDirectoryItIsGivenIn(t *testing.T) {
+func TestRunKeyFollowsTheModuleAndAnyChangeInTheWorkingTreeCounts(t *testing.T) {
 	t.Parallel()
 	gomod := func(m string) string {
 		return fmt.Sprintf("module %s\n\ngo 1.27\n\nrequire %s v0.0.0\n\nreplace %s => ../zz_mingos\n", m, moduleImportPath, moduleImportPath)
@@ -1359,5 +1369,47 @@ func TestRunKeyFollowsTheModuleNotTheDirectoryItIsGivenIn(t *testing.T) {
 	}
 	dirty := rrRun(t, in("a"), env, false, "run in a/ with zz_mingos changed, outside a/")
 	verdictMustExit(t, dirty, 0, "run in a/ with zz_mingos changed, outside a/")
-	rrRan(t, dirty, log, calls, "run in a/ with zz_mingos changed, outside a/")
+	calls = rrRan(t, dirty, log, calls, "run in a/ with zz_mingos changed, outside a/")
+	if err := os.WriteFile(file, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.git(t, "status", "--porcelain"); out != "" {
+		t.Fatalf("precondition: putting %s back left %q", file, out)
+	}
+	back := rrRun(t, in("a"), env, false, "run in a/ with zz_mingos put back")
+	verdictMustExit(t, back, 0, "run in a/ with zz_mingos put back")
+	rrStoodOn(t, back, log, calls, "run in a/ with zz_mingos put back")
+	s.write(t, "b/y/y_test.go", "package y\n\nimport \"testing\"\n\n// TestInB is changed and not committed.\nfunc TestInB(t *testing.T) { t.Fatal(\"module b fails\") }\n")
+	elsewhere := rrRun(t, in("a"), env, false, "run in a/ with b/ changed")
+	verdictMustExit(t, elsewhere, 0, "run in a/ with b/ changed")
+	rrRan(t, elsewhere, log, calls, "run in a/ with b/ changed")
+}
+
+// Intent 测什么「真仓上验……这张自己的树里，开发提交实现之后同一个提交的第二趟「跑」」: the runs this
+// intent saves happen in checkouts made by git worktree add, whose .git is a
+// file (review r3 L2).
+// Oracle: a linked worktree of the self-contained sample, checked out at
+// the same commit (detached, clean): the run there records, and the same
+// run again stands on that record — no go test call, run_record.reused.
+//
+//mingos:tier 2
+func TestRunInALinkedWorktreeRecordsAndStandsOnItsRecord(t *testing.T) {
+	t.Parallel()
+	s, _ := rrSample(t, nil)
+	dir := filepath.Join(t.TempDir(), "linked")
+	s.git(t, "worktree", "add", "-q", "--detach", dir)
+	if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || fi.IsDir() {
+		t.Fatalf("precondition: %s/.git should be a file in a linked worktree (%v)", dir, err)
+	}
+	wt := &sample{dir: dir, module: s.module}
+	if out := wt.git(t, "status", "--porcelain"); out != "" {
+		t.Fatalf("precondition: the linked worktree is not clean: %q", out)
+	}
+	shim, log := verdictGoShim(t)
+	env := rrEnv(t.TempDir(), shim)
+	verdictMustExit(t, rrRun(t, wt, env, true, "first run in the linked worktree"), 0, "first run in the linked worktree")
+	calls := verdictTestCalls(t, log)
+	again := rrRun(t, wt, env, false, "the same run again in the linked worktree")
+	verdictMustExit(t, again, 0, "the same run again in the linked worktree")
+	rrStoodOn(t, again, log, calls, "the same run again in the linked worktree")
 }
