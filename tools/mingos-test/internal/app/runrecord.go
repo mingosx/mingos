@@ -263,10 +263,11 @@ func recordTests(ts []discover.Test) []record.Test {
 
 // settle says what became of the run record of a run that ran: written
 // when every selected test passed, the key could be taken, and the key
-// taken again now that the run is over is the same — the record stands for
-// a state the run stood in from its start to its end, as far as two looks
-// tell. The exit code stays the outcomes' own whatever happens to the
-// record.
+// taken again now that the run is over is the same. What changed between
+// the first look at the key and the end of the run shows, unless it was
+// undone in between; what changed after the tests were found and before
+// the first look does not: the tests found are those of the state before.
+// The exit code stays the outcomes' own whatever happens to the record.
 func (a *App) settle(ctx context.Context, tmp string, pre prepared, scope run.Scope, sum *report.Summary, code int, l ledger) *report.RunRecord {
 	rr := &report.RunRecord{RerunReason: rerunReason(l.found.Status), Records: l.records}
 	switch {

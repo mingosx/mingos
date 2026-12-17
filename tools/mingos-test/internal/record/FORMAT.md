@@ -287,8 +287,9 @@ one; tests left out behind a switch that is off do not stop it, and are
 listed in the record — and the key, taken again once the run is over and
 before anything is written, is the key taken before the run: a working
 tree, a setting of the repository, this program, go's settings or the word
-list that changed while the run was going stops the record
-(`changed_during_run`). A record that cannot be written leaves the run's
+list that changed between the first look at the key and the end of the run
+stops the record (`changed_during_run`). The first look comes after the
+tests were found; what changed in between is not seen (below). A record that cannot be written leaves the run's
 outcome and exit code as they are; the summary says so.
 
 What the key leaves out. A plain run runs where it stands, so its tests
@@ -305,12 +306,15 @@ not every setting of git that names a file (`mailmap.file`,
 are not on it), and what it leaves out is missed; a setting file or
 directory of the repository (`config`, `info/`, `hooks/` and the like) that
 is a symbolic link, of which only the link — where it points — is keyed,
-not what it points to; and a change made and undone while the run was
-going, which the two looks at the key, before and after, do not see.
+not what it points to; a change made and undone while the run was
+going, which the two looks at the key, before and after, do not see; and
+a commit that lands after the run found its tests and before its first
+look at the key — a short gap — whose new test files,
+tests of another tier or new packages the run never ran, while it records
+the new commit as passed.
 Where a test reads these, a run may stand on a record the same run would
 not pass now: "when in doubt, run" is not kept to the letter here, only
-narrowed. Such a wrong green
-stays on this machine; every verdict on the hosted machines judges from
+narrowed. Such a wrong green stays on this machine; every verdict on the hosted machines judges from
 scratch, in a copy with a repository of its own.
 
 The other way round, the key costs runs but never a wrong green: since the
