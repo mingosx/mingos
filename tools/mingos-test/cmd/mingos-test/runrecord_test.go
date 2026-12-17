@@ -1668,3 +1668,105 @@ func TestRunDoesNotStandOnARecordWhenGitStateTestsCanReadBesideTheTreeChanged(t 
 	verdictMustExit(t, back, 0, pointed+", undone")
 	rrStoodOn(t, back, log, calls, pointed+", undone")
 }
+
+// rrTouchTest stands for another session sharing the working tree: when the
+// file touchFlag names exists, it writes an untracked file at the root of
+// the repository while the run is going (the test's directory is r/).
+const rrTouchTest = "package r\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\t\"testing\"\n)\n\n// TestTouchesTheTreeWhenAsked writes ../zz_touched.txt while the run is\n// going, when the file touchFlag names exists.\nfunc TestTouchesTheTreeWhenAsked(t *testing.T) {\n\tif _, err := os.Stat(touchFlag); err != nil {\n\t\treturn\n\t}\n\tif err := os.WriteFile(filepath.Join(\"..\", \"zz_touched.txt\"), []byte(\"written while the run was going\\n\"), 0o644); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+
+// rrRunTouched runs the entry in s like rrRun with wantWrite false, but lets
+// the sample's tree gain exactly the file touched (the only change the run
+// may leave there, made by a test of the sample, not by the entry); home,
+// TMPDIR and the cache base are checked as rrRun checks them.
+func rrRunTouched(t *testing.T, s *sample, env map[string]string, touched, what string) *result {
+	t.Helper()
+	xdg := env["XDG_CACHE_HOME"]
+	cacheBefore := snapshotTree(t, xdg)
+	treeBefore := snapshotTree(t, s.dir)
+	home := t.TempDir()
+	cmd, full := startEntry(t, runSpec{dir: s.dir, env: env}, home)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start entry: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(4 * time.Minute):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		t.Fatalf("%s: entry did not finish within 4 minutes", what)
+	}
+	r := &result{stdout: []byte(stdout.String()), stderr: []byte(stderr.String()), home: home}
+	r.exitCode, r.signaled, r.signal = waitStatus(err, cmd)
+	empty := t.TempDir()
+	assertLeftNothing(t, full, home, empty, snapshotTree(t, empty))
+	treeAfter := snapshotTree(t, s.dir)
+	if _, ok := treeAfter[touched]; !ok {
+		t.Fatalf("%s: precondition: the sample's test did not write %s during the run", what, touched)
+	}
+	delete(treeAfter, touched)
+	for p, v := range treeAfter {
+		if w, ok := treeBefore[p]; !ok || (w != v && v != "dir") {
+			t.Errorf("%s: %s added or changed in the sample during the run; want only %s", what, p, touched)
+		}
+	}
+	for p := range treeBefore {
+		if _, ok := treeAfter[p]; !ok {
+			t.Errorf("%s: %s removed from the sample during the run", what, p)
+		}
+	}
+	checkMachine(t, r)
+	rrCheckCache(t, xdg, cacheBefore, false, what)
+	return r
+}
+
+// Intent 怎么做「全绿才记」「「跑」在三样都成立时走记账的路：……工作区就是检出头（没有没提交的改动，未跟踪的文件也算
+// 改动）」; 他要什么「这张最坏的事是认错账——该红的被当成绿」. The working tree is shared by the
+// sessions of a tree; a plain run takes minutes, and a record stands for the
+// state the run was keyed on. A run during which the working tree stopped
+// being the checkout's head ran on something other than what its key says
+// (review code r2 M1: a change made after the key was taken was recorded and
+// then stood on).
+// Oracle: a clean commit whose sample has TestTouchesTheTreeWhenAsked, its
+// flag set: the run runs, exits 0, and the test writes an untracked file
+// into the working tree while the run is going — the run records nothing
+// (the cache base is as it was). The file and the flag removed, the tree is
+// the commit again: the run runs (no record to stand on) and records; the
+// same run again stands on that record.
+//
+//mingos:tier 2
+func TestRunDuringWhichTheWorkingTreeChangedRecordsNothing(t *testing.T) {
+	t.Parallel()
+	flag := filepath.Join(t.TempDir(), "touch")
+	s, _ := rrSample(t, map[string]string{
+		"r/zz_touch_test.go":     rrTouchTest,
+		"r/zz_touchflag_test.go": genConst("r", "touchFlag", flag),
+	})
+	shim, log := verdictGoShim(t)
+	env := rrEnv(t.TempDir(), shim)
+	if err := os.WriteFile(flag, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	touched := filepath.Join(s.dir, "zz_touched.txt")
+	during := rrRunTouched(t, s, env, touched, "a run during which the tree changed")
+	verdictMustExit(t, during, 0, "a run during which the tree changed")
+	calls := rrRan(t, during, log, 0, "a run during which the tree changed")
+
+	rrRemove(t, s, "zz_touched.txt")
+	if err := os.Remove(flag); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.git(t, "status", "--porcelain"); out != "" {
+		t.Fatalf("precondition: the tree is not the commit again: %q", out)
+	}
+	clean := rrRun(t, s, env, true, "the clean commit after that run")
+	verdictMustExit(t, clean, 0, "the clean commit after that run")
+	calls = rrRan(t, clean, log, calls, "the clean commit after that run")
+	again := rrRun(t, s, env, false, "the same run again")
+	verdictMustExit(t, again, 0, "the same run again")
+	rrStoodOn(t, again, log, calls, "the same run again")
+}
