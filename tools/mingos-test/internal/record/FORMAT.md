@@ -289,9 +289,10 @@ before anything is written, is the key taken before the run: a working
 tree, a setting of the repository, this program, go's settings or the word
 list that changed between the first look at the key and the end of the run
 stops the record (`changed_during_run`). The first look comes after the
-tests were found; what changed in between is not seen (below). A record
-that cannot be written leaves the run's outcome and exit code as they are;
-the summary says so.
+tests were found; what changed in between is seen only when the first
+look refuses it, as any condition above does (below). A record that
+cannot be written leaves the run's outcome and exit code as they are; the
+summary says so.
 
 What the key leaves out. A plain run runs where it stands, so its tests
 can ask git about the repository, and git answers from more than the key
@@ -313,15 +314,19 @@ record the same run would not pass now.
 Two gaps in time, besides, need no test to read anything: what they let
 through is a record standing for a state no run went through whole. A
 change made and undone while the run was going is not seen by the two
-looks at the key, before and after. And whatever changes after the run
-found its tests and before its first look at the key — a short gap: a
-commit landing, a change in the working tree, a go setting written with
-`go env -w` — is seen by neither look: the run selects its tests as the
-state before holds them (a new test file, a test function added to an
-existing file, a test moved to another tier or freed of its switch, a new
-package: none of them is selected, none runs), runs them on the state
-after, and records them under the key of the state after, which later
-runs with that key stand on.
+looks at the key, before and after. And a change made after the run
+found its tests and before its first look at the key — a short gap — is
+seen by neither look unless the first look
+refuses it: one that leaves the working tree differing from HEAD (a change
+to a tracked file, an untracked file that is not ignored) or sets one of
+the seven settings above stops the record there; anything else the first
+look takes into the key as it finds it (a commit landing — a test function
+added to an existing file, a switch taken off, a test moved from tier 3
+into the run's tiers —, a new ignored test file, a go setting written with
+`go env -w`, as measured). The run then selects its tests as the state
+before held them, so what the change adds is not selected and does not
+run; it runs them on the state after, and records them under the key of
+the state after, which later runs with that key stand on.
 
 For all of these "when in doubt, run" is not kept to the letter, only
 narrowed. Such a wrong green stays on this machine; every verdict on the

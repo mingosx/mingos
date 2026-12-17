@@ -265,8 +265,11 @@ func recordTests(ts []discover.Test) []record.Test {
 // when every selected test passed, the key could be taken, and the key
 // taken again now that the run is over is the same. What changed between
 // the first look at the key and the end of the run shows, unless it was
-// undone in between; what changed after the tests were found and before
-// the first look does not: the tests found are those of the state before.
+// undone in between. What changed after the tests were found and before
+// the first look shows only when the first look itself refuses it (a
+// dirty working tree, a setting that names another file); anything else
+// it keys as it finds it, while the tests found are those of the state
+// before.
 // The exit code stays the outcomes' own whatever happens to the record.
 func (a *App) settle(ctx context.Context, tmp string, pre prepared, scope run.Scope, sum *report.Summary, code int, l ledger) *report.RunRecord {
 	rr := &report.RunRecord{RerunReason: rerunReason(l.found.Status), Records: l.records}
