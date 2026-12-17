@@ -40,12 +40,22 @@ package main
 //
 // What the tree settled for「盘上有而提交里没有、又会被 go 编进去或被测试读到的东西……由树照
 // 「宁多勿漏」定」— pinned here on the side a caller sees, how is the
-// developer's: an ignored file that go builds or a test reads, turning up
-// after the record was made, keeps the run from standing on it; a go.mod
-// replace leading outside the repository's working tree, and a go.work
-// found above the repository, make the run run and record nothing (「拿不准的
-// 情形一律照跑」). A variable that switches a test on is part of what the run
-// stands on, like the word list (「键宁多勿漏」).
+// developer's:
+//   - an ignored file in the working tree counts by its path and its
+//     content: one that turns up, goes or changes after the record was made
+//     keeps the run from standing on it, one that stays as it was does not
+//     (an ignored .DS_Store left alone does not stop the reuse; review r1
+//     H2, M1);
+//   - a change git status does not show is a change all the same: a tracked
+//     file flagged assume-unchanged or skip-worktree, an untracked file
+//     hidden by status.showUntrackedFiles=no (review r1 H1);
+//   - a go.mod replace whose target, symlinks followed, lies outside the
+//     repository's working tree, and a go.work found above the repository,
+//     make the run run and record nothing
+//     (「拿不准的情形一律照跑」);
+//   - a variable that switches a test on is part of what the run stands on,
+//     like the word list (「键宁多勿漏」): turned on or off, the record of
+//     the other state does not stand.
 
 import (
 	"encoding/json"
@@ -442,10 +452,14 @@ func TestRunRunsAgainWhenTheTreeChangesButNotWhenOnlyTheMessageDoes(t *testing.T
 // 多了一个未跟踪的文件，不认；脏着跑绿的不记——之后恢复干净再跑是真跑」; 怎么做「工作区就是检出头（没有没提交
 // 的改动，未跟踪的文件也算改动）」; 不许弄坏「「跑」在脏工作区……照旧能跑、结局照旧」.
 // Oracle: with a record of the clean commit, each row leaves the working
-// tree differing from HEAD (git status --porcelain not empty) and runs; the
-// rows that break a test exit 1 — a run standing on the record would say 0
-// — and the harmless untracked file exits 0 having run its tests; none of
-// them touches the cache base. Back to clean, the run stands on the record
+// tree differing from HEAD and runs; the rows that break a test exit 1 — a
+// run standing on the record would say 0 — and the harmless untracked file
+// exits 0 having run its tests; none of them touches the cache base. Four
+// rows show in git status --porcelain; three do not, and differ all the
+// same (review r1 H1; the verdict's dirty check meets the same three in
+// internal/candidate): the broken r/r.go flagged assume-unchanged, the same
+// flagged skip-worktree, and an untracked failing test file with
+// status.showUntrackedFiles=no. Back to clean, the run stands on the record
 // again. In a fresh cache base, a harmless change to a tracked file runs
 // green (exit 0) and records nothing; restored to clean, the run runs and
 // records.
@@ -464,21 +478,43 @@ func TestRunOnAWorkingTreeThatDiffersFromItsHeadNeitherRecognisesNorRecords(t *t
 		name     string
 		dirty    func()
 		undo     func()
+		hidden   bool // git status --porcelain shows nothing
 		wantExit int
 	}{
 		{"tracked file changed, breaking a test", func() { s.write(t, "r/r.go", broken) },
-			func() { s.git(t, "checkout", "-q", "--", "r/r.go") }, 1},
+			func() { s.git(t, "checkout", "-q", "--", "r/r.go") }, false, 1},
 		{"the same change only staged", func() { s.write(t, "r/r.go", broken); s.git(t, "add", "r/r.go") },
-			func() { s.git(t, "reset", "-q"); s.git(t, "checkout", "-q", "--", "r/r.go") }, 1},
+			func() { s.git(t, "reset", "-q"); s.git(t, "checkout", "-q", "--", "r/r.go") }, false, 1},
 		{"untracked failing test file", func() { s.write(t, "r/zz_untracked_test.go", rrBrokenTest) },
-			func() { rrRemove(t, s, "r/zz_untracked_test.go") }, 1},
+			func() { rrRemove(t, s, "r/zz_untracked_test.go") }, false, 1},
 		{"untracked harmless file", func() { s.write(t, "notes.txt", "not committed\n") },
-			func() { rrRemove(t, s, "notes.txt") }, 0},
+			func() { rrRemove(t, s, "notes.txt") }, false, 0},
+		{"tracked file changed and flagged assume-unchanged",
+			func() { s.write(t, "r/r.go", broken); s.git(t, "update-index", "--assume-unchanged", "r/r.go") },
+			func() {
+				s.git(t, "update-index", "--no-assume-unchanged", "r/r.go")
+				s.git(t, "checkout", "-q", "--", "r/r.go")
+			}, true, 1},
+		{"tracked file changed and flagged skip-worktree",
+			func() { s.write(t, "r/r.go", broken); s.git(t, "update-index", "--skip-worktree", "r/r.go") },
+			func() {
+				s.git(t, "update-index", "--no-skip-worktree", "r/r.go")
+				s.git(t, "checkout", "-q", "--", "r/r.go")
+			}, true, 1},
+		{"untracked failing test file hidden by status.showUntrackedFiles=no",
+			func() {
+				s.git(t, "config", "status.showUntrackedFiles", "no")
+				s.write(t, "r/zz_untracked_test.go", rrBrokenTest)
+			},
+			func() {
+				rrRemove(t, s, "r/zz_untracked_test.go")
+				s.git(t, "config", "--unset", "status.showUntrackedFiles")
+			}, true, 1},
 	}
 	for _, row := range rows {
 		row.dirty()
-		if s.git(t, "status", "--porcelain") == "" {
-			t.Fatalf("%s: precondition: git status --porcelain shows nothing", row.name)
+		if shown := s.git(t, "status", "--porcelain") != ""; shown == row.hidden {
+			t.Fatalf("%s: precondition: git status --porcelain shows something: %v; want %v", row.name, shown, !row.hidden)
 		}
 		r := rrRun(t, s, env, false, row.name)
 		verdictMustExit(t, r, row.wantExit, row.name)
@@ -514,26 +550,38 @@ func rrRemove(t *testing.T, s *sample, rel string) {
 }
 
 // Intent 怎么做「盘上有而提交里没有、又会被 go 编进去或被测试读到的东西（被忽略规则盖住的源文件这类）怎么判，由
-// 树照「宁多勿漏」定」; 他要什么「这张最坏的事是认错账——该红的被当成绿：键宁多勿漏，拿不准的情形一律照跑」.
-// Oracle, ignored files: a commit whose .gitignore covers r/zz_ignored_test.go
-// and r/zz_fixture.txt is recorded while neither lies in the working tree
-// (git status --porcelain empty throughout). Then a failing test file at
-// the ignored path — go builds it — makes the run exit 1, having run; gone
-// again, the run stands on the record; then the ignored fixture that
-// TestNoStrayFixture reads makes the run exit 1, having run.
-// Oracle, outside the repository: a sample whose go.mod replace leads to
-// this module's directory, outside the sample's working tree (the harness's
-// usual sample), runs twice, both times running its tests (exit 0), and
-// leaves the cache base untouched. A self-contained sample with a go.work
-// in the directory above its repository, using it, runs twice the same way:
-// exit 0, tests run, nothing recorded.
+// 树照「宁多勿漏」定」; 他要什么「这张最坏的事是认错账——该红的被当成绿：键宁多勿漏，拿不准的情形一律照跑」;
+// 做完那天「在一份干净检出的某个提交上……同一个目录再敲同一条……一条测试都不起」(his checkouts hold an
+// ignored .DS_Store).
+// Oracle, ignored files: the commit's .gitignore covers r/zz_gen_test.go,
+// zz_finder.ds, r/zz_ignored_test.go and r/zz_fixture.txt; git status
+// --porcelain stays empty throughout. With the first two in the working tree
+// (a passing generated test go builds, and a file nothing reads) the run
+// records, and the same run again stands on the record — ignored files left
+// as they were do not stop it. zz_gen_test.go's content changed to a
+// failing one: the run exits 1, having run; its content put back: stands on
+// the record again. r/zz_ignored_test.go turning up, failing: exit 1,
+// having run; gone again: stands on the record. The ignored fixture that
+// TestNoStrayFixture reads turning up: exit 1, having run.
+// Oracle, go inputs outside the repository: each of these runs twice, both
+// times running its tests (exit 0), and leaves the cache base untouched — a
+// sample whose go.mod replace leads to this module's directory, outside its
+// working tree (the harness's usual sample); a self-contained sample whose
+// zz_mingos is a committed symbolic link to a directory outside its working
+// tree; a self-contained sample with a go.work, using it, in the directory
+// above its repository. (GOWORK naming a go.work file is left out: the entry
+// already ends such a run with exit 4 and writes a module cache into the
+// home, before this intent — reported, not pinned here.)
 //
 //mingos:tier 2
-func TestRunWithInputsOutsideItsCommitDoesNotStandOnARecord(t *testing.T) {
+func TestRunCountsIgnoredFilesAndRecordsNothingWithGoInputsOutsideTheRepository(t *testing.T) {
 	t.Parallel()
 	t.Run("ignored files", func(t *testing.T) {
 		t.Parallel()
-		s, _ := rrSample(t, map[string]string{".gitignore": "r/zz_ignored_test.go\nr/zz_fixture.txt\n"})
+		gen := "package r\n\nimport \"testing\"\n\n// TestGenerated stands for a generated, ignored test file.\nfunc TestGenerated(t *testing.T) {}\n"
+		s, _ := rrSample(t, map[string]string{".gitignore": "r/zz_gen_test.go\nzz_finder.ds\nr/zz_ignored_test.go\nr/zz_fixture.txt\n"})
+		s.write(t, "r/zz_gen_test.go", gen)
+		s.write(t, "zz_finder.ds", "zqv finder state\n")
 		shim, log := verdictGoShim(t)
 		env := rrEnv(t.TempDir(), shim)
 		clean := func(what string) {
@@ -543,16 +591,30 @@ func TestRunWithInputsOutsideItsCommitDoesNotStandOnARecord(t *testing.T) {
 			}
 		}
 		clean("before the first run")
-		verdictMustExit(t, rrRun(t, s, env, true, "no ignored file in the working tree"), 0, "no ignored file in the working tree")
+		first := rrRun(t, s, env, true, "two ignored files in the working tree")
+		verdictMustExit(t, first, 0, "two ignored files in the working tree")
+		first.summary(t).mustOutcomeIn(t, s.pkg("r"), "TestGenerated", "pass")
 		calls := verdictTestCalls(t, log)
+		same := rrRun(t, s, env, false, "the same ignored files, unchanged")
+		verdictMustExit(t, same, 0, "the same ignored files, unchanged")
+		rrStoodOn(t, same, log, calls, "the same ignored files, unchanged")
+
+		s.write(t, "r/zz_gen_test.go", rrBrokenTest)
+		clean("the ignored generated test changed")
+		r := rrRun(t, s, env, false, "the ignored generated test changed to fail")
+		verdictMustExit(t, r, 1, "the ignored generated test changed to fail")
+		calls = rrRan(t, r, log, calls, "the ignored generated test changed to fail")
+		s.write(t, "r/zz_gen_test.go", gen)
+		put := rrRun(t, s, env, false, "the ignored generated test put back")
+		verdictMustExit(t, put, 0, "the ignored generated test put back")
+		rrStoodOn(t, put, log, calls, "the ignored generated test put back")
 
 		s.write(t, "r/zz_ignored_test.go", rrBrokenTest)
 		clean("an ignored failing test file")
-		r := rrRun(t, s, env, false, "an ignored failing test file")
-		verdictMustExit(t, r, 1, "an ignored failing test file, which go builds")
-		calls = rrRan(t, r, log, calls, "an ignored failing test file")
+		r = rrRun(t, s, env, false, "an ignored failing test file turning up")
+		verdictMustExit(t, r, 1, "an ignored failing test file turning up, which go builds")
+		calls = rrRan(t, r, log, calls, "an ignored failing test file turning up")
 		rrRemove(t, s, "r/zz_ignored_test.go")
-
 		back := rrRun(t, s, env, false, "the ignored file gone again")
 		verdictMustExit(t, back, 0, "the ignored file gone again")
 		rrStoodOn(t, back, log, calls, "the ignored file gone again")
@@ -563,19 +625,40 @@ func TestRunWithInputsOutsideItsCommitDoesNotStandOnARecord(t *testing.T) {
 		verdictMustExit(t, f, 1, "an ignored fixture a test reads")
 		rrRan(t, f, log, calls, "an ignored fixture a test reads")
 	})
+	twice := func(t *testing.T, s *sample, env map[string]string, log, what string) {
+		t.Helper()
+		calls := verdictTestCalls(t, log)
+		for i := 1; i <= 2; i++ {
+			w := fmt.Sprintf("run %d, %s", i, what)
+			r := rrRun(t, s, env, false, w)
+			verdictMustExit(t, r, 0, w)
+			calls = rrRan(t, r, log, calls, w)
+		}
+	}
 	t.Run("replace leading outside the repository", func(t *testing.T) {
 		t.Parallel()
 		mark := filepath.Join(t.TempDir(), "marks")
 		s := newSample(t, "runrecord", map[string]string{"r/zz_mark_test.go": genConst("r", "markPath", mark)})
 		shim, log := verdictGoShim(t)
-		env := rrEnv(t.TempDir(), shim)
-		calls := 0
-		for i := 1; i <= 2; i++ {
-			what := fmt.Sprintf("run %d with the replace leading outside", i)
-			r := rrRun(t, s, env, false, what)
-			verdictMustExit(t, r, 0, what)
-			calls = rrRan(t, r, log, calls, what)
+		twice(t, s, rrEnv(t.TempDir(), shim), log, "the replace leading outside")
+	})
+	t.Run("replace through a committed link leading outside", func(t *testing.T) {
+		t.Parallel()
+		s, _ := rrSample(t, nil)
+		outside := filepath.Join(t.TempDir(), "zz_mingos")
+		if err := os.Rename(filepath.Join(s.dir, "zz_mingos"), outside); err != nil {
+			t.Fatal(err)
 		}
+		if err := os.Symlink(outside, filepath.Join(s.dir, "zz_mingos")); err != nil {
+			t.Fatal(err)
+		}
+		s.git(t, "add", "-A")
+		s.git(t, "commit", "-q", "-m", "zz_mingos is a link to a directory outside the repository")
+		if out := s.git(t, "status", "--porcelain"); out != "" {
+			t.Fatalf("precondition: git status --porcelain shows %q", out)
+		}
+		shim, log := verdictGoShim(t)
+		twice(t, s, rrEnv(t.TempDir(), shim), log, "the replace through a link leading outside")
 	})
 	t.Run("go.work above the repository", func(t *testing.T) {
 		t.Parallel()
@@ -585,14 +668,7 @@ func TestRunWithInputsOutsideItsCommitDoesNotStandOnARecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		shim, log := verdictGoShim(t)
-		env := rrEnv(t.TempDir(), shim)
-		calls := 0
-		for i := 1; i <= 2; i++ {
-			what := fmt.Sprintf("run %d under a go.work above the repository", i)
-			r := rrRun(t, s, env, false, what)
-			verdictMustExit(t, r, 0, what)
-			calls = rrRan(t, r, log, calls, what)
-		}
+		twice(t, s, rrEnv(t.TempDir(), shim), log, "under a go.work above the repository")
 	})
 }
 
@@ -722,15 +798,23 @@ func TestRunThatFailedLeftTestsUnprocessedOrSelectedNothingRecordsNothing(t *tes
 // — runs, records its own; the plain environment again stands on the first
 // record; one more directory at the end of PATH (whitelisted) — runs; the
 // word list given (it was not) — runs; the same list again — stands on its
-// record; the list's content changed at the same path — runs; ZQV_RR_SWITCH
-// given, turning on a test that fails — runs and exits 1. Then no file below
-// the cache base holds a word of either list, the list's path, the extra
-// PATH directory's name, the tag or the GOCACHE value in plain text.
+// record; the list's content changed at the same path — runs; a GOENV file
+// setting GOFLAGS=-tags=zqvenvone (what go env -w writes) — runs, and the
+// same file again stands on its record; ZQV_RR_SWITCH given, turning on a
+// test that fails — runs and exits 1; ZQV_RR_ON given, turning on a test
+// that passes — runs and records its own; then the plain environment again
+// stands on the first record and still lists TestOnlyWhenOn in
+// switched_off, not among its outcomes (review r1 L2: a record made with a
+// switch on must not stand for the switch off). Then no file below the
+// cache base holds a word of either list, the list's path, the extra PATH
+// directory's name, the tags, the GOENV file's path or the GOCACHE value
+// in plain text.
 //
 //mingos:tier 2
 func TestRunKeyCoversGoSettingsWhitelistedValuesTheWordListAndSwitches(t *testing.T) {
 	t.Parallel()
-	s, _ := rrSample(t, map[string]string{"r/zz_switch_test.go": rrSwitchTest})
+	onTest := "package r\n\nimport \"testing\"\n\n// TestOnlyWhenOn is off unless ZQV_RR_ON is given; it passes.\n//\n//mingos:switch ZQV_RR_ON\nfunc TestOnlyWhenOn(t *testing.T) {}\n"
+	s, _ := rrSample(t, map[string]string{"r/zz_switch_test.go": rrSwitchTest, "r/zz_on_test.go": onTest})
 	xdg := t.TempDir()
 	shim, log := verdictGoShim(t)
 	base := rrEnv(xdg, shim)
@@ -772,9 +856,29 @@ func TestRunKeyCoversGoSettingsWhitelistedValuesTheWordListAndSwitches(t *testin
 	}
 	changed("another word list at the same path", withWords, 0, true)
 
-	changed("ZQV_RR_SWITCH given, turning on a failing test", rrEnv(xdg, shim, "ZQV_RR_SWITCH", "on"), 1, false)
+	goenv := filepath.Join(t.TempDir(), "goenv")
+	if err := os.WriteFile(goenv, []byte("GOFLAGS=-tags=zqvenvone\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withGoEnv := rrEnv(xdg, shim, "GOENV", goenv)
+	changed("a GOENV file setting GOFLAGS=-tags=zqvenvone", withGoEnv, 0, true)
+	sameGoEnv := rrRun(t, s, withGoEnv, false, "the same GOENV file again")
+	verdictMustExit(t, sameGoEnv, 0, "the same GOENV file again")
+	rrStoodOn(t, sameGoEnv, log, calls, "the same GOENV file again")
 
-	secrets := append(append([]string{list, "zqvextrapathdir", "zqvtag", shared.cache}, wordsA...), wordsB...)
+	changed("ZQV_RR_SWITCH given, turning on a failing test", rrEnv(xdg, shim, "ZQV_RR_SWITCH", "on"), 1, false)
+	changed("ZQV_RR_ON given, turning on a passing test", rrEnv(xdg, shim, "ZQV_RR_ON", "on"), 0, true)
+	off := rrRun(t, s, base, false, "plain after a run with ZQV_RR_ON")
+	verdictMustExit(t, off, 0, "plain after a run with ZQV_RR_ON")
+	rrStoodOn(t, off, log, calls, "plain after a run with ZQV_RR_ON")
+	if offList := rrSwitchedOff(t, off); !slices.ContainsFunc(offList, func(o string) bool { return strings.HasSuffix(o, ".TestOnlyWhenOn=ZQV_RR_ON") }) {
+		t.Errorf("plain after a run with ZQV_RR_ON: switched_off %v lacks TestOnlyWhenOn; the record it stood on was made with the switch on", offList)
+	}
+	if _, ok := off.summary(t).findIn(s.pkg("r"), "TestOnlyWhenOn"); ok {
+		t.Errorf("plain after a run with ZQV_RR_ON lists TestOnlyWhenOn among its outcomes; with ZQV_RR_ON not given it did not run")
+	}
+
+	secrets := append(append([]string{list, "zqvextrapathdir", "zqvtag", "zqvenvone", goenv, shared.cache}, wordsA...), wordsB...)
 	for _, f := range verdictFiles(t, xdg) {
 		data, err := os.ReadFile(filepath.Join(xdg, f))
 		if err != nil {
@@ -1007,8 +1111,10 @@ func TestRunDoesNotTrustARecordThatIsBrokenExpiredOrNewer(t *testing.T) {
 // min_reader_version and min_writer_version integers of at least 1, a
 // non-empty key and an RFC 3339 written. help (JSON) lists the format
 // mingos-test.run-record with the version those records carry as
-// min_writer_version, and still the verdict's format; FORMAT.md in
-// internal/record names mingos-test.run-record.
+// min_writer_version, and still the verdict's format; the run command's
+// writes declares mingos/test, where its records go (intent「自述里「Writes no
+// pass record」跟着改」, review r1 M3); FORMAT.md in internal/record names
+// mingos-test.run-record.
 //
 //mingos:tier 2
 func TestRunRecordFormatIsVersionedPublishedAndSelfDescribed(t *testing.T) {
@@ -1053,9 +1159,22 @@ func TestRunRecordFormatIsVersionedPublishedAndSelfDescribed(t *testing.T) {
 			Name    string `json:"name"`
 			Version int    `json:"version"`
 		} `json:"formats"`
+		Commands []struct {
+			Name   string `json:"name"`
+			Writes string `json:"writes"`
+		} `json:"commands"`
 	}
 	if err := json.Unmarshal(r.stdout, &h); err != nil {
 		t.Fatalf("--help stdout is not one JSON object: %v\n%s", err, r.stdout)
+	}
+	runDeclared := false
+	for _, c := range h.Commands {
+		if c.Name == "run" {
+			runDeclared = strings.Contains(c.Writes, "mingos/test")
+		}
+	}
+	if !runDeclared {
+		t.Errorf("help's run command does not declare in writes that it writes below mingos/test; it is a writing command now (test standard 5.3「在命令定义里声明」)\n%+v", h.Commands)
 	}
 	var run, pass bool
 	for _, f := range h.Formats {
@@ -1122,4 +1241,47 @@ func TestRunWhoseCacheBaseIsUnusableStillRunsAsBefore(t *testing.T) {
 		env["HOME"] = ""
 		ran(what, runEntry(t, runSpec{dir: s.dir, env: env}))
 	}
+}
+
+// Intent 怎么做「键照判决现有那几项的取法……检出头的树对象号、模块目录……」(review r1 M4; the
+// verdict's TestVerdictKeyFollowsTheModuleNotTheDirectoryItIsGivenIn); 他要什么「该红的被当成绿：
+// 键宁多勿漏」.
+// Oracle: one self-contained repository with two more modules, a/ (its test
+// passes) and b/ (its test fails), each replacing this module with the
+// committed copy. The run in a/ records; the run in a/x/, inside module a,
+// stands on that record; the run in b/ runs its tests and exits 1 — a run
+// standing on a/'s record would say 0.
+//
+//mingos:tier 2
+func TestRunKeyFollowsTheModuleNotTheDirectoryItIsGivenIn(t *testing.T) {
+	t.Parallel()
+	gomod := func(m string) string {
+		return fmt.Sprintf("module %s\n\ngo 1.27\n\nrequire %s v0.0.0\n\nreplace %s => ../zz_mingos\n", m, moduleImportPath, moduleImportPath)
+	}
+	testMain := func(pkg string) string {
+		return "package " + pkg + "\n\nimport (\n\t\"testing\"\n\n\t\"github.com/mingosx/mingos/shared/testseal\"\n)\n\nfunc TestMain(m *testing.M) { testseal.Main(m) }\n"
+	}
+	s, _ := rrSample(t, map[string]string{
+		"a/go.mod":         gomod("sample.invalid/runrecord/a"),
+		"a/x/main_test.go": testMain("x"),
+		"a/x/x_test.go":    "package x\n\nimport \"testing\"\n\nfunc TestInA(t *testing.T) {}\n",
+		"b/go.mod":         gomod("sample.invalid/runrecord/b"),
+		"b/y/main_test.go": testMain("y"),
+		"b/y/y_test.go":    "package y\n\nimport \"testing\"\n\nfunc TestInB(t *testing.T) { t.Fatal(\"module b fails\") }\n",
+	})
+	shim, log := verdictGoShim(t)
+	env := rrEnv(t.TempDir(), shim)
+	in := func(rel string) *sample {
+		return &sample{dir: filepath.Join(s.dir, filepath.FromSlash(rel)), module: s.module}
+	}
+
+	a := rrRun(t, in("a"), env, true, "run in a/")
+	verdictMustExit(t, a, 0, "run in a/")
+	calls := verdictTestCalls(t, log)
+	sub := rrRun(t, in("a/x"), env, false, "run in a/x/, inside module a")
+	verdictMustExit(t, sub, 0, "run in a/x/, inside module a")
+	rrStoodOn(t, sub, log, calls, "run in a/x/, inside module a")
+	b := rrRun(t, in("b"), env, false, "run in b/")
+	verdictMustExit(t, b, 1, "run in b/, whose test fails")
+	rrRan(t, b, log, calls, "run in b/")
 }
