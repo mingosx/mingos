@@ -10,18 +10,22 @@ mingos 是明工作室「明OS」的代码：一组命令行组件，给 AI 编�
 
 For a host without a plugin marketplace, a server with nobody at it, or
 anyone who wants to see each step. Three steps, chained in one command per
-system: download the root, the installer and `SHA256SUMS` of the latest
+system: download the root, the installer, `SHA256SUMS` and `FORMAT` (the
+release format's version, which the installer reads first) of the latest
 release into a directory of their own; check them against `SHA256SUMS`;
 let the installer install from that directory. Each step runs only when
 the one before succeeded, so a failed download or a file that does not
 match `SHA256SUMS` stops the command before the installer is started.
-Paste the whole block at once. The root lands in `~/.local/bin/mingos`;
-if that directory is not on PATH, the installer's output says so.
+Paste the whole block at once. On macOS and Linux the root lands in
+`~/.local/bin/mingos`, on Windows in
+`%LOCALAPPDATA%\Programs\mingos\mingos.exe`; if that directory is not on
+PATH, the installer's output says so.
 
-给没有插件市场的宿主、没人在场的服务器，或想看清每一步的人。三步，每个系统串成一条命令：把最新一版的根、安装程序和
-`SHA256SUMS` 下载到一个单独的目录；拿 `SHA256SUMS` 核对；让安装程序从这个目录装。每一步只在上一步成功时才跑，
-所以下载失败、或文件和 `SHA256SUMS` 对不上，命令就停在安装程序启动之前。整段一次粘贴。根装到
-`~/.local/bin/mingos`；这个目录不在 PATH 上时，安装程序的输出会说。
+给没有插件市场的宿主、没人在场的服务器，或想看清每一步的人。三步，每个系统串成一条命令：把最新一版的根、安装程序、
+`SHA256SUMS` 与 `FORMAT`（发布格式的版本号，安装程序先读它）下载到一个单独的目录；拿 `SHA256SUMS` 核对；
+让安装程序从这个目录装。每一步只在上一步成功时才跑，所以下载失败、或文件和 `SHA256SUMS` 对不上，命令就停在安装程序启动之前。
+整段一次粘贴。macOS 与 Linux 上根装到 `~/.local/bin/mingos`，Windows 上装到
+`%LOCALAPPDATA%\Programs\mingos\mingos.exe`；这个目录不在 PATH 上时，安装程序的输出会说。
 
 macOS (Apple silicon):
 
@@ -30,6 +34,7 @@ mkdir -p ~/mingos-download && cd ~/mingos-download &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_darwin_arm64 &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_darwin_arm64 &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/FORMAT &&
   shasum -a 256 -c --ignore-missing SHA256SUMS &&
   chmod +x mingos_darwin_arm64 mingos-install_darwin_arm64 &&
   ./mingos-install_darwin_arm64 install --from "$PWD"
@@ -42,6 +47,7 @@ mkdir -p ~/mingos-download && cd ~/mingos-download &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_linux_amd64 &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_linux_amd64 &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/FORMAT &&
   sha256sum -c --ignore-missing SHA256SUMS &&
   chmod +x mingos_linux_amd64 mingos-install_linux_amd64 &&
   ./mingos-install_linux_amd64 install --from "$PWD"
@@ -54,22 +60,67 @@ mkdir -p ~/mingos-download && cd ~/mingos-download &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos_linux_arm64 &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/mingos-install_linux_arm64 &&
   curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS &&
+  curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/FORMAT &&
   sha256sum -c --ignore-missing SHA256SUMS &&
   chmod +x mingos_linux_arm64 mingos-install_linux_arm64 &&
   ./mingos-install_linux_arm64 install --from "$PWD"
 ```
 
-Two gaps of this version / 这一版的两个缺口:
+Windows (x86-64), in PowerShell:
 
-- The Linux and Windows programs are built but have never been run on those
-  systems, and the Linux steps above have not been run on Linux. Windows
-  has its programs in the release and no steps here.
-- The release is not signed: `SHA256SUMS` comes from the same page as the
-  programs, so the check guards against a damaged download, not against
-  someone who swapped the files.
+```powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  New-Item -ItemType Directory -Force -Path "$HOME\mingos-download" | Out-Null
+  Set-Location "$HOME\mingos-download"
+  Invoke-WebRequest -UseBasicParsing -Uri https://github.com/mingosx/mingos/releases/latest/download/mingos_windows_amd64.exe -OutFile mingos_windows_amd64.exe
+  Invoke-WebRequest -UseBasicParsing -Uri https://github.com/mingosx/mingos/releases/latest/download/mingos-install_windows_amd64.exe -OutFile mingos-install_windows_amd64.exe
+  Invoke-WebRequest -UseBasicParsing -Uri https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS -OutFile SHA256SUMS
+  Invoke-WebRequest -UseBasicParsing -Uri https://github.com/mingosx/mingos/releases/latest/download/FORMAT -OutFile FORMAT
+  $sums = @{}
+  foreach ($line in Get-Content SHA256SUMS) { $sum, $name = $line -split '  ', 2; $sums[$name] = $sum }
+  foreach ($name in 'mingos_windows_amd64.exe', 'mingos-install_windows_amd64.exe', 'FORMAT') {
+    if ((Get-FileHash -Algorithm SHA256 $name).Hash -ne $sums[$name]) { throw "$name does not match SHA256SUMS" }
+  }
+  .\mingos-install_windows_amd64.exe install --from "$PWD"
+}
+```
 
-- Linux、Windows 的程序只编过、没在那两个系统上跑过，上面 Linux 的步骤也没在 Linux 上跑过。Windows 的程序在发布里，这里不给步骤。
-- 这一版没有签名：`SHA256SUMS` 和程序取自同一个页面，核对只防下载损坏，防不住有人把文件掉包。
+## Check where the files come from / 核对文件从哪来
+
+`SHA256SUMS` comes from the same page as the programs, so checking it
+guards against a damaged download, not against someone who swapped the
+files. Every file of a release also comes with an attestation, signed by
+GitHub, that it was built by this repository's release workflow from one
+commit. To check it, log in to the GitHub CLI first (`gh auth login`),
+then, in the download directory, check each file (on macOS and Linux):
+
+```sh
+cd ~/mingos-download &&
+  printf '%s\n' mingos_* mingos-install_* FORMAT |
+  xargs -n 1 gh attestation verify --repo mingosx/mingos --signer-workflow mingosx/mingos/.github/workflows/release.yml
+```
+
+On Windows, in PowerShell:
+
+```powershell
+& {
+  Set-Location "$HOME\mingos-download"
+  foreach ($f in 'mingos_windows_amd64.exe', 'mingos-install_windows_amd64.exe', 'FORMAT') {
+    gh attestation verify $f --repo mingosx/mingos --signer-workflow mingosx/mingos/.github/workflows/release.yml
+    if ($LASTEXITCODE -ne 0) { throw "$f is not verified" }
+  }
+}
+```
+
+A file changed in a single byte fails the check. `gh release verify --repo
+mingosx/mingos` checks the latest release itself: published once and never
+changed since.
+
+`SHA256SUMS` 和程序取自同一个页面，核对它只防下载损坏，防不住有人把文件掉包。发布里的每个文件另带一份由 GitHub
+签名的来源证明：它由本仓库的发版工作流从某一个提交编出。核对前先登录 GitHub 命令行（`gh auth login`），再在下载目录里逐个核（上面两段，macOS 与
+Linux 用前一段，Windows 用后一段）。文件改了一个字节就过不了。`gh release verify --repo mingosx/mingos`
+核的是最新那一版本身：公开过一次、之后没被改过。
 
 ## Running the tests / 跑测试
 

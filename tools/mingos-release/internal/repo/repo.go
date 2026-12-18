@@ -1,12 +1,11 @@
 // Package repo is what the release tool asks git: about the main checkout
-// (the repository of the working directory) and its remote, origin — read
-// only — and the clean clone a release is built and judged in.
+// (the repository of the working directory) — read only — and the clean
+// clone a release is built in.
 package repo
 
 import (
 	"bytes"
 	"context"
-	"slices"
 	"strings"
 	"time"
 
@@ -14,19 +13,11 @@ import (
 	"github.com/mingosx/mingos/tools/mingos-release/internal/proc"
 )
 
-// Main is the branch a release is published from, on the main checkout and
-// on the remote.
-const Main = "main"
-
-// remote is the main checkout's remote standing for GitHub's git side.
-const remote = "origin"
-
-// The bounds of the git calls: local ones read a few objects; the remote
-// ones cross the network; a clone copies the repository's objects.
+// The bounds of the git calls: local ones read a few objects; a clone
+// copies the repository's objects.
 const (
-	localLimit  = 2 * time.Minute
-	remoteLimit = 2 * time.Minute
-	cloneLimit  = 10 * time.Minute
+	localLimit = 2 * time.Minute
+	cloneLimit = 10 * time.Minute
 )
 
 // Git is git bound to the main checkout.
@@ -76,59 +67,6 @@ func (g Git) Resolve(ctx context.Context, name string) (string, error) {
 		return "", failure.New(failure.UnknownCommit, map[string]string{"commit": name}, "the main checkout holds no commit named %q", name)
 	}
 	return out, err
-}
-
-// LocalMain is the commit local main names; "" when there is no main.
-func (g Git) LocalMain(ctx context.Context) (string, error) {
-	args := []string{"rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/" + Main + "^{commit}"}
-	out, exit, err := g.run(ctx, g.Env, g.Dir, localLimit, args...)
-	if exit == 1 {
-		return "", nil // --quiet: no such ref
-	}
-	return out, err
-}
-
-// RemoteMain is the commit the remote's main names now, read from the
-// remote itself (not from the main checkout's remote-tracking branch,
-// which is only as new as its last fetch); "" when the remote has no main.
-func (g Git) RemoteMain(ctx context.Context) (string, error) {
-	refs, err := g.remoteRefs(ctx, "refs/heads/"+Main)
-	return refs["refs/heads/"+Main], err
-}
-
-// RemoteTag is the commit tag names on the remote, an annotated tag peeled;
-// "" when the remote has no such tag.
-func (g Git) RemoteTag(ctx context.Context, tag string) (string, error) {
-	ref := "refs/tags/" + tag
-	refs, err := g.remoteRefs(ctx, ref, ref+"^{}")
-	if c, ok := refs[ref+"^{}"]; ok {
-		return c, err
-	}
-	return refs[ref], err
-}
-
-// remoteRefs reads the remote's refs named exactly by refs. Exit 2 is
-// ls-remote's "no ref matched".
-func (g Git) remoteRefs(ctx context.Context, refs ...string) (map[string]string, error) {
-	args := append([]string{"ls-remote", "--exit-code", remote}, refs...)
-	env := append(slices.Clip(g.Env), "GIT_TERMINAL_PROMPT=0") // nobody answers a prompt for a login
-	out, exit, err := g.run(ctx, env, g.Dir, remoteLimit, args...)
-	found := map[string]string{}
-	if exit == 2 {
-		return found, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, line := range strings.Split(out, "\n") {
-		id, name, ok := strings.Cut(line, "\t")
-		for _, want := range refs {
-			if ok && name == want {
-				found[name] = id
-			}
-		}
-	}
-	return found, nil
 }
 
 // Clone makes a clean clone of the main checkout's repository at dest,

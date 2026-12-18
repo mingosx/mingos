@@ -302,25 +302,33 @@ func sourceOf(c Config, from string, r receipt.Receipt) (Source, error) {
 	case r.Source != "":
 		return Source{Path: r.Source, From: "receipt"}, nil
 	}
-	e := program.Fail(program.CodeNoSource, map[string]string{"release": c.Places.Release},
-		"no release directory: --from was not given and %s names none", c.Places.Receipt)
-	e.Hint = "run the first install from the release directory: " + FirstInstall(c, c.Places.Release)
+	e := program.Fail(program.CodeNoSource, nil, "no release directory: --from was not given and %s names none", c.Places.Receipt)
+	e.Hint = GetRelease(c)
 	return Source{}, e
 }
 
 // withSourceHint fills in the next step when the release directory dir is
-// not there: build it again and install from it, or install from the fixed
-// release directory.
+// not there — build it again and install from it, or get a release as
+// README says — or when its release is newer than this installer reads:
+// install it with its own installer.
 func withSourceHint(c Config, dir string, err error) error {
 	var e *program.Error
-	if !errors.As(err, &e) || e.Code != program.CodeNoSource {
-		return err
+	switch {
+	case !errors.As(err, &e):
+	case e.Code == program.CodeNoSource:
+		e.Hint = "build the release directory again at " + dir + " and run " + FirstInstall(c, dir) + "; or " + GetRelease(c)
+	case e.Code == program.CodeReleaseTooNew:
+		e.Hint = "run " + FirstInstall(c, dir)
 	}
-	e.Hint = "build the release directory again at " + dir + " and run " + FirstInstall(c, dir)
-	if dir != c.Places.Release {
-		e.Hint += ", or run the first install from the fixed one: " + FirstInstall(c, c.Places.Release)
-	}
-	return e
+	return err
+}
+
+// GetRelease is the way to a release for a machine that has none: README's
+// steps, which download one into a directory of its own and start its
+// installer there.
+func GetRelease(c Config) string {
+	return "get a release as README says, " + program.Readme + ": its steps download one into a directory of its own and start its installer, " +
+		layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH) + ", with install --from that directory"
 }
 
 // FirstInstall is the command that installs from the release directory

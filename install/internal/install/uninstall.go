@@ -42,7 +42,7 @@ var uninstallOrder = []receipt.Role{receipt.RoleManifest, receipt.RoleRoot, rece
 // release directory; one that is gone is said so, since installing again
 // then needs it built again.
 func Uninstall(c Config) (r UninstallResult, err error) {
-	source := c.Places.Release // until the record names one
+	source := "" // until the record names one
 	defer func() { err = reachable(c, source, err) }()
 	l, err := acquire(c)
 	if err != nil {
@@ -83,15 +83,19 @@ func Uninstall(c Config) (r UninstallResult, err error) {
 	return r, nil
 }
 
-// restore says whether the release directory dir is there and how to
-// install from it again.
+// restore says whether the release directory dir ("" when the record
+// named none) is there and how to install from it again: from dir, or
+// else from a release got as README says.
 func restore(c Config, dir string) (present bool, how string) {
+	if dir == "" {
+		return false, GetRelease(c)
+	}
 	problem := releaseProblem(dir)
 	run := "run " + FirstInstall(c, dir)
 	if problem == "" {
 		return true, run
 	}
-	return false, "the release directory " + dir + " " + problem + ": build it again there (or make it readable), then " + run
+	return false, "the release directory " + dir + " " + problem + ": build it again there (or make it readable), then " + run + "; or " + GetRelease(c)
 }
 
 // releaseProblem is what keeps the release directory dir from being
@@ -113,21 +117,28 @@ func releaseProblem(dir string) string {
 // again, when the one the caller typed no longer works: the root forwarded
 // this uninstall, and the manifest is gone, so the root forwards it no
 // more. Each code keeps its own next step; only the command changes — the
-// installer in the release directory dir, or else the installed one while
-// it is still there.
+// installer in the release directory dir ("" while the record names none),
+// or else the installed one while it is still there, or else the
+// installer of a release got as README says.
 func reachable(c Config, dir string, err error) error {
 	var e *program.Error
 	if !c.Forwarded || exists(c.Places.Manifest) || !errors.As(err, &e) {
 		return err
 	}
-	release := Quote(filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))) + " uninstall"
-	switch problem := releaseProblem(dir); {
+	name := layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH)
+	problem := "is not named by the install record"
+	if dir != "" {
+		problem = releaseProblem(dir)
+	}
+	switch {
 	case problem == "":
-		e.Again = release
+		e.Again = Quote(filepath.Join(dir, name)) + " uninstall"
 	case exists(c.Places.Installer):
 		e.Again = Quote(c.Places.Installer) + " uninstall"
+	case dir != "":
+		e.Again = Quote(filepath.Join(dir, name)) + " uninstall once the release directory, which " + problem + ", is built again"
 	default:
-		e.Again = release + " once the release directory, which " + problem + ", is built again"
+		e.Again = name + " uninstall in a release downloaded as README says, " + program.Readme
 	}
 	return e
 }

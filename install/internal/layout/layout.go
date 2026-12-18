@@ -22,7 +22,6 @@ type Spelling struct {
 	Installer []string // below basedir.Data: the installer program
 	Receipt   []string // below basedir.Data: the install record
 	Lock      []string // below basedir.Cache: the side lock file
-	Release   []string // below basedir.Cache: the fixed release directory
 }
 
 // Unix is the spelling on macOS and Linux.
@@ -32,7 +31,6 @@ func Unix() Spelling {
 		Installer: []string{"mingos", "programs", "mingos-install"},
 		Receipt:   []string{"mingos", "install", "receipt.json"},
 		Lock:      []string{"mingos", "install.lock"},
-		Release:   format.FixedDir(),
 	}
 }
 
@@ -44,7 +42,6 @@ func Windows() Spelling {
 		Installer: []string{"mingos", "programs", "mingos-install.exe"},
 		Receipt:   []string{"mingos", "install", "receipt.json"},
 		Lock:      []string{"mingos", "install.lock"},
-		Release:   format.FixedDir(),
 	}
 }
 
@@ -81,7 +78,6 @@ type Places struct {
 	Manifest  string // its manifest in the root's components directory
 	Receipt   string // the install record
 	Lock      string // the side lock file
-	Release   string // the fixed release directory a first install names
 	Bases     Bases
 }
 
@@ -122,7 +118,6 @@ func Resolve(env basedir.Env) (Places, error) {
 		Manifest:  filepath.Join(components.Path, Component+".json"),
 		Receipt:   below(data, sp.Receipt),
 		Lock:      below(cache, sp.Lock),
-		Release:   below(cache, sp.Release),
 		Bases:     Bases{Programs: programs, Data: data, Cache: cache},
 	}, nil
 }

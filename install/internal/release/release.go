@@ -1,13 +1,15 @@
 // Package release takes the two programs out of a release directory and
-// judges them without running them: complete (SHA256SUMS vouches for each)
-// and as expected (each one's build information names the right main
-// package, this platform, a commit, a clean tree, and both the same
-// commit). It only reads.
+// judges them without running them: of a format this installer reads
+// (FORMAT, read before anything else), complete (SHA256SUMS vouches for
+// FORMAT and for each program) and as expected (each one's build
+// information names the right main package, this platform, a commit, a
+// clean tree, and both the same commit). It only reads.
 //
-// A release directory holds bare programs named <program>_<goos>_<goarch>
-// (.exe on Windows) and SHA256SUMS in the format of `shasum -a 256`. It may
-// hold builds for other platforms and other files besides; only this
-// platform's two programs and their lines count.
+// A release directory holds FORMAT, bare programs named
+// <program>_<goos>_<goarch> (.exe on Windows) and SHA256SUMS in the format
+// of `shasum -a 256` (install/contract). It may hold builds for other
+// platforms and other files besides; only FORMAT, this platform's two
+// programs and their lines count.
 package release
 
 import (
@@ -53,13 +55,22 @@ type Release struct {
 	Root, Installer File
 }
 
-// Take reads SHA256SUMS to its end and this platform's two programs, and
-// judges them. Failures come back as *program.Error: no_source when dir is
-// not a directory, release_damaged and release_unexpected as the package
-// documentation says, io_failed when a file cannot be read.
+// Take reads FORMAT, then SHA256SUMS to its end and this platform's two
+// programs, and judges them. Failures come back as *program.Error:
+// no_source when dir is not a directory, release_too_new when FORMAT names
+// a version newer than this installer reads (checked before anything
+// else of the release is read), release_damaged and release_unexpected as
+// the package documentation says, io_failed when a file cannot be read.
 func Take(dir string, want Want) (Release, error) {
+	format, err := readFormat(dir)
+	if err != nil {
+		return Release{}, err
+	}
 	sums, err := readSums(dir)
 	if err != nil {
+		return Release{}, err
+	}
+	if _, err := vouched(dir, sums, contract.FormatName, format); err != nil {
 		return Release{}, err
 	}
 	r := Release{Dir: dir}
@@ -85,13 +96,32 @@ func Take(dir string, want Want) (Release, error) {
 	return r, nil
 }
 
+// readFormat reads FORMAT and holds its version to the one this installer
+// reads; it returns FORMAT's bytes, which SHA256SUMS must vouch for.
+func readFormat(dir string) ([]byte, error) {
+	p := filepath.Join(dir, contract.FormatName)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, unread(dir, p, contract.FormatName, err)
+	}
+	v, err := contract.ParseFormat(data)
+	switch {
+	case err != nil:
+		return nil, damaged(dir, "%v", err)
+	case v > contract.FormatVersion:
+		return nil, program.Fail(program.CodeReleaseTooNew, map[string]any{"source": dir, "format": v, "supported": contract.FormatVersion},
+			"the release's %s says it needs a reader of version %d; this installer reads version %d", contract.FormatName, v, contract.FormatVersion)
+	}
+	return data, nil
+}
+
 // readSums reads SHA256SUMS in the release format's way (contract.ParseSums):
 // every line must have its form.
 func readSums(dir string) (map[string]string, error) {
 	p := filepath.Join(dir, SumsName)
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil, sumsUnread(dir, p, err)
+		return nil, unread(dir, p, SumsName, err)
 	}
 	sums, err := contract.ParseSums(data)
 	if err != nil {
@@ -100,9 +130,25 @@ func readSums(dir string) (map[string]string, error) {
 	return sums, nil
 }
 
-// sumsUnread explains why SHA256SUMS could not be read: the directory is
-// not there, or it is there without SHA256SUMS, or reading failed.
-func sumsUnread(dir, p string, err error) error {
+// vouched holds data, the content of the release's file name, to its line
+// of SHA256SUMS, and returns its fingerprint (lower-case hex).
+func vouched(dir string, sums map[string]string, name string, data []byte) (string, error) {
+	line, listed := sums[name]
+	if !listed {
+		return "", damaged(dir, "%s has no line for %s", SumsName, name)
+	}
+	h := sha256.Sum256(data)
+	sum := hex.EncodeToString(h[:])
+	if sum != line {
+		return "", damaged(dir, "%s has the SHA-256 %s; %s says %s", name, sum, SumsName, line)
+	}
+	return sum, nil
+}
+
+// unread explains why the release's file name, at p, could not be read:
+// the directory is not there, or it is there without the file, or reading
+// failed.
+func unread(dir, p, name string, err error) error {
 	info, serr := os.Stat(dir)
 	switch {
 	case errors.Is(serr, fs.ErrNotExist):
@@ -112,7 +158,7 @@ func sumsUnread(dir, p string, err error) error {
 	case !info.IsDir():
 		return program.Fail(program.CodeNoSource, map[string]string{"source": dir}, "the release directory %s is not a directory", dir)
 	case errors.Is(err, fs.ErrNotExist):
-		return damaged(dir, "the release directory has no %s", SumsName)
+		return damaged(dir, "the release directory has no %s", name)
 	}
 	return program.IOFailed("reading", p, err)
 }
@@ -124,7 +170,7 @@ func take(dir string, want Want, prog Program, sums map[string]string) (File, er
 	name := contract.FileName(prog.Name, want.GOOS, want.GOARCH)
 	p := filepath.Join(dir, name)
 	data, err := os.ReadFile(p)
-	line, listed := sums[name]
+	_, listed := sums[name]
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !listed:
 		return File{}, unexpected(dir, "the release holds no %s for %s/%s (%s)", prog.Name, want.GOOS, want.GOARCH, name)
@@ -132,15 +178,12 @@ func take(dir string, want Want, prog Program, sums map[string]string) (File, er
 		return File{}, damaged(dir, "%s lists %s, which is not there", SumsName, name)
 	case err != nil:
 		return File{}, program.IOFailed("reading", p, err)
-	case !listed:
-		return File{}, damaged(dir, "%s has no line for %s", SumsName, name)
 	}
-	h := sha256.Sum256(data)
-	f := File{Name: name, Data: data, SHA256: hex.EncodeToString(h[:])}
-	if f.SHA256 != line {
-		return File{}, damaged(dir, "%s has the SHA-256 %s; %s says %s", name, f.SHA256, SumsName, line)
+	sum, err := vouched(dir, sums, name, data)
+	if err != nil {
+		return File{}, err
 	}
-	return f, nil
+	return File{Name: name, Data: data, SHA256: sum}, nil
 }
 
 // judgeBuild reads the build information f carries, without running it,

@@ -51,6 +51,7 @@ const (
 	CodeUsage             Code = "usage"
 	CodeBaseDirUnknown    Code = "base_dir_unknown"
 	CodeNoSource          Code = "no_source"
+	CodeReleaseTooNew     Code = "release_too_new"
 	CodeReleaseDamaged    Code = "release_damaged"
 	CodeReleaseUnexpected Code = "release_unexpected"
 	CodeReleaseWontStart  Code = "release_wont_start"
@@ -89,8 +90,10 @@ var codeTable = []row{
 	{CodeBaseDirUnknown, "a base directory cannot be found: " + basedir.VarHome + " is unset or not an absolute path (" + basedir.VarLocalAppData + " on Windows); nothing was written",
 		"set " + basedir.VarHome + " to an absolute path (" + basedir.VarLocalAppData + " on Windows)", true},
 	{CodeNoSource, "no release directory to install from: --from was not given and the install record names none, or the one given or recorded is not a directory; nothing was written but the lock",
-		"run the first install from a release directory with that release's own installer; the error's own hint names the command for this machine", false},
-	{CodeReleaseDamaged, "SHA256SUMS does not vouch for a program of this platform: a byte changed, its line missing, the file cut short, or SHA256SUMS itself missing or unreadable as shasum -a 256 output; nothing was written but the lock",
+		"get a release as README says, " + Readme + ", and install from it with its own installer; the error's own hint says how on this machine", false},
+	{CodeReleaseTooNew, "the release's FORMAT names a release format newer than this installer reads (details: format, the release's lowest reader version, and supported, this installer's); nothing else of the release was read, nothing was written but the lock",
+		"install that release with its own installer; the error's own hint names the command", false},
+	{CodeReleaseDamaged, "SHA256SUMS does not vouch for FORMAT or a program of this platform: a byte changed, its line missing, the file cut short, FORMAT missing or not one number, or SHA256SUMS itself missing or unreadable as shasum -a 256 output; nothing was written but the lock",
 		"build the release directory again", true},
 	{CodeReleaseUnexpected, "a program's build information is not what is expected — another main package, another platform, no commit, built from a modified tree, the two programs from different commits — or the release holds no program for this platform; nothing was written but the lock",
 		"build both programs for this platform from one committed, clean checkout with -buildvcs=true", true},
@@ -130,6 +133,10 @@ func (r row) hint(again string) string {
 	}
 	return r.fix + ", then run " + again
 }
+
+// Readme is where a machine with no release directory learns to get one:
+// the repository's README, whose steps download a release and install it.
+const Readme = "https://github.com/mingosx/mingos#readme"
 
 // CrashHint is the next step after a bug; the crash exit uses it as it is,
 // so a bug is reported the same way even when the table itself is wrong.
