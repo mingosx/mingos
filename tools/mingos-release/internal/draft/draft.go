@@ -8,8 +8,10 @@
 // the remote, carried by no public release; then every draft of the tag
 // is deleted, one draft is created on the full commit with the fixed page,
 // the files are uploaded, and the draft is read back: each file must be
-// there whole, its server fingerprint the one SHA256SUMS names. A run
-// stopped half way leaves a draft the next run deletes first.
+// there whole, its server fingerprint the one SHA256SUMS names, and its
+// title and notes the fixed page as written — what publish-draft requires
+// of it before making it public. A run stopped half way leaves a draft
+// the next run deletes first.
 package draft
 
 import (
@@ -66,6 +68,9 @@ func Make(ctx context.Context, gh github.GH, commit, tag, from string) (Result, 
 	diff := release.Differences(got.Assets, dir.Sums)
 	if !got.Draft || got.Tag != tag || got.Target != commit {
 		diff = append(diff, fmt.Sprintf("it reads back draft %v, tag %q, target %q; want a draft of %s on %s", got.Draft, got.Tag, got.Target, tag, commit))
+	}
+	if page := Page(tag, commit); got.Name != page.Title || got.Body != page.Notes || got.Prerelease {
+		diff = append(diff, "its title or notes do not read back as the fixed page byte for byte, or it is marked a prerelease: publish-draft would refuse it")
 	}
 	if len(diff) > 0 {
 		return Result{}, failure.New(failure.DraftUnverified, map[string]any{"draft_id": d.ID, "url": got.URL, "differences": diff},

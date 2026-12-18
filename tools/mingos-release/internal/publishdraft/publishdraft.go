@@ -180,6 +180,9 @@ func taken(ctx context.Context, gh github.GH, req Request, rels []github.Release
 			return nil, err
 		}
 		diff = judge(p, sums, req.Commit, on, found)
+		if !found {
+			diff = append(diff, fmt.Sprintf("the remote has no tag %s for the public release", r.Tag))
+		}
 		if p.ID != r.ID {
 			diff = append(diff, fmt.Sprintf("the public release of %s is %d, not %d", r.Tag, p.ID, r.ID))
 		}
@@ -204,13 +207,16 @@ func taken(ctx context.Context, gh github.GH, req Request, rels []github.Release
 // public: immutable, its tag on the commit, its files exactly the
 // release's, each the one sums names (no longer a draft is the caller's).
 // The one judgement for a release this run made public and for one found
-// public already. The tag as read: on, found.
+// public already. The tag as read: on, found — a tag that is not there is
+// not judged here: right after the call that made the release public it
+// proves nothing yet (publish reports it indeterminate), on a release
+// found public it is a tag missing (taken refuses it).
 func judge(r github.Release, sums release.Sums, commit, on string, found bool) []string {
 	diff := release.Differences(r.Assets, sums)
 	if !r.Immutable {
 		diff = append(diff, "immutable is false: the release can still be changed")
 	}
-	if !found || on != commit {
+	if found && on != commit {
 		diff = append(diff, fmt.Sprintf("the remote's tag %s names %q, not %s", r.Tag, on, commit))
 	}
 	return diff
@@ -370,9 +376,11 @@ func workflowsSame(ctx context.Context, gh github.GH, commit string) error {
 }
 
 // publish makes draft d public with one call and judges the outcome by
-// the release read back: still a draft is publish_incomplete; not readable
-// (the release or its tag) is publish_indeterminate; public and as judge
-// requires is published; public and otherwise published_mismatch. Its
+// the release read back: still a draft is publish_incomplete; public and
+// otherwise than judge requires is published_mismatch; not readable, or
+// public as judge requires but its tag not readable or not there yet, is
+// publish_indeterminate (a rerun reads it again); public, as judge
+// requires, its tag on the commit, is published. Its
 // title, notes, prerelease mark and whether it is the latest are read and
 // reported, not judged: they stay editable on the published release.
 // Nothing more is written after the call.
@@ -384,7 +392,7 @@ func publish(ctx context.Context, gh github.GH, req Request, d github.Release, s
 	}
 	got, err := gh.Release(ctx, d.ID)
 	if err != nil {
-		details["read_back"] = err.Error()
+		details["read_back"], details["unread"] = err.Error(), "release"
 		return Result{}, failure.New(failure.PublishIndeterminate, details,
 			"the call making release %d public was made, and the release could not be read back: whether it is public is not known", d.ID)
 	}
@@ -393,7 +401,7 @@ func publish(ctx context.Context, gh github.GH, req Request, d github.Release, s
 	}
 	on, found, err := gh.TagCommit(ctx, got.Tag)
 	if err != nil {
-		details["read_back"] = err.Error()
+		details["url"], details["read_back"], details["unread"] = got.URL, err.Error(), "tag"
 		return Result{}, failure.New(failure.PublishIndeterminate, details,
 			"release %d reads back public, and its tag %s could not be read: whether it is on the commit is not known", d.ID, got.Tag)
 	}
@@ -401,6 +409,11 @@ func publish(ctx context.Context, gh github.GH, req Request, d github.Release, s
 		details["url"], details["differences"] = got.URL, diff
 		return Result{}, failure.New(failure.PublishedMismatch, details,
 			"read back after the call making it public, %s is public and differs: %s", got, strings.Join(diff, "; "))
+	}
+	if !found {
+		details["url"], details["unread"] = got.URL, "tag"
+		return Result{}, failure.New(failure.PublishIndeterminate, details,
+			"release %d reads back public and as published, and the remote has no tag %s yet: whether GitHub has made it on the commit is not known", d.ID, got.Tag)
 	}
 	return resultOf(req, Published, got, latestOf(ctx, gh)), nil
 }
