@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -779,8 +780,9 @@ func TestReadmeMakesNoClaimAboutWhichSystemsWereRun(t *testing.T) {
 // rewritten now but the download prefix, as for the other README runs);
 // intent 测什么「⑦Windows 那台照 README 里 Windows 那一段原文装成」, 不许弄坏「macOS、
 // Linux、Windows 的冒烟任何一台红，都不摆给他」. PowerShell does not stop on a
-// program's non-zero exit, and a script run with pwsh -File (as the Windows
-// smoke runs README's block) ends by its own last statement — so whether a
+// program's non-zero exit, and a script run with -File (pwsh here; the
+// Windows smoke runs README's block with Windows PowerShell 5.1,
+// powershell.exe — [裁] 18:12 ⑤) ends by its own last statement — so whether a
 // failed install reads as a failure is a property of README's text, judged
 // here by running it.
 // Oracle: README's Windows block, its download prefix pointed at a local
@@ -935,4 +937,93 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Intent [裁] 2026-12-18 18:12 ⑤「README 的 Windows 那一段要在 Windows PowerShell 5.1 上照样
+// 成立（客户的桌面 Windows 一定有的是 5.1，7 要另装），失败用 `throw`、不用 `exit`（`exit` 会关
+// 掉他粘贴进去的那扇窗）」. No Windows PowerShell 5.1 runs here, so what can be
+// judged here is the block's text: it ends no path with exit; it uses none
+// of the constructs PowerShell 7 added (each listed below, from the
+// PowerShell 7 release notes: the pipeline chain operators && and ||, ??,
+// ?. and the ternary's ? :, ForEach-Object -Parallel,
+// $PSNativeCommandUseErrorActionPreference, Invoke-WebRequest's
+// -SkipCertificateCheck, -NoProxy, -Resume, -MaximumRetryCount and
+// -RetryIntervalSec, ConvertFrom-Json -AsHashtable, Test-Json); every
+// Invoke-WebRequest says -UseBasicParsing (5.1 without it needs Internet
+// Explorer's engine, which a fresh desktop may not have set up); and the
+// progress bar is off before the first download ($ProgressPreference =
+// 'SilentlyContinue': 5.1 redraws it per chunk and the downloads of the
+// programs slow down many times over — the tester's choice the [裁] left
+// to the tree). The list is not every difference between the two: whether
+// the block runs on 5.1 is judged by the Windows smoke of release.yml,
+// which runs README's text with Windows PowerShell (powershell.exe; see
+// TestSmokeRunsReadmesWindowsBlockWithWindowsPowerShell).
+// Oracle: the judge (r24WindowsPS51Problems) refuses hand-written blocks,
+// each breaking one rule, and accepts a right one; then README's own
+// Windows block has no problem.
+func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) {
+	good := "& {\n  $ErrorActionPreference = 'Stop'\n  $ProgressPreference = 'SilentlyContinue'\n" +
+		"  Invoke-WebRequest -UseBasicParsing -Uri https://example.invalid/a -OutFile a\n" +
+		"  .\\x.exe install --from \"$PWD\"\n  if ($LASTEXITCODE -ne 0) { throw \"the installer exited $LASTEXITCODE\" }\n}\n"
+	if p := r24WindowsPS51Problems(good); len(p) != 0 {
+		t.Fatalf("the judge refuses the right sample: %q", p)
+	}
+	for _, row := range []struct{ name, block, want string }{
+		{"exit on failure", strings.Replace(good, `throw "the installer exited $LASTEXITCODE"`, "exit $LASTEXITCODE", 1), "exit"},
+		{"a pipeline chain operator", strings.Replace(good, "  .\\x.exe install --from \"$PWD\"\n", "  .\\x.exe install --from \"$PWD\" || throw 'x'\n", 1), "||"},
+		{"&& between commands", strings.Replace(good, "-OutFile a\n", "-OutFile a && echo ok\n", 1), "&&"},
+		{"no -UseBasicParsing", strings.Replace(good, "-UseBasicParsing ", "", 1), "-UseBasicParsing"},
+		{"the progress bar left on", strings.Replace(good, "  $ProgressPreference = 'SilentlyContinue'\n", "", 1), "ProgressPreference"},
+		{"the progress bar turned off after the first download", strings.Replace(strings.Replace(good, "  $ProgressPreference = 'SilentlyContinue'\n", "", 1), "-OutFile a\n", "-OutFile a\n  $ProgressPreference = 'SilentlyContinue'\n", 1), "ProgressPreference"},
+		{"a 7-only parameter", strings.Replace(good, "-UseBasicParsing ", "-UseBasicParsing -MaximumRetryCount 3 ", 1), "-MaximumRetryCount"},
+		{"??", strings.Replace(good, "-OutFile a\n", "-OutFile ($x ?? 'a')\n", 1), "??"},
+	} {
+		p := r24WindowsPS51Problems(row.block)
+		if !slices.ContainsFunc(p, func(s string) bool { return strings.Contains(s, row.want) }) {
+			t.Errorf("the judge on %s says %q; want a problem naming %q", row.name, p, row.want)
+		}
+	}
+	var block string
+	for _, f := range bdFences(bdReadme(t)) {
+		if strings.Contains(f.text, releasesURL+"latest/download/mingos_windows_amd64.exe") {
+			block = f.text
+		}
+	}
+	if block == "" {
+		t.Fatal("README has no block downloading mingos_windows_amd64.exe")
+	}
+	for _, p := range r24WindowsPS51Problems(block) {
+		t.Errorf("README's Windows block: %s", p)
+	}
+}
+
+// r24WindowsPS51Problems judges a PowerShell block against the rules of
+// TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow; quoted text
+// (single or double quotes) is not code and is left out of the search.
+func r24WindowsPS51Problems(block string) []string {
+	code := regexp.MustCompile(`'[^']*'|"(?:[^"\x60]|\x60.)*"`).ReplaceAllString(block, `""`)
+	var p []string
+	if regexp.MustCompile(`(?i)(^|[\s;{(])exit(\s|;|$|\))`).MatchString(code) {
+		p = append(p, "it ends with exit, which closes the window he pasted it into: fail with throw")
+	}
+	for _, c := range []string{"&&", "||", "??", "?.", "-Parallel", "PSNativeCommandUseErrorActionPreference", "-SkipCertificateCheck", "-NoProxy", "-Resume", "-MaximumRetryCount", "-RetryIntervalSec", "-AsHashtable", "Test-Json"} {
+		if strings.Contains(code, c) {
+			p = append(p, "it uses "+c+", which Windows PowerShell 5.1 does not have")
+		}
+	}
+	if regexp.MustCompile(`\s\?\s[^:]*\s:\s`).MatchString(code) {
+		p = append(p, "it uses the ternary ? :, which Windows PowerShell 5.1 does not have")
+	}
+	calls := regexp.MustCompile(`(?i)Invoke-WebRequest[^\n]*`).FindAllString(code, -1)
+	for _, c := range calls {
+		if !strings.Contains(strings.ToLower(c), "-usebasicparsing") {
+			p = append(p, "an Invoke-WebRequest without -UseBasicParsing: "+c)
+		}
+	}
+	first := strings.Index(strings.ToLower(code), "invoke-webrequest")
+	off := regexp.MustCompile(`\$ProgressPreference\s*=\s*""`).FindStringIndex(code) // the quoted 'SilentlyContinue' is blanked above
+	if first >= 0 && (off == nil || off[0] > first || !strings.Contains(block, "$ProgressPreference = 'SilentlyContinue'")) {
+		p = append(p, "$ProgressPreference is not set to 'SilentlyContinue' before the first download")
+	}
+	return p
 }
