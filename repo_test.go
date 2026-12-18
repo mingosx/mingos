@@ -211,10 +211,44 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 	}
 }
 
-// rwDocsMarkerLiterals lists the string literals of the Go source src that
-// are the list's marker, " !docs" (or "!docs"), alone — what a parse of the
-// list's format must spell to cut it off a word. Text describing the format
-// (a help sentence naming the marker) and comments do not count.
+// rwMarker is the list's marker, built at run time so that this file's own
+// detector does not spell it.
+var rwMarker = strings.Join([]string{"!", "docs"}, "")
+
+// rwFoldString is the value of a string expression made of literals only —
+// a literal, or literals joined by + (" !"+"docs" spells the marker as well
+// as " !docs" does); ok is false for anything else.
+func rwFoldString(e ast.Expr) (string, bool) {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		if x.Kind != token.STRING {
+			return "", false
+		}
+		v, err := strconv.Unquote(x.Value)
+		return v, err == nil
+	case *ast.ParenExpr:
+		return rwFoldString(x.X)
+	case *ast.BinaryExpr:
+		if x.Op != token.ADD {
+			return "", false
+		}
+		l, ok := rwFoldString(x.X)
+		if !ok {
+			return "", false
+		}
+		r, ok := rwFoldString(x.Y)
+		return l + r, ok
+	}
+	return "", false
+}
+
+// rwDocsMarkerLiterals lists the string expressions of the Go source src
+// that are the list's marker, " !docs" (or "!docs"), alone — what a parse of
+// the list's format must spell to cut it off a word — written as one
+// literal or as literals joined by +. Text describing the format (a help
+// sentence naming the marker), a sample list holding it after a word, and
+// comments do not count. Marker text built at run time from pieces
+// (strings.Join, a byte slice) is out of its reach.
 func rwDocsMarkerLiterals(name string, src []byte) ([]string, error) {
 	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
 	if err != nil {
@@ -222,49 +256,99 @@ func rwDocsMarkerLiterals(name string, src []byte) ([]string, error) {
 	}
 	var found []string
 	ast.Inspect(f, func(n ast.Node) bool {
-		if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-			if v, err := strconv.Unquote(lit.Value); err == nil && strings.TrimSpace(v) == "!docs" {
-				found = append(found, lit.Value)
+		e, ok := n.(ast.Expr)
+		if !ok {
+			return true
+		}
+		switch e.(type) {
+		case *ast.BasicLit, *ast.BinaryExpr:
+		default:
+			return true
+		}
+		if v, ok := rwFoldString(e); ok {
+			if strings.TrimSpace(v) == rwMarker {
+				found = append(found, strconv.Quote(v))
 			}
+			return false // the parts of a folded string are not counted again
 		}
 		return true
 	})
 	return found, nil
 }
 
+// rwImports lists the import paths of the Go source src.
+func rwImports(name string, src []byte) ([]string, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, im := range f.Imports {
+		p, _ := strconv.Unquote(im.Path.Value)
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// rwWordsPackage is the one parse of the list.
+const rwWordsPackage = "github.com/mingosx/mingos/shared/words"
+
 // Intent 2026-12-18 ②「私有词表两处解析收成一处」; 测什么「同一份词表样本，测试侧与工具侧读出
 // 相同，代码里只剩一处解析」: with one parse, the repository's scan and the
-// release tool read any list alike. Oracle: the marker " !docs" that every
-// parse of the format must spell — in the non-test Go files of the module
-// (test samples and stand-ins under testdata/ may hold lists), a literal
-// that is the marker alone lies in shared/words/ only. First the finder on
-// sources written by hand: the marker's literal is found, a comment or a
-// sentence describing the format is not.
+// release tool read any list alike. The two sides (review r1 M6): the test
+// side is this package's scan (repo_test.go), the tool side the release
+// tool. Oracle, three facts: (1) the marker " !docs" that every parse of the
+// format must spell — in every Go file of the module, test files included,
+// outside shared/words/ and testdata/, no string expression is the marker
+// alone; (2) repo_test.go imports shared/words; (3) a non-test Go file of
+// tools/mingos-release imports shared/words. First the finders on sources
+// written by hand: the marker as a constant, as an argument of a suffix cut
+// in a test file, as two literals joined by +, is found; a comment, a help
+// sentence, a sample list holding it after a word, are not; the imports of
+// a file are read as written.
 func TestTheWordListFormatIsParsedInOnePlace(t *testing.T) {
-	if got, err := rwDocsMarkerLiterals("a.go", []byte("package a\n\nconst m = \" !docs\"\n")); err != nil || len(got) != 1 {
-		t.Fatalf("control: a literal holding the marker gave %q, %v; want it found", got, err)
+	marker := " " + rwMarker
+	for name, src := range map[string]string{
+		"a constant":                           "package a\n\nconst m = " + strconv.Quote(marker) + "\n",
+		"a suffix cut in a test file":          "package a\n\nimport \"strings\"\n\nfunc parse(line string) (string, bool) { return strings.CutSuffix(line, " + strconv.Quote(marker) + ") }\n",
+		"two literals joined by +":             "package a\n\nconst m = \" !\" + \"docs\"\n",
+		"the marker without its leading space": "package a\n\nvar m = []byte(" + strconv.Quote(rwMarker) + ")\n",
+	} {
+		if got, err := rwDocsMarkerLiterals("x_test.go", []byte(src)); err != nil || len(got) != 1 {
+			t.Errorf("control (%s): %q gave %q, %v; want the marker found once", name, src, got, err)
+		}
 	}
-	if got, err := rwDocsMarkerLiterals("b.go", []byte("package b\n\n// a word, then \" !docs\"\nconst m = 1\n")); err != nil || len(got) != 0 {
-		t.Fatalf("control: a comment naming the marker gave %q, %v; want nothing", got, err)
+	for name, src := range map[string]string{
+		"a comment naming it":        "package b\n\n// a word, then " + strconv.Quote(marker) + "\nconst m = 1\n",
+		"a help sentence naming it":  "package c\n\nconst help = " + strconv.Quote("one word per line, "+strconv.Quote(marker)+" after a word") + "\n",
+		"a sample list holding it":   "package d\n\nconst list = " + strconv.Quote("zorblax\nquuxfrob"+marker+"\n") + "\n",
+		"a string joined with other": "package e\n\nconst m = \"word \" + \"!docs\" + \" more\"\n",
+	} {
+		if got, err := rwDocsMarkerLiterals("y.go", []byte(src)); err != nil || len(got) != 0 {
+			t.Errorf("control (%s): %q gave %q, %v; want nothing", name, src, got, err)
+		}
 	}
-	if got, err := rwDocsMarkerLiterals("c.go", []byte("package c\n\nconst help = \"one word per line, \\\" !docs\\\" after a word\"\n")); err != nil || len(got) != 0 {
-		t.Fatalf("control: a help sentence naming the marker gave %q, %v; want nothing", got, err)
+	if got, err := rwImports("z.go", []byte("package z\n\nimport (\n\t\"strings\"\n\twl \""+rwWordsPackage+"\"\n)\n")); err != nil || !slices.Equal(got, []string{"strings", rwWordsPackage}) {
+		t.Errorf("control: rwImports gave %q, %v; want strings and %s", got, err, rwWordsPackage)
 	}
 
 	root := repoRoot(t)
 	var holders []string
-	files := 0
+	files, toolImports := 0, false
+	var repoTestImports []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+			if p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || rel == "shared/words") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+		if !strings.HasSuffix(p, ".go") {
 			return nil
 		}
 		files++
@@ -276,20 +360,38 @@ func TestTheWordListFormatIsParsedInOnePlace(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(root, p)
-		if len(found) > 0 && filepath.ToSlash(filepath.Dir(rel)) != "shared/words" {
-			holders = append(holders, filepath.ToSlash(rel))
+		if len(found) > 0 {
+			holders = append(holders, rel)
+		}
+		imports, err := rwImports(p, src)
+		if err != nil {
+			return err
+		}
+		switch {
+		case rel == "repo_test.go":
+			repoTestImports = imports
+		case strings.HasPrefix(rel, "tools/mingos-release/") && !strings.HasSuffix(rel, "_test.go") && slices.Contains(imports, rwWordsPackage):
+			toolImports = true
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files < 10 {
-		t.Fatalf("walked %d non-test Go files; expected the whole module", files)
+	if files < 20 {
+		t.Fatalf("walked %d Go files; expected the whole module", files)
+	}
+	if repoTestImports == nil {
+		t.Fatalf("repo_test.go was not among the files walked")
 	}
 	if len(holders) > 0 {
-		t.Errorf("the list's format is parsed outside shared/words: %v spell its marker \" !docs\"", holders)
+		t.Errorf("the list's format is parsed outside shared/words: %v spell its marker %q", holders, marker)
+	}
+	if !slices.Contains(repoTestImports, rwWordsPackage) {
+		t.Errorf("repo_test.go, the repository's scan, does not read the list through %s", rwWordsPackage)
+	}
+	if !toolImports {
+		t.Errorf("no non-test Go file of tools/mingos-release imports %s: the release tool reads the list some other way", rwWordsPackage)
 	}
 }
 
