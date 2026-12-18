@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -772,23 +771,26 @@ func TestReadmeMakesNoClaimAboutWhichSystemsWereRun(t *testing.T) {
 }
 
 // Review r1 (code) 中3, review r12 中1 (the word-check judged a spelling,
-// not the behaviour: it let `Write-Host $LASTEXITCODE` through and refused
-// `$?`, `||`, $PSNativeCommandUseErrorActionPreference); intent 测什么「⑦Windows
-// 那台照 README 里 Windows 那一段原文装成」, 不许弄坏「macOS、Linux、Windows 的冒烟任何一台红，
-// 都不摆给他」. PowerShell does not stop on a program's non-zero exit, and a
-// script run with pwsh -File (as the Windows smoke runs README's block)
-// ends by its own last statement — so whether a failed install reads as a
-// failure is a property of README's text, judged here by running it.
-// Oracle: README's Windows block, as written but for two substitutions —
-// the download prefix pointed at a local release page, and the installer's
-// own path (`.\mingos-install_windows_amd64.exe`) replaced by a stand-in
-// that records it ran and exits with a given code — run with
-// pwsh -NoProfile -NonInteractive -File and a home of its own: the stand-in
-// exiting 3 → pwsh exits non-zero; exiting 0 → pwsh exits 0 and the
-// stand-in ran (the control); FORMAT a byte off on the page → pwsh exits
-// non-zero and the stand-in never ran (the check before the installer).
-// pwsh is on every hosted runner and on this machine; without it the test
-// fails loudly, it does not skip.
+// not the behaviour), review r14 中1 (the second report on how this test
+// reaches the installer: rewriting README's own call to it, however
+// spelled, can repair a broken README — so nothing of the block is
+// rewritten now but the download prefix, as for the other README runs);
+// intent 测什么「⑦Windows 那台照 README 里 Windows 那一段原文装成」, 不许弄坏「macOS、
+// Linux、Windows 的冒烟任何一台红，都不摆给他」. PowerShell does not stop on a
+// program's non-zero exit, and a script run with pwsh -File (as the Windows
+// smoke runs README's block) ends by its own last statement — so whether a
+// failed install reads as a failure is a property of README's text, judged
+// here by running it.
+// Oracle: README's Windows block, its download prefix pointed at a local
+// release page whose "installer" is a shell script that records it ran and
+// exits with a given code (made executable here the one way a download
+// keeps: the file is put in the download directory, mode 0755, before the
+// block overwrites its content), run with pwsh -NoProfile -NonInteractive
+// -File, a home of its own and no way out but the local page: the script
+// exiting 3 → pwsh exits non-zero; exiting 0 → pwsh exits 0 and the script
+// ran (the control); FORMAT a byte off on the page → pwsh exits non-zero
+// and the script never ran (the check before the installer). Without pwsh
+// on PATH the test is skipped, which the entry lists as not processed.
 //
 //mingos:tier 2
 func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
@@ -807,32 +809,12 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 	if block == "" {
 		t.Fatal("README has no block downloading mingos_windows_amd64.exe")
 	}
-	// The installer's start, however README spells it — `.\x.exe`, `./x.exe`,
-	// quoted, after & (review r13 低1) — is the one thing replaced.
-	installer := regexp.MustCompile(`(?:&\s*)?(?:'|")?\.[\\/]mingos-install_windows_amd64\.exe(?:'|")?`)
-	if n := len(installer.FindAllStringIndex(block, -1)); n != 1 {
-		t.Fatalf("README's Windows block starts mingos-install_windows_amd64.exe %d times; want once", n)
-	}
-	files := map[string][]byte{
-		"mingos_windows_amd64.exe":         []byte("root stand-in\n"),
-		"mingos-install_windows_amd64.exe": []byte("installer stand-in\n"),
-		"FORMAT":                           []byte("1\n"),
-	}
-	sums := map[string]string{}
-	for n, b := range files {
-		sums[n] = sha(b)
-	}
-	var lines []string
-	for _, n := range names(sums) {
-		lines = append(lines, sums[n]+"  "+n)
-	}
-	files["SHA256SUMS"] = []byte(strings.Join(lines, "\n") + "\n")
 	for _, row := range []struct {
 		name      string
 		exit      int
 		spoil     bool // FORMAT a byte off on the page
 		wantOK    bool
-		wantStart bool // the stand-in installer ran
+		wantStart bool // the installer stand-in ran
 	}{
 		{"the installer exits 3: the block fails", 3, false, false, true},
 		{"control: the installer exits 0: the block succeeds", 0, false, true, true},
@@ -840,25 +822,32 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			dir := t.TempDir()
-			served := maps.Clone(files)
-			if row.spoil {
-				served["FORMAT"] = []byte("2\n")
-			}
-			srv := httptest.NewServer(&releasePage{files: served, tag: "v0.1.0"})
-			defer srv.Close()
 			marker := filepath.Join(dir, "installer-ran")
-			stand := filepath.Join(dir, "installer.sh")
-			if err := os.WriteFile(stand, []byte(fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" > %q\nexit %d\n", marker, row.exit)), 0o755); err != nil {
-				t.Fatal(err)
+			files := map[string][]byte{
+				"mingos_windows_amd64.exe":         []byte("root stand-in\n"),
+				"mingos-install_windows_amd64.exe": []byte(fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" > %q\nexit %d\n", marker, row.exit)),
+				"FORMAT":                           []byte("1\n"),
 			}
-			text := strings.ReplaceAll(block, releasesURL, srv.URL+"/")
-			text = installer.ReplaceAllLiteralString(text, "& '"+stand+"'")
-			script := filepath.Join(dir, "windows.ps1")
-			if err := os.WriteFile(script, []byte(text), 0o644); err != nil {
-				t.Fatal(err)
+			var lines []string
+			for _, n := range names(files) {
+				lines = append(lines, sha(files[n])+"  "+n)
 			}
+			files["SHA256SUMS"] = []byte(strings.Join(lines, "\n") + "\n")
+			if row.spoil {
+				files["FORMAT"] = []byte("2\n")
+			}
+			srv := httptest.NewServer(&releasePage{files: files, tag: "v0.1.0"})
+			defer srv.Close()
 			home := filepath.Join(dir, "home")
-			if err := os.MkdirAll(home, 0o755); err != nil {
+			download := filepath.Join(home, "mingos-download")
+			if err := os.MkdirAll(download, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(download, "mingos-install_windows_amd64.exe"), nil, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			script := filepath.Join(dir, "windows.ps1")
+			if err := os.WriteFile(script, []byte(strings.ReplaceAll(block, releasesURL, srv.URL+"/")), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -885,7 +874,7 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 				t.Errorf("pwsh -File on README's Windows block exited ok=%v; want ok=%v\n%s", ok, row.wantOK, out)
 			}
 			if _, err := os.Stat(marker); (err == nil) != row.wantStart {
-				t.Errorf("the stand-in installer ran: %v; want %v\n%s", err == nil, row.wantStart, out)
+				t.Errorf("the installer stand-in ran: %v; want %v\n%s", err == nil, row.wantStart, out)
 			}
 		})
 	}
