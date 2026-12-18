@@ -954,14 +954,21 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 // the constant 'SilentlyContinue' in either quote, any case) before the first
 // Invoke-WebRequest (or its alias iwr, curl, wget) — 5.1 redraws the bar
 // per chunk and the program downloads slow down many times over (the
-// tester's choice the [裁] left to the tree). Whether a block runs on 5.1
+// tester's choice the [裁] left to the tree); and TLS 1.2 switched on for the
+// session ([Net.ServicePointManager]::SecurityProtocol assigned a value
+// naming Tls12) before the first download — Windows PowerShell 5.1 runs on
+// .NET Framework, whose default protocols depend on registry settings a
+// fresh desktop may not have, and github.com accepts TLS 1.2 and later
+// only (review r5 of the code, 中1: the draft run's smoke downloads over
+// http from a local address, so no https download on 5.1 is seen before
+// the release is public). Whether a block runs on 5.1
 // at all — syntax and parameters PowerShell 7 added, -UseBasicParsing,
 // scope — is judged where 5.1 is: the Windows smoke runs README's text
 // with powershell.exe (TestSmokeRunsReadmesWindowsBlockWithWindowsPowerShell);
 // the first real run of release.yml reads it. Known limits of this judge:
-// an assignment in a child scope or through a scope prefix counts by text
-// order, not by evaluation; ('SilentlyContinue') in brackets or
-// Set-Variable is not read as an assignment (a false red, not a pass). Without pwsh the test
+// an assignment in a child scope counts by text order, not by evaluation;
+// one through a scope prefix ($global:), ('SilentlyContinue') in brackets
+// or Set-Variable is not read as setting it (a false red, not a pass). Without pwsh the test
 // is skipped: the entry lists it as not processed.
 // Oracle: the judge refuses hand-written blocks, each breaking one of the
 // two rules, and accepts right ones written several ways; then every
@@ -984,10 +991,10 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 	head := "& {\n  $ErrorActionPreference = 'Stop'\n"
 	tail := "  .\\x.exe install --from \"$PWD\"\n  if ($LASTEXITCODE -ne 0) { throw \"the installer exited $LASTEXITCODE\" }\n}\n"
 	dl := "  Invoke-WebRequest -UseBasicParsing -Uri https://example.invalid/a -OutFile a\n"
-	off := "  $ProgressPreference = 'SilentlyContinue'\n"
+	off := "  $ProgressPreference = 'SilentlyContinue'\n  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12\n"
 	for name, good := range map[string]string{
 		"plain":                     head + off + dl + tail,
-		"double quotes, no space":   head + "  $progresspreference=\"silentlycontinue\"\n" + dl + tail,
+		"double quotes, no space":   head + "  $progresspreference=\"silentlycontinue\"\n  [Net.ServicePointManager]::SecurityProtocol = 'Tls12'\n" + dl + tail,
 		"an alias, a continuation":  head + off + "  iwr `\n    -UseBasicParsing -Uri https://example.invalid/a -OutFile a\n" + tail,
 		"a comment naming exit":     head + off + dl + "  # don't exit here\n" + tail,
 		"the word exit in a string": head + off + dl + "  Write-Host 'exit codes are kept'\n" + tail,
@@ -1002,7 +1009,10 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 		{"[Environment]::Exit", head + off + dl + "  [Environment]::Exit(1)\n}\n", "Exit"},
 		{"[Environment]::'Exit', the member quoted", head + off + dl + "  [Environment]::'Exit'(1)\n}\n", "Exit"},
 		{"exit inside a string's subexpression", head + off + dl + "  \"$(exit 1)\"\n}\n", "exit"},
-		{"the progress bar left on", head + dl + tail, "ProgressPreference"},
+		{"the progress bar left on", head + "  [Net.ServicePointManager]::SecurityProtocol = 'Tls12'\n" + dl + tail, "ProgressPreference"},
+		{"TLS 1.2 not switched on", head + "  $ProgressPreference = 'SilentlyContinue'\n" + dl + tail, "Tls12"},
+		{"TLS 1.2 switched on only after the first download", head + "  $ProgressPreference = 'SilentlyContinue'\n" + dl + "  [Net.ServicePointManager]::SecurityProtocol = 'Tls12'\n" + tail, "Tls12"},
+		{"the protocol set to TLS 1.1 alone", head + "  $ProgressPreference = 'SilentlyContinue'\n  [Net.ServicePointManager]::SecurityProtocol = 'Tls11'\n" + dl + tail, "Tls12"},
 		{"the progress bar off only after the first download", head + dl + off + tail, "ProgressPreference"},
 		{"the progress bar set to Continue", head + "  $ProgressPreference = 'Continue'\n" + dl + tail, "ProgressPreference"},
 		{"the progress bar off only in a comment", head + "  # it's off below\n  # $ProgressPreference = 'SilentlyContinue'\n" + dl + tail, "ProgressPreference"},
@@ -1015,9 +1025,9 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 	}
 	// A fence labelled with attributes after the language is one of them
 	// (review r26 中1), and so is each label spelling; another language's is not.
-	sample := "```powershell title=\"install\"\nA\n```\n```PS1\nB\n```\n```sh\nC\n```\n"
-	if got := r26PSBlocks(sample); !slices.Equal(got, []string{"A\n", "B\n"}) {
-		t.Errorf("r26PSBlocks(sample) = %q; want the powershell and PS1 blocks", got)
+	sample := "```powershell title=\"install\"\nA\n```\n```PS1\nB\n```\n```pwsh\ttitle=x\nD\n```\n```sh\nC\n```\n"
+	if got := r26PSBlocks(sample); !slices.Equal(got, []string{"A\n", "B\n", "D\n"}) {
+		t.Errorf("r26PSBlocks(sample) = %q; want the powershell, PS1 and tab-labelled pwsh blocks", got)
 	}
 	n := 0
 	for _, b := range r26PSBlocks(bdReadme(t)) {
@@ -1049,7 +1059,10 @@ $assigns = @($all | Where-Object { $_.GetType().Name -eq 'AssignmentStatementAst
   if ($r.GetType().Name -eq 'CommandExpressionAst' -and $r.Expression.GetType().Name -eq 'StringConstantExpressionAst') { $v = $r.Expression.Value }
   @{ name = $_.Left.VariablePath.UserPath; value = $v; offset = $_.Extent.StartOffset }
 })
-@{ errors = @($errs | ForEach-Object { $_.Message }); exits = $exits; envExit = $envExit; commands = $cmds; assigns = $assigns } | ConvertTo-Json -Depth 6 -Compress
+$members = @($all | Where-Object { $_.GetType().Name -eq 'AssignmentStatementAst' -and $_.Left.GetType().Name -eq 'MemberExpressionAst' -and $_.Left.Static } | ForEach-Object {
+  @{ target = "$($_.Left.Expression.TypeName.FullName)::$("$($_.Left.Member)".Trim([char]39, [char]34))"; value = $_.Right.Extent.Text; offset = $_.Extent.StartOffset }
+})
+@{ errors = @($errs | ForEach-Object { $_.Message }); exits = $exits; envExit = $envExit; commands = $cmds; assigns = $assigns; members = $members } | ConvertTo-Json -Depth 6 -Compress
 `
 
 // r24PS51Problems judges block (see the test above) by what pwsh's parser
@@ -1084,6 +1097,11 @@ func r24PS51Problems(pwsh, dir, block string) ([]string, error) {
 			Value  *string `json:"value"`
 			Offset int     `json:"offset"`
 		} `json:"assigns"`
+		Members []struct {
+			Target string `json:"target"`
+			Value  string `json:"value"`
+			Offset int    `json:"offset"`
+		} `json:"members"`
 	}
 	if err := json.Unmarshal(out, &r); err != nil {
 		return nil, fmt.Errorf("the parser's answer %q: %v", out, err)
@@ -1121,6 +1139,16 @@ func r24PS51Problems(pwsh, dir, block string) ([]string, error) {
 		if last == nil || !strings.EqualFold(*last, "SilentlyContinue") {
 			p = append(p, "$ProgressPreference is not 'SilentlyContinue' when the first download starts")
 		}
+		tls := false
+		for _, m := range r.Members {
+			t := strings.ToLower(m.Target)
+			if (t == "net.servicepointmanager::securityprotocol" || t == "system.net.servicepointmanager::securityprotocol") && m.Offset < first {
+				tls = strings.Contains(strings.ToLower(m.Value), "tls12")
+			}
+		}
+		if !tls {
+			p = append(p, "TLS 1.2 is not switched on ([Net.ServicePointManager]::SecurityProtocol naming Tls12) before the first download")
+		}
 	}
 	return p, nil
 }
@@ -1130,7 +1158,10 @@ func r24PS51Problems(pwsh, dir, block string) ([]string, error) {
 func r26PSBlocks(readme string) []string {
 	var out []string
 	for _, f := range bdFences(readme) {
-		label, _, _ := strings.Cut(strings.TrimSpace(f.info), " ")
+		label := ""
+		if w := strings.Fields(f.info); len(w) > 0 {
+			label = w[0] // attributes may follow after any space (reviews r26 中1, r27 低1)
+		}
 		switch strings.ToLower(label) {
 		case "powershell", "ps1", "pwsh", "ps":
 			out = append(out, f.text)
