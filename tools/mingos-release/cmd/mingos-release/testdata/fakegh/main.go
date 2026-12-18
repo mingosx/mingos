@@ -719,17 +719,6 @@ func publish(r *Release, latest bool) {
 	r.Published = now()
 	r.Immutable = st.ImmutableReleases
 	markLatest(r, latest)
-	if t := st.Faults.AfterPublishEdit; t != "" {
-		st.Faults.AfterPublishEdit = ""
-		r.Name = t
-		for _, o := range st.Releases { // another public release is made the latest
-			if o != r && !o.Draft && !o.Prerelease {
-				markLatest(o, true)
-				break
-			}
-		}
-		save()
-	}
 	if mode := st.Faults.LosePublishReply; mode != "" {
 		// The release is public; the reply is lost on the way back.
 		st.Faults.LosePublishReply = ""
@@ -855,6 +844,25 @@ func create(f flags) int {
 	save()
 	fmt.Fprintln(&stdout, htmlURL(r))
 	return 0
+}
+
+// afterPublishEdit fires the after_publish_edit fault once a call that made
+// r public has had its whole effect (make_latest included): GitHub applies
+// one update as a whole, so another hand's edit can only land after it
+// (review r20 中1).
+func afterPublishEdit(r *Release) {
+	t := st.Faults.AfterPublishEdit
+	if t == "" || r.Draft {
+		return
+	}
+	st.Faults.AfterPublishEdit = ""
+	r.Name = t
+	for _, o := range st.Releases { // another public release is made the latest
+		if o != r && !o.Draft && !o.Prerelease {
+			markLatest(o, true)
+			break
+		}
+	}
 }
 
 func markLatest(r *Release, latest bool) {
@@ -1052,6 +1060,7 @@ func edit(f flags) int {
 		}
 		markLatest(r, l)
 	}
+	afterPublishEdit(r)
 	save()
 	fmt.Fprintln(&stdout, htmlURL(r))
 	return 0
@@ -1713,8 +1722,10 @@ func apiUpdate(r *Release, params map[string]any) int {
 		}
 		markLatest(r, l == "true")
 	}
+	reply := restRelease(r) // the reply is of this update; the edit lands after it
+	afterPublishEdit(r)
 	save()
-	printBody(restRelease(r))
+	printBody(reply)
 	return 0
 }
 

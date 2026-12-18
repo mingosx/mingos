@@ -379,13 +379,13 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 			t.Errorf("control: the machine account's token on the same commit: exit %d, %s", code, out)
 		}
 		var onWF int64
-		for _, r := range w.gh().releasesFor("v0.0.8") {
+		for _, r := range w.gh().releasesFor("v0.0.71") {
 			onWF = r.ID
 		}
 		if out, code := actAPI(t, w, tok, R+"releases/"+actItoa(onWF), "-X", "PATCH", "-F", "draft=false", "-f", "tag_name=v0.0.8", "-f", "make_latest=true"); code == 0 || !strings.Contains(string(out), `"Not Found"`) {
 			t.Errorf("publishing with the run's token a draft whose target adds a workflow file: exit %d, %s; want 404", code, out)
 		}
-		for _, r := range w.gh().releasesFor("v0.0.8") {
+		for _, r := range w.gh().releasesFor("v0.0.71") {
 			if !r.Draft {
 				t.Errorf("the refused publish made v0.0.8 public")
 			}
@@ -488,9 +488,25 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 		if code != 0 || !strings.Contains(string(out), `"prerelease":true`) {
 			t.Errorf("marking the immutable release prerelease: exit %d, %s; want it done", code, out)
 		}
+		// Read the way the tool reads it (review r20 低): GET releases/latest.
+		if out, code := actAPI(t, w, tok, R+"releases/latest"); code == 0 && strings.Contains(string(out), `"id":`+actItoa(id)+`,`) {
+			t.Errorf("releases/latest still answers the prerelease %d: %s", id, out)
+		}
+		// Title and notes stay editable; the tag does not.
+		if out, code := actAPI(t, w, tok, R+"releases/"+actItoa(id), "-X", "PATCH", "-f", "name=renamed", "-f", "body=new notes"); code != 0 || !strings.Contains(string(out), `"name":"renamed"`) {
+			t.Errorf("renaming the immutable release: exit %d, %s; want it done", code, out)
+		}
+		if _, code := actAPI(t, w, tok, R+"releases/"+actItoa(id), "-X", "PATCH", "-f", "tag_name=v0.0.70"); code == 0 {
+			t.Errorf("retagging the immutable release went through; want 422")
+		}
+		// The same by gh release edit --prerelease (gh release edit has no -p).
+		w.presetRelease("v0.0.71", head, false, map[string][]byte{"b.txt": []byte("b")})
+		if out, code := actGH(w, tok, "release", "edit", "v0.0.71", "-R", repoName, "--prerelease"); code != 0 {
+			t.Errorf("gh release edit --prerelease: exit %d, %s", code, out)
+		}
 		for _, r := range w.gh().Releases {
-			if r.ID == id && r.Latest {
-				t.Errorf("release %d is a prerelease and still the latest", id)
+			if r.Tag == "v0.0.71" && (!r.Prerelease || r.Latest) {
+				t.Errorf("after gh release edit --prerelease, v0.0.71 prerelease %v latest %v; want true, false", r.Prerelease, r.Latest)
 			}
 		}
 	})

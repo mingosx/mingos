@@ -550,8 +550,19 @@ func TestPublishDraftJudgesPublishingByTheFourFactsAloneAndReportsTheRest(t *tes
 		})
 		n := len(w.calls())
 		again := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
-		if str(t, again.ok(t), "outcome") != "already_published" {
-			t.Errorf("outcome %s; want already_published", again.one(t)["outcome"])
+		obj := again.ok(t)
+		if str(t, obj, "outcome") != "already_published" {
+			t.Errorf("outcome %s; want already_published", obj["outcome"])
+		}
+		// What it reports is what it read back (review r20 低).
+		if got := str(t, obj, "title"); got != "v0.1.0 (renamed)" {
+			t.Errorf("the output's title %q; want the one read back", got)
+		}
+		if got := str(t, obj, "notes"); got != "notes changed after" {
+			t.Errorf("the output's notes %q; want the ones read back", got)
+		}
+		if got := string(obj["prerelease"]); got != "true" {
+			t.Errorf("the output's prerelease %s; want true, as read back", got)
 		}
 		if ws := writes(w.calls()[n:]); len(ws) != 0 {
 			t.Errorf("the second run wrote %v; want only reads", ws)
