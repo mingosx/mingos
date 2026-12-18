@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mingosx/mingos/tools/mingos-release/internal/github"
 )
 
 type ghAsset struct {
@@ -44,6 +46,8 @@ type ghRelease struct {
 	Published  string     `json:"published"`
 	Untagged   string     `json:"untagged"`
 	Assets     []*ghAsset `json:"assets"`
+	Author     string     `json:"author,omitempty"`
+	Immutable  bool       `json:"immutable,omitempty"`
 }
 
 type ghFaults struct {
@@ -68,15 +72,77 @@ type ghState struct {
 	Uploaded    int               `json:"uploaded"`
 	Releases    []*ghRelease      `json:"releases"`
 	Faults      ghFaults          `json:"faults"`
+	// The rest mirrors testdata/fakegh's State field for field: the harness
+	// reads the whole state and writes it back, so a field missing here
+	// would be dropped (see actions_test.go for what each one stands for).
+	RunTokenSHA       string            `json:"run_token_sha256,omitempty"`
+	ImmutableReleases bool              `json:"immutable_releases,omitempty"`
+	UsedImmutableTags []string          `json:"used_immutable_tags,omitempty"`
+	Runs              []*ghRun          `json:"workflow_runs,omitempty"`
+	CheckRuns         []*ghCheckRun     `json:"check_runs,omitempty"`
+	Statuses          []*ghCommitStatus `json:"statuses,omitempty"`
+}
+
+type ghRun struct {
+	ID           int64         `json:"id"`
+	Path         string        `json:"path"`
+	Name         string        `json:"name"`
+	DisplayTitle string        `json:"display_title"`
+	Event        string        `json:"event"`
+	HeadSHA      string        `json:"head_sha"`
+	HeadBranch   string        `json:"head_branch"`
+	Actor        string        `json:"actor"`
+	CheckSuiteID int64         `json:"check_suite_id"`
+	Created      string        `json:"created"`
+	Attempts     []*ghAttempt  `json:"attempts"`
+	Artifacts    []*ghArtifact `json:"artifacts,omitempty"`
+}
+
+type ghAttempt struct {
+	TriggeringActor string   `json:"triggering_actor"`
+	Status          string   `json:"status"`
+	Conclusion      string   `json:"conclusion"`
+	Jobs            []*ghJob `json:"jobs"`
+}
+
+type ghJob struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+type ghArtifact struct {
+	ID      int64             `json:"id"`
+	Name    string            `json:"name"`
+	Expired bool              `json:"expired"`
+	Files   map[string]string `json:"files"`
+}
+
+type ghCheckRun struct {
+	ID         int64  `json:"id"`
+	SHA        string `json:"sha"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	App        string `json:"app"`
+	SuiteID    int64  `json:"suite_id"`
+}
+
+type ghCommitStatus struct {
+	SHA     string `json:"sha"`
+	Context string `json:"context"`
+	State   string `json:"state"`
 }
 
 type ghCall struct {
-	Args    []string `json:"args"`
-	Op      string   `json:"op"`
-	Write   bool     `json:"write"`
-	TokenOK bool     `json:"token_ok"`
-	Account string   `json:"account,omitempty"`
-	Exit    int      `json:"exit"`
+	Args     []string `json:"args"`
+	Op       string   `json:"op"`
+	Write    bool     `json:"write"`
+	TokenOK  bool     `json:"token_ok"`
+	Account  string   `json:"account,omitempty"`
+	Exit     int      `json:"exit"`
+	RunToken bool     `json:"run_token,omitempty"`
 }
 
 func (w *world) ghStatePath() string { return filepath.Join(w.ghDir, "state.json") }
@@ -94,12 +160,12 @@ func (w *world) initGitHub() {
 		OtherTokens: map[string]string{sha([]byte(w.otherToken)): personalLogin}, NextID: 1000})
 }
 
-// machineLogin is the studio's machine account, the only one that may
-// publish ([裁] 2026-12-16 17:04「核令牌所属的登录名等于工作室机器号」); written out here
-// from the project's record of it. personalLogin stands for any other
-// account a token may belong to (made up).
+// machineLogin is the studio's machine account ([裁] 2026-12-16 17:04
+// 「核令牌所属的登录名等于工作室机器号」): the constant of the tool's own record,
+// since the login lives in one place only (intent 2026-12-18「登录名只住一处」).
+// personalLogin stands for any other account a token may belong to (made up).
 const (
-	machineLogin  = "mupenzibosco-glitch"
+	machineLogin  = github.MachineLogin
 	personalLogin = "someone-personal"
 )
 

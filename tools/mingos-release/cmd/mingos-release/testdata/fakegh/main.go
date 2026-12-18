@@ -29,6 +29,7 @@
 //     the keyring (keyring) — on his machine the machine account and his
 //     own — so its text names the machine account whichever token is in
 //     the environment; its flags (--json …) are not copied.
+//
 //   - gh release create <tag> [files…] -R … [--draft[=bool]] [--target X]
 //     [-t T] [-n N | -F file|-] [--latest[=bool]] [--verify-tag]
 //     [--generate-notes] [-p]. With files and not --draft it does what gh
@@ -36,9 +37,11 @@
 //     deletes that draft (not a draft asked for with --draft, which keeps
 //     what was uploaded). Two drafts may carry one tag name, as on GitHub.
 //     Prints the release's html_url.
+//
 //   - gh release upload <tag> files… [--clobber]: an existing name without
 //     --clobber is refused before anything is sent ("asset under the same
 //     name already exists: [names]"); --clobber deletes the old asset first.
+//
 //   - gh release edit <tag> [--draft[=bool]] [--latest[=bool]] [-t] [-n|-F]
 //     [--target] [--tag] [-p]; publishing a draft whose tag is not in the
 //     bare repository creates the tag there at the target (the default
@@ -48,21 +51,26 @@
 //     422 when the tag would be created from it — an inference from gh's
 //     --target help ("branch or full commit SHA"), not seen on GitHub.
 //     Prints the html_url.
+//
 //   - Latest: a release made public becomes the latest unless the call
 //     says otherwise (--latest=false, make_latest "false"), as GitHub's
 //     make_latest "Defaults to true for newly published releases"; a draft
 //     or a prerelease is never latest ("Drafts and prereleases cannot be set
 //     as latest").
+//
 //   - Every release command needs -R/--repo or GH_REPO (the tool runs in a
 //     checkout whose remote is not GitHub, so gh cannot infer it).
+//
 //   - gh release delete <tag> [-y] [--cleanup-tag]; gh release delete-asset
 //     <tag> <name> [-y].
+//
 //   - gh release view [<tag>] [--json fields] and gh release list [--json
 //     fields] [--exclude-drafts] [-L n]: one compact JSON line, keys in
 //     alphabetical order, a newline at the end; "release not found" on
 //     stderr, exit 1, stdout empty. view finds a draft by its tag name, the
 //     published release first. --jq and --template are not copied: the
 //     stand-in refuses them, loudly.
+//
 //   - gh api <endpoint> [-X M] [-f k=v] [-F k=v] [-H h] [--paginate]
 //     [--silent]: GET repos/{o}/{r}/releases, …/releases/{id},
 //     …/releases/{id}/assets, …/releases/tags/{tag} (published only),
@@ -74,6 +82,7 @@
 //     {owner}/{repo} come from GH_REPO; without it, gh's message about the
 //     git remotes, exit 1. A -f (string) value for a boolean field is a
 //     422, as on GitHub.
+//
 //   - Asset digests are "sha256:<hex>" of the stored bytes. Faults the test
 //     sets in state.json: fail_upload_after N — the upload after N
 //     successful ones fails with HTTP 502 and leaves an empty asset in
@@ -98,23 +107,58 @@
 //     /user) fails, with HTTP 502 or a connection reset, as when GitHub's
 //     reads are down right after it, until the test clears it; writes still
 //     go through.
+//
 //   - An update (PATCH) of a draft that does not name tag_name takes the
 //     draft off its tag: it is left on its untagged-… placeholder and is
 //     published under that name, as GitHub does (gh's edit.go always sends
 //     tag_name for that reason; cli/cli#5422). gh release edit sends it, as
 //     the real gh does.
+//
 //   - Uploads run one at a time, in the order given; the real gh runs five
 //     at once and retries a 5xx itself. Of several drafts with one tag
 //     name, view finds the first made; the real gh's pick is undefined.
+//
 //   - Anything else exits 1 with "fakegh: unsupported: …" on stderr and is
 //     logged as unsupported: the stand-in never pretends to have done what
 //     it does not know.
+//
+//   - For the hosted release path (intent 2026-12-18「发 v0.1.0」, 替身「GitHub
+//     发布接口用现有假 gh 补几种不规矩的形状（读回丢失、422 标签被不可改发布用过、上传中途断、缺指纹、
+//     临时令牌调 `/user` 失败）」): run_token_sha256 names the run's temporary
+//     token (a workflow's GITHUB_TOKEN, an installation token): its calls
+//     run as github-actions[bot] (logged run_token true), the releases it
+//     makes are that account's, and GET /user answers 403 "Resource not
+//     accessible by integration" — GitHub's answer to an installation
+//     token. immutable_releases is the repository's setting: a release made
+//     public while it is on reads immutable true (REST "immutable", gh's
+//     isImmutable); its assets, tag, target and draft state are refused
+//     with 422 (text inferred), and once it is deleted its tag joins
+//     used_immutable_tags: creating, or publishing a draft under, such a tag
+//     is refused with 422 (text inferred from GitHub's documentation, not
+//     seen). Read-only Actions and checks: workflow_runs (each with its
+//     attempts — the last is the current: status, conclusion,
+//     triggering_actor — and their jobs, and artifacts), check_runs of other
+//     apps, statuses; answered by GET actions/workflows, actions/workflows/
+//     {file|id}/runs and actions/runs (filters event, status, head_sha,
+//     branch, actor), actions/runs/{id}, …/jobs (filter latest | all),
+//     …/artifacts, actions/artifacts/{id}/zip (410 once expired),
+//     commits/{ref}/check-runs (one per job of every attempt, in the run's
+//     suite, plus the other apps'; check_name; filter latest keeps the
+//     newest per name and suite), commits/{ref}/status and /statuses,
+//     commits/{ref}, compare/{base}...{head} (computed by the real git on
+//     the bare remote: status of head against base, files from their merge
+//     base), branches/{b} and git/ref/heads/{b}; and gh run download <id>
+//     [-n name]… [-D dir] (expired artifacts skipped; none left: "no valid
+//     artifacts found to download"). Their shapes are in the Actions
+//     section below. Any other query parameter, the two-dot compare, logs
+//     and gh run's other subcommands are unsupported.
 //
 // Every call is appended to calls.jsonl: its arguments, whether it wrote,
 // the operation, whether the token was right, and the exit code.
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -156,6 +200,8 @@ type Release struct {
 	Published  string   `json:"published"`
 	Untagged   string   `json:"untagged"` // the draft's untagged-… name
 	Assets     []*Asset `json:"assets"`
+	Author     string   `json:"author,omitempty"`    // the login that created it; "" for one preset by a test
+	Immutable  bool     `json:"immutable,omitempty"` // made public while the repository's immutable releases were on
 }
 
 type Faults struct {
@@ -183,6 +229,77 @@ type State struct {
 	Uploaded    int               `json:"uploaded"` // successful asset uploads so far
 	Releases    []*Release        `json:"releases"`
 	Faults      Faults            `json:"faults"`
+	// The run's temporary token (GITHUB_TOKEN of a workflow run, an
+	// installation token): calls with it run as github-actions[bot]; it
+	// belongs to no user, so GET /user answers 403.
+	RunTokenSHA string `json:"run_token_sha256,omitempty"`
+	// ImmutableReleases is the repository's "immutable releases" setting:
+	// a release made public while it is on is immutable.
+	ImmutableReleases bool `json:"immutable_releases,omitempty"`
+	// UsedImmutableTags are tag names an immutable release has carried:
+	// GitHub refuses them to any new release, draft or not.
+	UsedImmutableTags []string        `json:"used_immutable_tags,omitempty"`
+	Runs              []*Run          `json:"workflow_runs,omitempty"`
+	CheckRuns         []*CheckRun     `json:"check_runs,omitempty"` // check runs not made by a workflow run's job (another app, say)
+	Statuses          []*CommitStatus `json:"statuses,omitempty"`
+}
+
+// Run is one workflow run; its attempts in order, the last the current.
+type Run struct {
+	ID           int64       `json:"id"`
+	Path         string      `json:"path"` // ".github/workflows/<file>"
+	Name         string      `json:"name"` // the workflow's name
+	DisplayTitle string      `json:"display_title"`
+	Event        string      `json:"event"`
+	HeadSHA      string      `json:"head_sha"`
+	HeadBranch   string      `json:"head_branch"`
+	Actor        string      `json:"actor"` // who started the first attempt
+	CheckSuiteID int64       `json:"check_suite_id"`
+	Created      string      `json:"created"`
+	Attempts     []*Attempt  `json:"attempts"`
+	Artifacts    []*Artifact `json:"artifacts,omitempty"`
+}
+
+// Attempt is one attempt of a run: who triggered it, how it ended, its jobs.
+type Attempt struct {
+	TriggeringActor string `json:"triggering_actor"`
+	Status          string `json:"status"`     // queued | in_progress | completed
+	Conclusion      string `json:"conclusion"` // "" while not completed
+	Jobs            []*Job `json:"jobs"`
+}
+
+// Job is one job of an attempt; its id is also its check run's id.
+type Job struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+// Artifact is one artifact of a run: its files by name.
+type Artifact struct {
+	ID      int64             `json:"id"`
+	Name    string            `json:"name"`
+	Expired bool              `json:"expired"`
+	Files   map[string]string `json:"files"`
+}
+
+// CheckRun is a check run on a commit that no run's job made.
+type CheckRun struct {
+	ID         int64  `json:"id"`
+	SHA        string `json:"sha"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	App        string `json:"app"` // the app's slug
+	SuiteID    int64  `json:"suite_id"`
+}
+
+// CommitStatus is one commit status (the statuses API, not checks).
+type CommitStatus struct {
+	SHA     string `json:"sha"`
+	Context string `json:"context"`
+	State   string `json:"state"`
 }
 
 type Call struct {
@@ -192,6 +309,8 @@ type Call struct {
 	TokenOK bool     `json:"token_ok"`
 	Account string   `json:"account,omitempty"` // the login the call ran as
 	Exit    int      `json:"exit"`
+	// RunToken: the call came with the run's temporary token.
+	RunToken bool `json:"run_token,omitempty"`
 }
 
 var (
@@ -270,6 +389,10 @@ func run() (code int) {
 		}
 	case "api":
 		return api(args[1:])
+	case "run":
+		if len(args) > 1 && args[1] == "download" {
+			return runDownload(args[2:])
+		}
 	}
 	return unsupported()
 }
@@ -337,6 +460,10 @@ func auth() {
 	}
 	h := sha256.Sum256([]byte(tok))
 	sum := hex.EncodeToString(h[:])
+	if st.RunTokenSHA != "" && sum == st.RunTokenSHA {
+		call.TokenOK, call.Account, call.RunToken = true, botLogin, true
+		return
+	}
 	if login, ok := st.OtherTokens[sum]; ok {
 		call.Account = login
 		return
@@ -563,6 +690,7 @@ func publish(r *Release, latest bool) {
 	}
 	r.Draft = false
 	r.Published = now()
+	r.Immutable = st.ImmutableReleases
 	markLatest(r, latest)
 	if mode := st.Faults.LosePublishReply; mode != "" {
 		// The release is public; the reply is lost on the way back.
@@ -663,7 +791,8 @@ func create(f flags) int {
 	if gen, _ := f.boolOpt("generate-notes"); gen {
 		body += "\n## What's Changed\n* first release by @" + "octo-contributor in https://github.com/" + st.Repo + "/pull/1\n"
 	}
-	r := &Release{ID: newID(), Tag: tag, Target: f.get("target"), Name: f.get("title"), Body: body, Draft: true, Created: now()}
+	refuseUsedTag(tag)
+	r := &Release{ID: newID(), Tag: tag, Target: f.get("target"), Name: f.get("title"), Body: body, Draft: true, Created: now(), Author: call.Account}
 	r.Prerelease, _ = f.boolOpt("prerelease")
 	r.Untagged = fmt.Sprintf("untagged-%x", sha256.Sum256([]byte(fmt.Sprint(r.ID))))[:29]
 	if r.Name == "" {
@@ -737,6 +866,7 @@ func putAsset(r *Release, p string) error {
 		return err
 	}
 	name := filepath.Base(strings.SplitN(p, "#", 2)[0])
+	refuseImmutable(r)
 	a := &Asset{ID: newID(), Name: name, ContentType: "application/octet-stream", Created: now()}
 	if n := st.Faults.FailUploadAfter; n != nil && st.Uploaded >= *n {
 		st.Faults.FailUploadAfter = nil
@@ -785,6 +915,7 @@ func upload(f flags) int {
 	if r == nil {
 		fail(1, "release not found")
 	}
+	refuseImmutable(r)
 	clobber, _ := f.boolOpt("clobber")
 	var existing []string
 	for _, p := range f.pos[1:] {
@@ -829,6 +960,12 @@ func edit(f flags) int {
 	}
 	if len(f.opts) == 0 || (len(f.opts) == 1 && f.has("repo")) {
 		fail(1, "use flags to specify properties to edit")
+	}
+	if r.Immutable && (f.has("tag") || f.has("target") || f.has("draft") || f.has("prerelease")) {
+		refuseImmutable(r)
+	}
+	if f.has("tag") {
+		refuseUsedTag(f.get("tag"))
 	}
 	if d, set := f.boolOpt("draft"); set && !d && r.Draft {
 		refusedBeforeEffect()
@@ -881,7 +1018,11 @@ func del(f flags) int {
 		fail(1, "release not found")
 	}
 	removeRelease(r)
+	rememberImmutable(r)
 	if c, _ := f.boolOpt("cleanup-tag"); c {
+		if r.Immutable {
+			apiError(422, "Validation Failed", "https://docs.github.com/rest/git/refs#delete-a-reference")
+		}
 		if _, err := git("update-ref", "-d", "refs/tags/"+r.Tag); err != nil {
 			fail(1, "fakegh: deleting the tag: %v", err)
 		}
@@ -900,6 +1041,7 @@ func delAsset(f flags) int {
 	if r == nil {
 		fail(1, "release not found")
 	}
+	refuseImmutable(r)
 	for i, a := range r.Assets {
 		if a.Name == f.pos[1] {
 			r.Assets = append(r.Assets[:i], r.Assets[i+1:]...)
@@ -945,13 +1087,13 @@ func viewFields(r *Release) map[string]any {
 	return map[string]any{
 		"apiUrl":          "https://api.github.com/repos/" + st.Repo + "/releases/" + fmt.Sprint(r.ID),
 		"assets":          assets,
-		"author":          map[string]any{"id": "MDQ6VXNlcjE=", "login": "machine-account"},
+		"author":          map[string]any{"id": "MDQ6VXNlcjE=", "login": authorOf(r)},
 		"body":            r.Body,
 		"createdAt":       r.Created,
 		"databaseId":      r.ID,
 		"id":              fmt.Sprintf("RE_kw%d", r.ID),
 		"isDraft":         r.Draft,
-		"isImmutable":     false,
+		"isImmutable":     r.Immutable,
 		"isPrerelease":    r.Prerelease,
 		"name":            r.Name,
 		"publishedAt":     published,
@@ -1016,7 +1158,7 @@ func view(f flags) int {
 		printLine(pick(viewFields(r), f.get("json")))
 		return 0
 	}
-	fmt.Fprintf(&stdout, "title:\t%s\ntag:\t%s\ndraft:\t%v\nprerelease:\t%v\nimmutable:\tfalse\nauthor:\tmachine-account\ncreated:\t%s\n", r.Name, r.Tag, r.Draft, r.Prerelease, r.Created)
+	fmt.Fprintf(&stdout, "title:\t%s\ntag:\t%s\ndraft:\t%v\nprerelease:\t%v\nimmutable:\t%v\nauthor:\t%s\ncreated:\t%s\n", r.Name, r.Tag, r.Draft, r.Prerelease, r.Immutable, authorOf(r), r.Created)
 	if !r.Draft {
 		fmt.Fprintf(&stdout, "published:\t%s\n", r.Published)
 	}
@@ -1049,7 +1191,7 @@ func list(f flags) int {
 		if r.Published != "" {
 			published = r.Published
 		}
-		rows = append(rows, map[string]any{"createdAt": r.Created, "isDraft": r.Draft, "isImmutable": false, "isLatest": r == l,
+		rows = append(rows, map[string]any{"createdAt": r.Created, "isDraft": r.Draft, "isImmutable": r.Immutable, "isLatest": r == l,
 			"isPrerelease": r.Prerelease, "name": r.Name, "publishedAt": published, "tagName": r.Tag})
 	}
 	if f.has("json") {
@@ -1111,7 +1253,8 @@ func restRelease(r *Release) map[string]any {
 	return map[string]any{
 		"url": base, "assets_url": base + "/assets", "upload_url": "https://uploads.github.com/repos/" + st.Repo + "/releases/" + fmt.Sprint(r.ID) + "/assets{?name,label}",
 		"html_url": htmlURL(r), "id": r.ID, "node_id": fmt.Sprintf("RE_kw%d", r.ID), "tag_name": r.Tag,
-		"target_commitish": r.Target, "name": r.Name, "draft": r.Draft, "immutable": false, "prerelease": r.Prerelease,
+		"target_commitish": r.Target, "name": r.Name, "draft": r.Draft, "immutable": r.Immutable, "prerelease": r.Prerelease,
+		"author":     restUser(authorOf(r)),
 		"created_at": r.Created, "published_at": published, "assets": assets, "body": r.Body,
 		"tarball_url": "https://api.github.com/repos/" + st.Repo + "/tarball/" + r.Tag,
 		"zipball_url": "https://api.github.com/repos/" + st.Repo + "/zipball/" + r.Tag,
@@ -1197,12 +1340,23 @@ func api(args []string) int {
 		o, n, _ := strings.Cut(strings.TrimPrefix(r, "github.com/"), "/")
 		endpoint = strings.ReplaceAll(strings.ReplaceAll(endpoint, "{owner}", o), "{repo}", n)
 	}
-	path, _, _ := strings.Cut(endpoint, "?")
+	path, rawQuery, _ := strings.Cut(endpoint, "?")
+	query, _ := url.ParseQuery(rawQuery)
+	if method == "GET" {
+		for k, v := range params {
+			query.Set(k, fmt.Sprint(v))
+		}
+	}
 	if strings.TrimSuffix(path, "/") == "user" {
 		if method != "GET" {
 			return unsupported()
 		}
 		call.Op = "api user"
+		if call.RunToken {
+			// An installation token belongs to no user (GitHub's answer to a
+			// workflow's GITHUB_TOKEN asking for /user).
+			apiError(403, "Resource not accessible by integration", "https://docs.github.com/rest/users/users#get-the-authenticated-user")
+		}
 		printBody(map[string]any{"login": call.Account, "id": 1000001, "node_id": "U_kw", "type": "User", "site_admin": false})
 		return 0
 	}
@@ -1248,6 +1402,7 @@ func api(args []string) int {
 					return 0
 				case "DELETE":
 					call.Op = "api delete-asset"
+					refuseImmutable(r)
 					r.Assets = append(r.Assets[:i], r.Assets[i+1:]...)
 					save()
 					return 0
@@ -1270,6 +1425,7 @@ func api(args []string) int {
 		case "DELETE":
 			call.Op = "api delete"
 			removeRelease(r)
+			rememberImmutable(r)
 			save()
 		default:
 			return unsupported()
@@ -1291,6 +1447,9 @@ func api(args []string) int {
 		}
 		printBody(map[string]any{"ref": "refs/tags/" + parts[3], "node_id": "REF_kw", "url": "https://api.github.com/" + prefix + "git/refs/tags/" + parts[3],
 			"object": map[string]any{"sha": sha, "type": typ, "url": "https://api.github.com/" + prefix + "git/" + typ + "s/" + sha}})
+	case method == "GET" && (parts[0] == "actions" || parts[0] == "commits" || parts[0] == "compare" || parts[0] == "branches" ||
+		(len(parts) == 4 && parts[0] == "git" && (parts[1] == "ref" || parts[1] == "refs") && parts[2] == "heads")):
+		return apiRead(parts, query, f.has("paginate"))
 	default:
 		return unsupported()
 	}
@@ -1322,7 +1481,8 @@ func apiCreate(params map[string]any) int {
 	if tag == "" {
 		apiError(422, "Validation Failed", "https://docs.github.com/rest/releases/releases#create-a-release")
 	}
-	r := &Release{ID: newID(), Tag: tag, Draft: false, Created: now()}
+	refuseUsedTag(tag)
+	r := &Release{ID: newID(), Tag: tag, Draft: false, Created: now(), Author: call.Account}
 	r.Target, _ = strParam(params, "target_commitish")
 	r.Name, _ = strParam(params, "name")
 	r.Body, _ = strParam(params, "body")
@@ -1358,6 +1518,16 @@ func refusedBeforeEffect() {
 }
 
 func apiUpdate(r *Release, params map[string]any) int {
+	if r.Immutable {
+		for _, k := range []string{"tag_name", "target_commitish", "draft", "prerelease"} {
+			if _, ok := params[k]; ok {
+				refuseImmutable(r)
+			}
+		}
+	}
+	if v, ok := strParam(params, "tag_name"); ok && (r.Draft || v != r.Tag) {
+		refuseUsedTag(v)
+	}
 	if d, ok := params["draft"].(bool); ok && !d && r.Draft {
 		refusedBeforeEffect()
 	}
@@ -1399,5 +1569,547 @@ func apiUpdate(r *Release, params map[string]any) int {
 	}
 	save()
 	printBody(restRelease(r))
+	return 0
+}
+
+// --- immutable releases, the run's token ---
+
+// botLogin is the account a workflow run's GITHUB_TOKEN acts as.
+const botLogin = "github-actions[bot]"
+
+func authorOf(r *Release) string {
+	if r.Author == "" {
+		return "machine-account" // a release preset by a test
+	}
+	return r.Author
+}
+
+func restUser(login string) map[string]any {
+	typ := "User"
+	if strings.HasSuffix(login, "[bot]") {
+		typ = "Bot"
+	}
+	return map[string]any{"login": login, "id": 1000001, "node_id": "U_kw", "type": typ, "site_admin": false}
+}
+
+// refuseImmutable fails a change of what an immutable release fixes: its
+// assets, tag, target, draft state. GitHub's documentation says an
+// immutable release's assets and tag cannot be changed; the 422 and its
+// text are an inference, not seen on GitHub.
+func refuseImmutable(r *Release) {
+	if !r.Immutable {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{"message": "Validation Failed", "status": "422",
+		"errors":            []any{map[string]any{"resource": "Release", "code": "custom", "message": "Cannot modify an immutable release"}},
+		"documentation_url": "https://docs.github.com/rest/releases/releases"})
+	stdout.Write(body)
+	fail(1, "gh: Validation Failed (HTTP 422)")
+}
+
+// rememberImmutable: the tag of a deleted immutable release can never be
+// used again (GitHub's documentation on immutable releases).
+func rememberImmutable(r *Release) {
+	if r.Immutable && !contains(st.UsedImmutableTags, r.Tag) {
+		st.UsedImmutableTags = append(st.UsedImmutableTags, r.Tag)
+	}
+}
+
+// refuseUsedTag fails a new release, or a draft's publishing, under a tag
+// name an immutable release has carried. The text is an inference from
+// GitHub's documentation ("tags that were used by an immutable release
+// cannot be reused"), not seen on GitHub.
+func refuseUsedTag(tag string) {
+	if !contains(st.UsedImmutableTags, tag) {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{"message": "Validation Failed", "status": "422",
+		"errors":            []any{map[string]any{"resource": "Release", "code": "custom", "field": "tag_name", "message": "tag_name was used by an immutable release"}},
+		"documentation_url": "https://docs.github.com/rest/releases/releases#create-a-release"})
+	stdout.Write(body)
+	fail(1, "gh: Validation Failed (HTTP 422)")
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// --- Actions, checks, statuses, commits, compare ---
+//
+// Shapes as read on 2026-12-18 from GitHub's answers for mingosx/mingos
+// (read-only GETs: actions/workflows, actions/workflows/ci.yml/runs,
+// actions/runs, actions/runs/{id}, …/jobs, …/artifacts, commits/{sha}/
+// check-runs, commits/{sha}/status, compare/{a}...{b}, commits/{ref},
+// git/ref/heads/main, git/ref/tags/…): a run's path is ".github/workflows/
+// <file>" with no ref; a merge-queue run's head_sha is the commit main
+// gets; a job's id is its check run's id; a check run names its suite as
+// check_suite {id} and its app by slug; compare's status is head against
+// base. Artifacts of this repository were none; their shape, the zip
+// download (GitHub answers with a redirect gh follows; 410 once expired)
+// and gh run download's are from GitHub's REST documentation and gh's
+// help. Lists come newest first. --paginate prints every item in one page
+// (as the real one does when everything fits in its first page).
+
+func workflowID(path string) int64 {
+	h := sha256.Sum256([]byte(path))
+	return 400000000 + int64(h[0])<<16 | int64(h[1])<<8 | int64(h[2])
+}
+
+func current(r *Run) *Attempt {
+	if len(r.Attempts) == 0 {
+		return &Attempt{Status: "queued"}
+	}
+	return r.Attempts[len(r.Attempts)-1]
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func restRun(r *Run) map[string]any {
+	a := current(r)
+	base := "https://api.github.com/repos/" + st.Repo + "/actions/runs/" + fmt.Sprint(r.ID)
+	actor := r.Actor
+	if actor == "" {
+		actor = a.TriggeringActor
+	}
+	return map[string]any{
+		"id": r.ID, "name": r.Name, "node_id": fmt.Sprintf("WFR_kw%d", r.ID), "head_branch": r.HeadBranch, "head_sha": r.HeadSHA,
+		"path": r.Path, "display_title": r.DisplayTitle, "run_number": r.ID % 1000, "event": r.Event, "status": a.Status,
+		"conclusion": nullable(a.Conclusion), "workflow_id": workflowID(r.Path), "check_suite_id": r.CheckSuiteID,
+		"check_suite_node_id": fmt.Sprintf("CS_kw%d", r.CheckSuiteID), "url": base, "html_url": "https://github.com/" + st.Repo + "/actions/runs/" + fmt.Sprint(r.ID),
+		"pull_requests": []any{}, "created_at": r.Created, "updated_at": r.Created, "run_started_at": r.Created,
+		"actor": restUser(actor), "triggering_actor": restUser(a.TriggeringActor), "run_attempt": len(r.Attempts),
+		"referenced_workflows": []any{}, "jobs_url": base + "/jobs", "logs_url": base + "/logs", "check_suite_url": "https://api.github.com/repos/" + st.Repo + "/check-suites/" + fmt.Sprint(r.CheckSuiteID),
+		"artifacts_url": base + "/artifacts", "cancel_url": base + "/cancel", "rerun_url": base + "/rerun", "previous_attempt_url": nil,
+		"workflow_url": "https://api.github.com/repos/" + st.Repo + "/actions/workflows/" + fmt.Sprint(workflowID(r.Path)),
+		"head_commit":  map[string]any{"id": r.HeadSHA, "tree_id": r.HeadSHA, "message": "", "timestamp": r.Created},
+		"repository":   map[string]any{"full_name": st.Repo}, "head_repository": map[string]any{"full_name": st.Repo},
+	}
+}
+
+func restJob(r *Run, attempt int, j *Job) map[string]any {
+	return map[string]any{
+		"id": j.ID, "run_id": r.ID, "run_attempt": attempt, "name": j.Name, "status": j.Status, "conclusion": nullable(j.Conclusion),
+		"head_sha": r.HeadSHA, "head_branch": r.HeadBranch, "workflow_name": r.Name, "node_id": fmt.Sprintf("CR_kw%d", j.ID),
+		"url":           "https://api.github.com/repos/" + st.Repo + "/actions/jobs/" + fmt.Sprint(j.ID),
+		"html_url":      "https://github.com/" + st.Repo + "/actions/runs/" + fmt.Sprint(r.ID) + "/job/" + fmt.Sprint(j.ID),
+		"check_run_url": "https://api.github.com/repos/" + st.Repo + "/check-runs/" + fmt.Sprint(j.ID),
+		"run_url":       "https://api.github.com/repos/" + st.Repo + "/actions/runs/" + fmt.Sprint(r.ID),
+		"labels":        []any{}, "steps": []any{}, "created_at": r.Created, "started_at": r.Created, "completed_at": nil,
+		"runner_id": nil, "runner_name": nil, "runner_group_id": nil, "runner_group_name": nil,
+	}
+}
+
+func restCheckRun(id int64, sha, name, status, conclusion, app string, suite int64) map[string]any {
+	return map[string]any{
+		"id": id, "name": name, "head_sha": sha, "status": status, "conclusion": nullable(conclusion), "node_id": fmt.Sprintf("CR_kw%d", id),
+		"external_id": "", "url": "https://api.github.com/repos/" + st.Repo + "/check-runs/" + fmt.Sprint(id),
+		"html_url": "https://github.com/" + st.Repo + "/runs/" + fmt.Sprint(id), "details_url": "https://github.com/" + st.Repo + "/runs/" + fmt.Sprint(id),
+		"started_at": now(), "completed_at": nil, "output": map[string]any{"title": nil, "summary": nil, "text": nil, "annotations_count": 0},
+		"check_suite": map[string]any{"id": suite}, "app": map[string]any{"id": 15368, "slug": app, "name": app, "owner": map[string]any{"login": "github"}},
+		"pull_requests": []any{},
+	}
+}
+
+func restArtifact(r *Run, a *Artifact) map[string]any {
+	base := "https://api.github.com/repos/" + st.Repo + "/actions/artifacts/" + fmt.Sprint(a.ID)
+	size := 0
+	for _, c := range a.Files {
+		size += len(c)
+	}
+	return map[string]any{
+		"id": a.ID, "node_id": fmt.Sprintf("MDg6QXJ0aWZhY3Q%d", a.ID), "name": a.Name, "size_in_bytes": size, "url": base,
+		"archive_download_url": base + "/zip", "expired": a.Expired, "digest": nil, "created_at": r.Created, "updated_at": r.Created, "expires_at": r.Created,
+		"workflow_run": map[string]any{"id": r.ID, "repository_id": 1, "head_repository_id": 1, "head_branch": r.HeadBranch, "head_sha": r.HeadSHA},
+	}
+}
+
+// resolve is the full sha a ref names in the remote, "" when it names none.
+func resolve(ref string) string {
+	c, err := git("rev-parse", "-q", "--verify", ref+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return c
+}
+
+func page(items []any, query url.Values, paginate bool) []any {
+	if paginate {
+		return items
+	}
+	per := 30
+	if n, err := strconv.Atoi(query.Get("per_page")); err == nil && n > 0 {
+		per = min(n, 100)
+	}
+	p := 1
+	if n, err := strconv.Atoi(query.Get("page")); err == nil && n > 0 {
+		p = n
+	}
+	start := min((p-1)*per, len(items))
+	return items[start:min(start+per, len(items))]
+}
+
+func runByID(s string) *Run {
+	for _, r := range st.Runs {
+		if fmt.Sprint(r.ID) == s {
+			return r
+		}
+	}
+	return nil
+}
+
+// apiRead answers the read-only endpoints of Actions, checks, statuses,
+// commits, compare and branches.
+func apiRead(parts []string, query url.Values, paginate bool) int {
+	nf := func(doc string) { apiError(404, "Not Found", "https://docs.github.com/rest/"+doc) }
+	for k := range query {
+		switch k {
+		case "per_page", "page", "event", "status", "head_sha", "branch", "actor", "check_name", "filter", "app_id", "exclude_pull_requests", "name":
+		default:
+			call.Op = "unsupported"
+			fail(1, "fakegh: unsupported: query parameter %q", k)
+		}
+	}
+	switch {
+	case len(parts) == 2 && parts[0] == "actions" && parts[1] == "workflows":
+		seen := map[string]bool{}
+		wfs := []any{}
+		for _, r := range st.Runs {
+			if !seen[r.Path] {
+				seen[r.Path] = true
+				wfs = append(wfs, map[string]any{"id": workflowID(r.Path), "name": r.Name, "path": r.Path, "state": "active"})
+			}
+		}
+		printBody(map[string]any{"total_count": len(wfs), "workflows": wfs})
+	case (len(parts) == 2 && parts[0] == "actions" && parts[1] == "runs") ||
+		(len(parts) == 4 && parts[0] == "actions" && parts[1] == "workflows" && parts[3] == "runs"):
+		var wf string
+		if len(parts) == 4 {
+			wf = parts[2]
+		}
+		runs := []any{}
+		for i := len(st.Runs) - 1; i >= 0; i-- {
+			r := st.Runs[i]
+			a := current(r)
+			switch {
+			case wf != "" && r.Path != ".github/workflows/"+wf && fmt.Sprint(workflowID(r.Path)) != wf,
+				query.Has("event") && r.Event != query.Get("event"),
+				query.Has("head_sha") && r.HeadSHA != query.Get("head_sha"),
+				query.Has("branch") && r.HeadBranch != query.Get("branch"),
+				query.Has("actor") && r.Actor != query.Get("actor"),
+				query.Has("status") && a.Status != query.Get("status") && a.Conclusion != query.Get("status"):
+				continue
+			}
+			runs = append(runs, restRun(r))
+		}
+		if wf != "" && !strings.HasSuffix(wf, ".yml") && !strings.HasSuffix(wf, ".yaml") {
+			if _, err := strconv.ParseInt(wf, 10, 64); err != nil {
+				nf("actions/workflows#get-a-workflow")
+			}
+		}
+		printBody(map[string]any{"total_count": len(runs), "workflow_runs": page(runs, query, paginate)})
+	case len(parts) == 3 && parts[0] == "actions" && parts[1] == "runs":
+		r := runByID(parts[2])
+		if r == nil {
+			nf("actions/workflow-runs#get-a-workflow-run")
+		}
+		printBody(restRun(r))
+	case len(parts) == 4 && parts[0] == "actions" && parts[1] == "runs" && parts[3] == "jobs":
+		r := runByID(parts[2])
+		if r == nil {
+			nf("actions/workflow-jobs#list-jobs-for-a-workflow-run")
+		}
+		jobs := []any{}
+		from := len(r.Attempts) - 1
+		if query.Get("filter") == "all" {
+			from = 0
+		}
+		for i := max(from, 0); i < len(r.Attempts); i++ {
+			for _, j := range r.Attempts[i].Jobs {
+				jobs = append(jobs, restJob(r, i+1, j))
+			}
+		}
+		printBody(map[string]any{"total_count": len(jobs), "jobs": page(jobs, query, paginate)})
+	case len(parts) == 4 && parts[0] == "actions" && parts[1] == "runs" && parts[3] == "artifacts":
+		r := runByID(parts[2])
+		if r == nil {
+			nf("actions/artifacts#list-workflow-run-artifacts")
+		}
+		arts := []any{}
+		for _, a := range r.Artifacts {
+			if query.Has("name") && a.Name != query.Get("name") {
+				continue
+			}
+			arts = append(arts, restArtifact(r, a))
+		}
+		printBody(map[string]any{"total_count": len(arts), "artifacts": page(arts, query, paginate)})
+	case len(parts) == 4 && parts[0] == "actions" && parts[1] == "artifacts" && parts[3] == "zip":
+		r, a := artifactByID(parts[2])
+		if a == nil {
+			nf("actions/artifacts#download-an-artifact")
+		}
+		if a.Expired {
+			apiError(410, "Artifact has expired", "https://docs.github.com/rest/actions/artifacts#download-an-artifact")
+		}
+		_ = r
+		stdout.Write(zipOf(a))
+	case len(parts) == 3 && parts[0] == "commits" && parts[2] == "check-runs":
+		sha := resolve(parts[1])
+		if sha == "" {
+			apiError(422, "No commit found for SHA: "+parts[1], "https://docs.github.com/rest/checks/runs#list-check-runs-for-a-git-reference")
+		}
+		printBody(checkRunsOf(sha, query, paginate))
+	case len(parts) == 3 && parts[0] == "commits" && (parts[2] == "status" || parts[2] == "statuses"):
+		sha := resolve(parts[1])
+		if sha == "" {
+			apiError(422, "No commit found for SHA: "+parts[1], "https://docs.github.com/rest/commits/statuses")
+		}
+		list := []any{}
+		state := "pending"
+		anyFail, allOK := false, true
+		for i := len(st.Statuses) - 1; i >= 0; i-- {
+			s := st.Statuses[i]
+			if s.SHA != sha {
+				continue
+			}
+			list = append(list, map[string]any{"context": s.Context, "state": s.State, "description": nil, "target_url": nil, "id": 7000 + i,
+				"url": "https://api.github.com/repos/" + st.Repo + "/statuses/" + sha, "creator": restUser("someone-else")})
+			anyFail = anyFail || s.State == "failure" || s.State == "error"
+			allOK = allOK && s.State == "success"
+		}
+		if len(list) > 0 && anyFail {
+			state = "failure"
+		} else if len(list) > 0 && allOK {
+			state = "success"
+		}
+		if parts[2] == "statuses" {
+			printBody(page(list, query, paginate))
+			return 0
+		}
+		printBody(map[string]any{"state": state, "statuses": list, "sha": sha, "total_count": len(list),
+			"repository": map[string]any{"full_name": st.Repo}, "commit_url": "https://api.github.com/repos/" + st.Repo + "/commits/" + sha,
+			"url": "https://api.github.com/repos/" + st.Repo + "/commits/" + sha + "/status"})
+	case len(parts) == 2 && parts[0] == "commits":
+		sha := resolve(parts[1])
+		if sha == "" {
+			apiError(422, "No commit found for SHA: "+parts[1], "https://docs.github.com/rest/commits/commits#get-a-commit")
+		}
+		parents := []any{}
+		if out, err := git("rev-list", "--parents", "-n", "1", sha); err == nil {
+			for _, p := range strings.Fields(out)[1:] {
+				parents = append(parents, map[string]any{"sha": p})
+			}
+		}
+		msg, _ := git("log", "-1", "--format=%B", sha)
+		printBody(map[string]any{"sha": sha, "node_id": "C_kw", "commit": map[string]any{"message": msg}, "parents": parents,
+			"author": nil, "committer": nil, "files": []any{}, "stats": map[string]any{"total": 0, "additions": 0, "deletions": 0},
+			"comments_url": "https://api.github.com/repos/" + st.Repo + "/commits/" + sha + "/comments",
+			"url":          "https://api.github.com/repos/" + st.Repo + "/commits/" + sha, "html_url": "https://github.com/" + st.Repo + "/commit/" + sha})
+	case len(parts) == 2 && parts[0] == "compare":
+		return compare(parts[1])
+	case len(parts) == 2 && parts[0] == "branches":
+		sha := resolve("refs/heads/" + parts[1])
+		if sha == "" {
+			nf("branches/branches#get-a-branch")
+		}
+		printBody(map[string]any{"name": parts[1], "commit": map[string]any{"sha": sha}, "protected": parts[1] == "main"})
+	case len(parts) == 4 && parts[0] == "git" && parts[2] == "heads":
+		sha := resolve("refs/heads/" + parts[3])
+		if sha == "" {
+			nf("git/refs#get-a-reference")
+		}
+		printBody(map[string]any{"ref": "refs/heads/" + parts[3], "node_id": "REF_kw", "url": "https://api.github.com/repos/" + st.Repo + "/git/refs/heads/" + parts[3],
+			"object": map[string]any{"sha": sha, "type": "commit", "url": "https://api.github.com/repos/" + st.Repo + "/git/commits/" + sha}})
+	default:
+		return unsupported()
+	}
+	return 0
+}
+
+// checkRunsOf is the check runs on sha: one per job of every run on it
+// (each attempt's jobs are check runs of their own, in the run's suite),
+// and the ones of other apps or workflows the test put there; with filter
+// latest (the default) only the newest of each name within a check suite
+// (a rerun's new check run hides the old one; another workflow's check of
+// the same name, in its own suite, stays). That grouping is an inference
+// from GitHub's documentation ("latest returns the most recent check
+// runs"), not seen with two workflows on one commit.
+func checkRunsOf(sha string, query url.Values, paginate bool) map[string]any {
+	type cr struct {
+		id    int64
+		body  map[string]any
+		name  string
+		suite int64
+	}
+	var all []cr
+	for _, r := range st.Runs {
+		if r.HeadSHA != sha {
+			continue
+		}
+		for _, a := range r.Attempts {
+			for _, j := range a.Jobs {
+				all = append(all, cr{j.ID, restCheckRun(j.ID, sha, j.Name, j.Status, j.Conclusion, "github-actions", r.CheckSuiteID), j.Name, r.CheckSuiteID})
+			}
+		}
+	}
+	for _, c := range st.CheckRuns {
+		if c.SHA == sha {
+			all = append(all, cr{c.ID, restCheckRun(c.ID, sha, c.Name, c.Status, c.Conclusion, c.App, c.SuiteID), c.Name, c.SuiteID})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].id > all[j].id })
+	out := []any{}
+	seen := map[string]bool{}
+	for _, c := range all {
+		if query.Has("check_name") && c.name != query.Get("check_name") {
+			continue
+		}
+		if query.Get("filter") != "all" {
+			key := fmt.Sprint(c.suite, "/", c.name)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		out = append(out, c.body)
+	}
+	return map[string]any{"total_count": len(out), "check_runs": page(out, query, paginate)}
+}
+
+// compare answers compare/{base}...{head} from the remote's real history:
+// status is head against base; files are what changed from their merge
+// base to head.
+func compare(spec string) int {
+	base, head, ok := strings.Cut(spec, "...")
+	if !ok {
+		return unsupported() // the two-dot form is not copied
+	}
+	b, h := resolve(base), resolve(head)
+	if b == "" || h == "" {
+		apiError(404, "Not Found", "https://docs.github.com/rest/commits/commits#compare-two-commits")
+	}
+	mb, err := git("merge-base", b, h)
+	if err != nil {
+		apiError(404, "Not Found", "https://docs.github.com/rest/commits/commits#compare-two-commits")
+	}
+	count := func(rng string) int {
+		out, _ := git("rev-list", "--count", rng)
+		n, _ := strconv.Atoi(out)
+		return n
+	}
+	ahead, behind := count(b+".."+h), count(h+".."+b)
+	status := "diverged"
+	switch {
+	case ahead == 0 && behind == 0:
+		status = "identical"
+	case behind == 0:
+		status = "ahead"
+	case ahead == 0:
+		status = "behind"
+	}
+	files := []any{}
+	if out, err := git("diff", "--name-status", "--no-renames", mb, h); err == nil && out != "" {
+		for _, line := range strings.Split(out, "\n") {
+			st0, name, _ := strings.Cut(line, "\t")
+			status := map[string]string{"A": "added", "D": "removed", "M": "modified", "T": "changed"}[st0]
+			files = append(files, map[string]any{"filename": name, "status": status, "sha": "", "additions": 0, "deletions": 0, "changes": 0,
+				"blob_url": "", "raw_url": "", "contents_url": "", "patch": ""})
+		}
+	}
+	commits := []any{}
+	if out, err := git("rev-list", "--reverse", b+".."+h); err == nil && out != "" {
+		for _, c := range strings.Split(out, "\n") {
+			commits = append(commits, map[string]any{"sha": c})
+		}
+	}
+	printBody(map[string]any{"status": status, "ahead_by": ahead, "behind_by": behind, "total_commits": len(commits),
+		"base_commit": map[string]any{"sha": b}, "merge_base_commit": map[string]any{"sha": mb}, "commits": commits, "files": files,
+		"url": "https://api.github.com/repos/" + st.Repo + "/compare/" + spec, "html_url": "https://github.com/" + st.Repo + "/compare/" + spec,
+		"permalink_url": "", "diff_url": "", "patch_url": ""})
+	return 0
+}
+
+func artifactByID(s string) (*Run, *Artifact) {
+	for _, r := range st.Runs {
+		for _, a := range r.Artifacts {
+			if fmt.Sprint(a.ID) == s {
+				return r, a
+			}
+		}
+	}
+	return nil, nil
+}
+
+func zipOf(a *Artifact) []byte {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	names := make([]string, 0, len(a.Files))
+	for n := range a.Files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		w, _ := z.Create(n)
+		w.Write([]byte(a.Files[n]))
+	}
+	z.Close()
+	return b.Bytes()
+}
+
+// runDownload is gh run download <run-id> [-n name]… [-D dir] -R repo: the
+// artifacts of the run, expired ones left out; one name asked for is
+// extracted into the directory itself, several into a directory each.
+// Nothing matching: gh's "no valid artifacts found to download".
+func runDownload(args []string) int {
+	call.Op = "run download"
+	f := parse(args, map[string]string{"R": "repo", "n": "name", "D": "dir", "p": "pattern"}, nil, map[string]bool{"name": true, "dir": true, "pattern": true})
+	auth()
+	repoFrom(f)
+	if len(f.pos) != 1 || f.has("pattern") {
+		return unsupported() // only a run id with names is copied
+	}
+	r := runByID(f.pos[0])
+	if r == nil {
+		apiError(404, "Not Found", "https://docs.github.com/rest/actions/workflow-runs#get-a-workflow-run")
+	}
+	readGate()
+	names := f.opts["name"]
+	var picked []*Artifact
+	for _, a := range r.Artifacts {
+		if !a.Expired && (len(names) == 0 || contains(names, a.Name)) {
+			picked = append(picked, a)
+		}
+	}
+	if len(picked) == 0 {
+		fail(1, "no valid artifacts found to download")
+	}
+	dir := f.get("dir")
+	if dir == "" {
+		dir = "."
+	}
+	for _, a := range picked {
+		into := dir
+		if len(names) != 1 {
+			into = filepath.Join(dir, a.Name)
+		}
+		for n, c := range a.Files {
+			p := filepath.Join(into, n)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				fail(1, "%v", err)
+			}
+			if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
+				fail(1, "%v", err)
+			}
+		}
+	}
 	return 0
 }
