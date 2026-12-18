@@ -197,7 +197,7 @@ func Differences(assets []github.Asset, sums Sums) []string {
 // Listed is the files of assets as the tool lists them: name, size and the
 // server's fingerprint, sorted by name.
 func Listed(assets []github.Asset) []File {
-	var out []File
+	out := []File{} // a list even when there is no asset
 	for _, a := range assets {
 		out = append(out, File{Name: a.Name, Size: a.Size, SHA256: a.SHA256()})
 	}

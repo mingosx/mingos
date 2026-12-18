@@ -65,7 +65,7 @@ func Make(ctx context.Context, gh github.GH, commit, tag, from string) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	diff := release.Differences(got.Assets, dir.Sums)
+	diff := append([]string{}, release.Differences(got.Assets, dir.Sums)...) // a list even when empty
 	if !got.Draft || got.Tag != tag || got.Target != commit {
 		diff = append(diff, fmt.Sprintf("it reads back draft %v, tag %q, target %q; want a draft of %s on %s", got.Draft, got.Tag, got.Target, tag, commit))
 	}
@@ -87,7 +87,7 @@ func Make(ctx context.Context, gh github.GH, commit, tag, from string) (Result, 
 // the page p it was created with, byte for byte: the title, the notes and
 // the prerelease mark, each with what GitHub stored and what was sent.
 func pageDifferences(r github.Release, p github.Page) []map[string]any {
-	var out []map[string]any
+	out := []map[string]any{} // a list even when empty
 	if r.Name != p.Title {
 		out = append(out, map[string]any{"field": "title", "stored": r.Name, "sent": p.Title})
 	}

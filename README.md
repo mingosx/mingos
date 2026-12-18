@@ -73,6 +73,7 @@ has, or PowerShell 7):
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   New-Item -ItemType Directory -Force -Path "$HOME\mingos-download" | Out-Null
   Set-Location "$HOME\mingos-download"
   Invoke-WebRequest -UseBasicParsing -Uri https://github.com/mingosx/mingos/releases/latest/download/mingos_windows_amd64.exe -OutFile mingos_windows_amd64.exe
