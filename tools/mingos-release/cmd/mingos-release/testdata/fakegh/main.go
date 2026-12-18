@@ -983,7 +983,10 @@ func edit(f flags) int {
 	if len(f.opts) == 0 || (len(f.opts) == 1 && f.has("repo")) {
 		fail(1, "use flags to specify properties to edit")
 	}
-	if r.Immutable && (f.has("tag") || f.has("target") || f.has("draft") || f.has("prerelease")) {
+	// An immutable release keeps its tag, target and assets; its title,
+	// notes, prerelease mark and latest stay editable (GitHub's
+	// documentation on immutable releases; review r2 of the code, 低3).
+	if r.Immutable && (f.has("tag") || f.has("target") || f.has("draft")) {
 		refuseImmutable(r)
 	}
 	if f.has("tag") {
@@ -1640,7 +1643,7 @@ func apiUpdate(r *Release, params map[string]any) int {
 	}
 	refuseWorkflowTarget(target)
 	if r.Immutable {
-		for _, k := range []string{"tag_name", "target_commitish", "draft", "prerelease"} {
+		for _, k := range []string{"tag_name", "target_commitish", "draft"} {
 			if _, ok := params[k]; ok {
 				refuseImmutable(r)
 			}

@@ -457,6 +457,24 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 			*p = r12RemakeReady(w, p.commit, []byte(sha([]byte("1\n"))+"  FORMAT\n"))
 			r2PublicButNot(w, p, func(*ghState, *ghRelease) {})
 		}, "tag_taken"},
+		// Review r2 of the code (中, 低1, 低2: the read-back after the call
+		// judged things an immutable release can still change, and judged
+		// them only after the call that cannot be taken back): what a
+		// published release shows besides its four promised facts is checked
+		// on the draft, before any write — the fixed template's name and notes
+		// (怎么做「说明用固定模板」), not a prerelease (GitHub never marks one
+		// latest, 怎么做「标成最新」).
+		{"the draft is marked prerelease: draft_mismatch", func(w *world, p *pdReady) {
+			pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) { r.Prerelease = true })
+		}, "draft_mismatch"},
+		{"the draft's notes are not the fixed template: draft_mismatch", func(w *world, p *pdReady) {
+			pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) { r.Body = "notes edited by hand after he saw them" })
+			p.body = "notes edited by hand after he saw them"
+		}, "draft_mismatch"},
+		{"the draft's name is not the fixed template: draft_mismatch", func(w *world, p *pdReady) {
+			pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) { r.Name = "v0.1.0 (edited)" })
+			p.name = "v0.1.0 (edited)"
+		}, "draft_mismatch"},
 		{"the tag on the commit, the release public but not immutable: tag_taken", func(w *world, p *pdReady) {
 			r2PublicButNot(w, p, func(_ *ghState, r *ghRelease) { r.Immutable = false })
 		}, "tag_taken"},
