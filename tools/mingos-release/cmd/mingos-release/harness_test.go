@@ -54,9 +54,12 @@ package main
 //   - machine output: stdout exactly one JSON object, stderr silent.
 //   - every output carries program "mingos-release" (--version adds version,
 //     commit and modified; only program and a non-empty version are read).
-//   - build: commit (full sha), dir (absolute path of the release
-//     directory), files[{name, size, sha256}] — every file it wrote, the
-//     programs and SHA256SUMS.
+//   - build <commit> [--out <dir>]: commit (full sha), tag (v plus the
+//     version both programs carry), dir (absolute path of the release
+//     directory: the fixed one, or --out's), files[{name, size, sha256}] —
+//     every file it wrote, the programs, FORMAT and SHA256SUMS (intent
+//     2026-12-18「`build` 加输出目录选项编进运行临时目录」「它编出的发布目录同样带
+//     `FORMAT`」).
 //   - publish --dry-run: dry_run true, commit, tag, files[{name, size,
 //     sha256}] (every file it would upload), notes (the release notes in
 //     full).
@@ -140,6 +143,14 @@ const (
 	tokenVar         = "GH_TOKEN"
 )
 
+// bdFormatName and bdFormatContent are the release format's version file
+// and the bytes the intent gives it (「`FORMAT` 只写一个数（最低读者版本，现为 1）」:
+// the number and one newline), written out by hand.
+const (
+	bdFormatName    = "FORMAT"
+	bdFormatContent = "1\n"
+)
+
 // The fake list (format of the private list, see the header).
 const fakeWords = "# made-up words for the release tool's tests\nquillfeather\nzorbwick !docs\n"
 
@@ -150,9 +161,11 @@ var platforms = []struct{ goos, goarch string }{
 }
 
 // wantNames is the file set of a release directory, written out by hand:
-// the eight programs and SHA256SUMS, no darwin/amd64.
+// the eight programs, FORMAT and SHA256SUMS, no darwin/amd64 (intent
+// 2026-12-18 ⑥「发布格式…加格式版本号」:「发布格式文件 `FORMAT` 只写一个数（最低读者版本，现为
+// 1），列进 `SHA256SUMS`」 — the requirement changed from nine files to ten).
 var wantNames = []string{
-	"SHA256SUMS",
+	"FORMAT", "SHA256SUMS",
 	"mingos-install_darwin_arm64", "mingos-install_linux_amd64", "mingos-install_linux_arm64", "mingos-install_windows_amd64.exe",
 	"mingos_darwin_arm64", "mingos_linux_amd64", "mingos_linux_arm64", "mingos_windows_amd64.exe",
 }
@@ -422,6 +435,23 @@ var variants = map[string]struct {
 		}
 		return nil
 	}},
+	// bdbeta: as v020, every "0.1.0" reads "0.1.0-beta" — both programs carry
+	// a version with a suffix (intent「不加 -beta 后缀」).
+	"bdbeta": {version: "0.1.0-beta", edit: func(files map[string][]byte) error {
+		return bdSetVersion(files, "0.1.0-beta", "root/", "install/", "shared/")
+	}},
+	// bdsplit: only the installer's sources (install/) read "0.2.0": the root
+	// carries 0.1.0, the installer 0.2.0 (intent「两个不一致 → 拒」).
+	"bdsplit": {version: "", edit: func(files map[string][]byte) error {
+		return bdSetVersion(files, "0.2.0", "install/")
+	}},
+	// bdbrokenwin: the root does not compile for Windows (a file only that
+	// system builds holds a syntax error); every other program does — a
+	// build that fails part way (intent ⑤「构建中途失败后不留临时目录」).
+	"bdbrokenwin": {version: "0.1.0", edit: func(files map[string][]byte) error {
+		files["root/cmd/mingos/zz_broken_windows.go"] = []byte("package main\n\nfunc broken( {\n")
+		return nil
+	}},
 	"tainted": {version: "0.1.0", edit: func(files map[string][]byte) error {
 		for prog, taint := range taints {
 			pkg, goos, goarch := programPackage(prog)
@@ -430,6 +460,28 @@ var variants = map[string]struct {
 		}
 		return nil
 	}},
+}
+
+// bdSetVersion turns every "0.1.0" of the non-test Go sources under the
+// given top-level directories into v; it is an error when none holds it.
+func bdSetVersion(files map[string][]byte, v string, tops ...string) error {
+	n := 0
+	for p, data := range files {
+		if !strings.HasSuffix(p, ".go") || !bytes.Contains(data, []byte(`"0.1.0"`)) {
+			continue
+		}
+		for _, top := range tops {
+			if strings.HasPrefix(p, top) {
+				files[p] = bytes.ReplaceAll(data, []byte(`"0.1.0"`), []byte(`"`+v+`"`))
+				n++
+				break
+			}
+		}
+	}
+	if n == 0 {
+		return fmt.Errorf(`no Go source under %v holds "0.1.0": the fixture no longer finds the version constants`, tops)
+	}
+	return nil
 }
 
 // taints is what each program of variant tainted keeps: every program one
@@ -562,14 +614,14 @@ func reference(t testing.TB, name string, c string) []built {
 }
 
 // referenceFiles is the release directory of the reference build of c:
-// the eight programs and their SHA256SUMS, by name.
+// the eight programs, FORMAT and SHA256SUMS over the nine, by name.
 func referenceFiles(t testing.TB, name, c string) map[string][]byte {
 	t.Helper()
 	ref := reference(t, name, c)
 	shared.mu.Lock()
 	dir := shared.refs[name+"@"+c].dir
 	shared.mu.Unlock()
-	out := map[string][]byte{sumsName: []byte(wantSums(ref))}
+	out := map[string][]byte{sumsName: []byte(wantSums(bdWithFormat(ref))), bdFormatName: []byte(bdFormatContent)}
 	for _, f := range ref {
 		data, err := os.ReadFile(filepath.Join(dir, f.Name))
 		if err != nil {
@@ -620,12 +672,14 @@ func buildReference(s seed, key, c string) ([]built, string, error) {
 
 // checkSums holds a SHA256SUMS to the intent (「`SHA256SUMS` 要用裸文件名在发布目录里
 // 生成」) in the format the installer and shasum -c read: exactly one line
-// per program, "<hex>  <name>" or "<hex> *<name>", the name bare, the
-// fingerprint the program's; the order of the lines is free.
+// per program and one for FORMAT (intent 2026-12-18 ⑥「`FORMAT`…列进
+// `SHA256SUMS`」, its fingerprint that of bdFormatContent), "<hex>  <name>"
+// or "<hex> *<name>", the name bare, the fingerprint the file's; the order
+// of the lines is free.
 func checkSums(t *testing.T, data []byte, programs []built) {
 	t.Helper()
 	want := map[string]string{}
-	for _, p := range programs {
+	for _, p := range bdWithFormat(programs) {
 		want[p.Name] = p.SHA256
 	}
 	got := map[string]string{}
@@ -645,8 +699,17 @@ func checkSums(t *testing.T, data []byte, programs []built) {
 		got[name] = strings.ToLower(sum)
 	}
 	if mustJSON(got) != mustJSON(want) {
-		t.Errorf("SHA256SUMS holds %v; want one line for each of the eight programs, %v", got, want)
+		t.Errorf("SHA256SUMS holds %v; want one line for each of the eight programs and FORMAT, %v", got, want)
 	}
+}
+
+// bdWithFormat is files with FORMAT's entry added (or kept, when there),
+// sorted by name: what SHA256SUMS lists beside the programs.
+func bdWithFormat(files []built) []built {
+	out := slices.DeleteFunc(slices.Clone(files), func(f built) bool { return f.Name == bdFormatName })
+	out = append(out, built{Name: bdFormatName, Size: int64(len(bdFormatContent)), SHA256: sha([]byte(bdFormatContent))})
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // wantSums is SHA256SUMS for the bare names, sorted by name: "<hex>

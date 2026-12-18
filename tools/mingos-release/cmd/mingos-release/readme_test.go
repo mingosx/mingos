@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -214,7 +215,13 @@ func runSteps(t *testing.T, w *world, dir string, run []string, pageURL string) 
 // --version with head's commit. Then the same run against a page whose
 // installer for this machine is a script that only leaves a marker
 // (SHA256SUMS unchanged): the run must fail and never start it — no
-// marker, no root. At least one run must be for this machine. A README
+// marker, no root. And the same run against a page whose installer is
+// that marker script with SHA256SUMS vouching for it, but whose FORMAT has
+// one byte changed (its line in SHA256SUMS that of the right FORMAT): the
+// run must fail before it starts the installer — no marker, no root —
+// which it does only when it downloads FORMAT and checks it with the rest
+// (intent 2026-12-18 测什么「⑧…四段装法都下 `FORMAT` 并核它」「改一个字节 → 过不了」). At
+// least one run must be for this machine. A README
 // step that insists on https (curl --proto '=https') cannot run against
 // the local page; that is a limit of this stand-in, not of README.
 //
@@ -266,8 +273,54 @@ func TestReadmeInstallStepsInstallTheReleaseAsWritten(t *testing.T) {
 			for _, p := range refusedTampered("README's steps", out, err, marker, home) {
 				t.Error(p)
 			}
+
+			dir = filepath.Join(w.root, fmt.Sprint("readme-format-", i))
+			marker = filepath.Join(dir, "the-installer-ran-past-a-changed-FORMAT")
+			page.mu.Lock()
+			page.files = bdFormatTampered(t, good, plat, marker)
+			page.mu.Unlock()
+			out, err, home = runSteps(t, w, dir, run, srv.URL)
+			page.mu.Lock()
+			page.files = good
+			page.mu.Unlock()
+			for _, p := range refusedTampered("README's steps with FORMAT changed", out, err, marker, home) {
+				t.Error(p)
+			}
 		})
 	}
+}
+
+// bdFormatTampered is the release page good with FORMAT changed in one
+// byte ("1\n" → "2\n") while SHA256SUMS keeps FORMAT's right line, and
+// this machine's installer replaced by a script leaving marker, which
+// SHA256SUMS vouches for (its line recomputed): only a check of FORMAT
+// stops a run before that script.
+func bdFormatTampered(t *testing.T, good map[string][]byte, plat, marker string) map[string][]byte {
+	t.Helper()
+	if string(good[bdFormatName]) != bdFormatContent {
+		t.Fatalf("the page's FORMAT is %q; want %q to change", good[bdFormatName], bdFormatContent)
+	}
+	out := map[string][]byte{}
+	for n, d := range good {
+		out[n] = d
+	}
+	inst := "mingos-install_" + plat
+	script := []byte("#!/bin/sh\n: > '" + marker + "'\n")
+	out[inst] = script
+	out[bdFormatName] = []byte("2\n")
+	var sums strings.Builder
+	found := false
+	for _, line := range strings.Split(strings.TrimRight(string(good[sumsName]), "\n"), "\n") {
+		if strings.HasSuffix(line, "  "+inst) {
+			line, found = sha(script)+"  "+inst, true
+		}
+		sums.WriteString(line + "\n")
+	}
+	if !found || !strings.Contains(sums.String(), "  "+bdFormatName+"\n") {
+		t.Fatalf("the page's SHA256SUMS lacks a line for %s or FORMAT:\n%s", inst, good[sumsName])
+	}
+	out[sumsName] = []byte(sums.String())
+	return out
 }
 
 // refusedTampered is the judgement on a run of README's steps against a
@@ -291,14 +344,19 @@ func refusedTampered(what string, out []byte, err error, marker, home string) []
 
 // sampleReadme is a README of the shape the README test must accept: one
 // "## " section, a block per system, each preparing a download directory,
-// downloading three files, checking them, starting the installer. curlFlags
-// lets the control break it.
-func sampleReadme(curlFlags string) string {
+// downloading four files (FORMAT among them unless format is false),
+// checking them, starting the installer. curlFlags and format let the
+// control break it.
+func sampleReadme(curlFlags string, format bool) string {
 	block := func(plat string) string {
+		formatLine := ""
+		if format {
+			formatLine = "curl " + curlFlags + " " + releasesURL + "download/v0.1.0/FORMAT\n"
+		}
 		return "```sh\nmkdir -p ~/mingos-download && cd ~/mingos-download\n" +
 			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/mingos_" + plat + "\n" +
 			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/mingos-install_" + plat + "\n" +
-			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/SHA256SUMS\n" +
+			"curl " + curlFlags + " " + releasesURL + "download/v0.1.0/SHA256SUMS\n" + formatLine +
 			"shasum -a 256 -c --ignore-missing SHA256SUMS &&\n" +
 			"  chmod +x mingos-install_" + plat + " &&\n" +
 			"  ./mingos-install_" + plat + " install --from \"$PWD\"\n```\n"
@@ -315,15 +373,18 @@ func sampleReadme(curlFlags string) string {
 // run installs the reference release of head from the local releases page
 // and leaves a root answering head's commit; against a page whose installer
 // SHA256SUMS does not vouch for, the same run fails without starting it;
-// the same README without curl's -L (redirects not followed) fails; the
-// judgement on tampered runs (refusedTampered) speaks on each of its three
-// conditions alone.
+// the same README without curl's -L (redirects not followed) fails; against
+// a page whose FORMAT has one byte changed (installer a vouched-for marker
+// script, see bdFormatTampered) that run fails without starting it, while
+// the same sample without the FORMAT download runs the marker script (the
+// FORMAT check is what tells them apart); the judgement on tampered runs
+// (refusedTampered) speaks on each of its three conditions alone.
 //
 //mingos:tier 2
 func TestHarnessReadmeOracleJudgesRightAndWrongReadmes(t *testing.T) {
 	setup(t)
 	plat := runtime.GOOS + "_" + runtime.GOARCH
-	runs, all := readmeRuns(sampleReadme("-fsSLO"), plat)
+	runs, all := readmeRuns(sampleReadme("-fsSLO", true), plat)
 	if len(runs) != 1 || all != 3 {
 		t.Fatalf("readmeRuns found %d runs for %s, %d in all; want 1 and 3", len(runs), plat, all)
 	}
@@ -339,7 +400,7 @@ func TestHarnessReadmeOracleJudgesRightAndWrongReadmes(t *testing.T) {
 	if err != nil || !strings.Contains(string(v), w.seed.head) {
 		t.Errorf("after the right sample's steps the root says %s (%v); want commit %s", v, err, w.seed.head)
 	}
-	bad, _ := readmeRuns(sampleReadme("-fsSO"), plat)
+	bad, _ := readmeRuns(sampleReadme("-fsSO", true), plat)
 	if _, err, _ := runSteps(t, w, filepath.Join(w.root, "sample-bad"), bad[0], srv.URL); err == nil {
 		t.Errorf("a README whose curl does not follow redirects passed")
 	}
@@ -363,6 +424,28 @@ func TestHarnessReadmeOracleJudgesRightAndWrongReadmes(t *testing.T) {
 	if p := refusedTampered("the right sample", nil, err, marker, home); len(p) != 0 {
 		t.Errorf("the right sample against a tampered installer is judged wrong: %q", p)
 	}
+
+	// FORMAT changed in one byte: the sample that downloads FORMAT stops
+	// before the installer; the one that does not runs it.
+	noFormat, _ := readmeRuns(sampleReadme("-fsSLO", false), plat)
+	for _, row := range []struct {
+		name    string
+		run     []string
+		refused bool
+	}{{"with FORMAT", runs[0], true}, {"without FORMAT", noFormat[0], false}} {
+		dir := filepath.Join(w.root, "sample-format-"+strings.ReplaceAll(row.name, " ", "-"))
+		marker := filepath.Join(dir, "ran-past-a-changed-FORMAT")
+		page.mu.Lock()
+		page.files = bdFormatTampered(t, good, plat, marker)
+		page.mu.Unlock()
+		_, err, home := runSteps(t, w, dir, row.run, srv.URL)
+		page.mu.Lock()
+		page.files = good
+		page.mu.Unlock()
+		if p := refusedTampered(row.name, nil, err, marker, home); (len(p) == 0) != row.refused {
+			t.Errorf("the sample %s against a changed FORMAT: refusedTampered says %q; want it refused: %v", row.name, p, row.refused)
+		}
+	}
 	// Each of refusedTampered's three conditions alone makes it speak.
 	ranMarker := filepath.Join(w.root, "judge-ran")
 	w.write(ranMarker, "")
@@ -380,5 +463,256 @@ func TestHarnessReadmeOracleJudgesRightAndWrongReadmes(t *testing.T) {
 		if p := refusedTampered(name, nil, args.err, args.marker, args.home); len(p) != 1 {
 			t.Errorf("refusedTampered on a run that only %s says %q; want exactly that", name, p)
 		}
+	}
+}
+
+// bdReadme is the module's README as it is in the working tree.
+func bdReadme(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(projectRoot(t), "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// bdFence is one fenced code block of a README: its info string and text.
+type bdFence struct{ info, text string }
+
+func bdFences(readme string) []bdFence {
+	var out []bdFence
+	inside := false
+	var cur bdFence
+	for _, line := range strings.Split(readme, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !inside {
+			if info, ok := strings.CutPrefix(trimmed, "```"); ok {
+				inside, cur = true, bdFence{info: strings.TrimSpace(info)}
+			}
+			continue
+		}
+		if trimmed == "```" {
+			inside = false
+			out = append(out, cur)
+			continue
+		}
+		cur.text += line + "\n"
+	}
+	return out
+}
+
+// bdSystems are README's four install sections (intent ⑦「README 补 Windows 手动装法」
+// and the release's four systems): the label the section carries and the
+// platform part of its file names.
+var bdSystems = []struct{ label, plat string }{
+	{"macOS (Apple silicon)", "darwin_arm64"},
+	{"Linux (x86-64)", "linux_amd64"},
+	{"Linux (ARM64)", "linux_arm64"},
+	{"Windows (x86-64)", "windows_amd64"},
+}
+
+// bdInstallProblems judges README's install sections, one per system: its
+// label is there; exactly one code block downloads that system's root
+// from releases/latest/download/, and that block also downloads the
+// installer, SHA256SUMS and FORMAT from there, checks the fingerprints
+// (shasum -a 256 -c or sha256sum -c; on Windows Get-FileHash against
+// SHA256SUMS) and installs with the installer's install --from.
+func bdInstallProblems(readme string) []string {
+	var p []string
+	latest := releasesURL + "latest/download/"
+	for _, sys := range bdSystems {
+		if !strings.Contains(readme, sys.label) {
+			p = append(p, sys.label+": no section of that label")
+		}
+		exe := ""
+		if strings.HasPrefix(sys.plat, "windows") {
+			exe = ".exe"
+		}
+		var blocks []string
+		for _, f := range bdFences(readme) {
+			if strings.Contains(f.text, latest+"mingos_"+sys.plat+exe) {
+				blocks = append(blocks, f.text)
+			}
+		}
+		if len(blocks) != 1 {
+			p = append(p, fmt.Sprintf("%s: %d code blocks download %s; want exactly one", sys.label, len(blocks), "mingos_"+sys.plat+exe))
+			continue
+		}
+		b := blocks[0]
+		for _, name := range []string{"mingos-install_" + sys.plat + exe, sumsName, bdFormatName} {
+			if !strings.Contains(b, latest+name) {
+				p = append(p, sys.label+": the block does not download "+name+" from "+latest)
+			}
+		}
+		if exe == "" {
+			if !strings.Contains(b, "shasum -a 256 -c") && !strings.Contains(b, "sha256sum -c") {
+				p = append(p, sys.label+": the block does not check SHA256SUMS with shasum -a 256 -c or sha256sum -c")
+			}
+		} else if !strings.Contains(b, "Get-FileHash") || strings.Count(b, sumsName) < 2 {
+			p = append(p, sys.label+": the block does not check the files with Get-FileHash against SHA256SUMS")
+		}
+		if !strings.Contains(b, "install --from") {
+			p = append(p, sys.label+": the block does not install with the installer's install --from")
+		}
+	}
+	return p
+}
+
+// bdSampleInstall is a README of the shape bdInstallProblems must accept:
+// a section per system, the Windows one in PowerShell; drop names a file
+// (or "section") left out of the Windows section.
+func bdSampleInstall(drop string) string {
+	latest := releasesURL + "latest/download/"
+	var b strings.Builder
+	b.WriteString("# mingos\n\n## Install\n\n")
+	for _, sys := range bdSystems[:3] {
+		check := "shasum -a 256 -c --ignore-missing SHA256SUMS"
+		if strings.HasPrefix(sys.plat, "linux") {
+			check = "sha256sum -c --ignore-missing SHA256SUMS"
+		}
+		fmt.Fprintf(&b, "%s:\n\n```sh\ncurl -fsSLO %smingos_%s &&\n  curl -fsSLO %smingos-install_%s &&\n  curl -fsSLO %sSHA256SUMS &&\n  curl -fsSLO %sFORMAT &&\n  %s &&\n  ./mingos-install_%s install --from \"$PWD\"\n```\n\n",
+			sys.label, latest, sys.plat, latest, sys.plat, latest, latest, check, sys.plat)
+	}
+	if drop == "section" {
+		return b.String()
+	}
+	b.WriteString("Windows (x86-64):\n\n```powershell\n")
+	for _, n := range []string{"mingos_windows_amd64.exe", "mingos-install_windows_amd64.exe", sumsName, bdFormatName} {
+		if n != drop {
+			fmt.Fprintf(&b, "Invoke-WebRequest -Uri %s%s -OutFile %s\n", latest, n, n)
+		}
+	}
+	b.WriteString("foreach ($line in Get-Content SHA256SUMS) { $sum, $name = $line -split '  '; if ((Get-FileHash $name).Hash -ne $sum) { throw \"$name\" } }\n")
+	b.WriteString(".\\mingos-install_windows_amd64.exe install --from \"$PWD\"\n```\n")
+	return b.String()
+}
+
+// Intent 测什么「⑦README 补 Windows 手动装法」:「Windows 那台照 README 里 Windows 那一段原文装成」;
+// 「⑧README 不再写…」:「四段装法都下 `FORMAT` 并核它」; 怎么做「README 四段装法都多下这个文件并核它」.
+// What this test can see on this machine is the shape of the four
+// sections; the Mac or Linux one is also run as written
+// (TestReadmeInstallStepsInstallTheReleaseAsWritten). The Windows one is
+// not run here — no test of this package runs on Windows — and is run as
+// written by the release workflow's Windows smoke job, on the real
+// release (intent「四台冒烟……把 README 里对应系统那一段原文只换下载地址前缀照跑」).
+// Oracle: the judge (bdInstallProblems) accepts a hand-written sample with
+// four sections and refuses it with FORMAT left out of the Windows block,
+// with the Windows section left out, with the check left out of a Linux
+// block; then README itself has no problem.
+func TestReadmeHasAnInstallSectionPerSystemDownloadingAndCheckingFORMAT(t *testing.T) {
+	if p := bdInstallProblems(bdSampleInstall("")); len(p) != 0 {
+		t.Fatalf("the judge refuses the right sample: %q", p)
+	}
+	for _, row := range []struct{ name, readme, want string }{
+		{"Windows without FORMAT", bdSampleInstall(bdFormatName), "Windows (x86-64): the block does not download FORMAT"},
+		{"no Windows section", bdSampleInstall("section"), "Windows (x86-64): no section"},
+		{"a Linux block without the check", strings.Replace(bdSampleInstall(""), "sha256sum -c --ignore-missing SHA256SUMS &&\n  ./mingos-install_linux_arm64", "./mingos-install_linux_arm64", 1), "Linux (ARM64): the block does not check"},
+	} {
+		p := bdInstallProblems(row.readme)
+		if !slices.ContainsFunc(p, func(s string) bool { return strings.HasPrefix(s, row.want) }) {
+			t.Errorf("the judge on the sample %s says %q; want a problem starting %q", row.name, p, row.want)
+		}
+	}
+	for _, p := range bdInstallProblems(bdReadme(t)) {
+		t.Errorf("README: %s", p)
+	}
+}
+
+// bdAttestProblems judges README's way to check where a release's files
+// come from: a code block runs gh attestation verify with --repo
+// mingosx/mingos and --signer-workflow naming the release workflow by its
+// path (not a tag ref: no "@refs/tags/" anywhere in README), and README
+// says to log in to gh first (gh auth login).
+func bdAttestProblems(readme string) []string {
+	var p []string
+	var block string
+	for _, f := range bdFences(readme) {
+		if strings.Contains(f.text, "gh attestation verify") {
+			block = f.text
+			break
+		}
+	}
+	if block == "" {
+		return append(p, "no code block runs gh attestation verify")
+	}
+	if !strings.Contains(block, "--repo mingosx/mingos") {
+		p = append(p, "gh attestation verify without --repo mingosx/mingos")
+	}
+	if !strings.Contains(block, "--signer-workflow mingosx/mingos/.github/workflows/release.yml") {
+		p = append(p, "gh attestation verify without --signer-workflow mingosx/mingos/.github/workflows/release.yml")
+	}
+	if strings.Contains(readme, "@refs/tags/") {
+		p = append(p, "README names a tag ref (@refs/tags/)")
+	}
+	if !strings.Contains(readme, "gh auth login") {
+		p = append(p, "README does not say to log in to gh first (gh auth login)")
+	}
+	return p
+}
+
+// Intent 测什么「v0.1.0 带来源证明」:「每个文件（8 个程序加 `FORMAT`）照 README 的核法在四台上都过
+// （`--signer-workflow` 指 `release.yml`，不指标签 ref）；改一个字节 → 过不了；README 写明核法要先登录
+// gh」; 他要什么「README 写核法」. Whether the check passes on the real release, and
+// fails on a changed byte, is seen only on GitHub (the smoke jobs and the
+// main session); here, the text.
+// Oracle: the judge accepts a hand-written right sample and refuses each
+// mutation of it — no verify block, --repo dropped, --signer-workflow
+// dropped, a tag ref added, the login line dropped — with exactly that
+// problem; then README itself has no problem.
+func TestReadmeSaysHowToCheckTheAttestationsAgainstTheReleaseWorkflow(t *testing.T) {
+	good := "## Check where the files come from\n\nLog in to gh first: `gh auth login`.\n\n```sh\n" +
+		"for f in mingos_* mingos-install_* FORMAT; do\n  gh attestation verify \"$f\" --repo mingosx/mingos --signer-workflow mingosx/mingos/.github/workflows/release.yml || break\ndone\n```\n"
+	if p := bdAttestProblems(good); len(p) != 0 {
+		t.Fatalf("the judge refuses the right sample: %q", p)
+	}
+	for _, row := range []struct{ name, readme, want string }{
+		{"no verify block", strings.ReplaceAll(good, "gh attestation verify", "echo"), "no code block runs gh attestation verify"},
+		{"no --repo", strings.ReplaceAll(good, "--repo mingosx/mingos ", ""), "gh attestation verify without --repo mingosx/mingos"},
+		{"no --signer-workflow", strings.ReplaceAll(good, " --signer-workflow mingosx/mingos/.github/workflows/release.yml", ""), "gh attestation verify without --signer-workflow mingosx/mingos/.github/workflows/release.yml"},
+		{"a tag ref", strings.ReplaceAll(good, "release.yml", "release.yml@refs/tags/v0.1.0"), "README names a tag ref (@refs/tags/)"},
+		{"no login", strings.ReplaceAll(good, "`gh auth login`", "nothing"), "README does not say to log in to gh first (gh auth login)"},
+	} {
+		if p := bdAttestProblems(row.readme); !slices.Equal(p, []string{row.want}) {
+			t.Errorf("the judge on the sample %s says %q; want exactly %q", row.name, p, row.want)
+		}
+	}
+	for _, p := range bdAttestProblems(bdReadme(t)) {
+		t.Errorf("README: %s", p)
+	}
+}
+
+// bdRunClaims are the ways README has said, per system, whether its
+// programs or steps were ever run (README before intent 2026-12-18: 「Linux、
+// Windows 的程序只编过、没在那两个系统上跑过」, "have never been run on those
+// systems", "have not been run on Linux"); case is ignored.
+var bdRunClaims = []string{"been run", "not run on", "只编过", "没跑过", "跑过"}
+
+func bdRunClaimsIn(readme string) []string {
+	var hits []string
+	lower := strings.ToLower(readme)
+	for _, c := range bdRunClaims {
+		if strings.Contains(lower, c) {
+			hits = append(hits, c)
+		}
+	}
+	return hits
+}
+
+// Intent ⑧「README 不再写「只编过没跑过」这种随时会变的话，只写装法与核法——三系统冒烟是必过关、没跑过就公开
+// 不了」, 测什么「⑧README 里没有逐系统「跑没跑过」的句子」.
+// Oracle: the claims README carried before this intent (written out
+// here) are each found; a clean install sentence holds none; README now
+// holds none.
+func TestReadmeMakesNoClaimAboutWhichSystemsWereRun(t *testing.T) {
+	before := "- The Linux and Windows programs are built but have never been run on those\n  systems, and the Linux steps above have not been run on Linux.\n" +
+		"- Linux、Windows 的程序只编过、没在那两个系统上跑过，上面 Linux 的步骤也没在 Linux 上跑过。\n"
+	if got := bdRunClaimsIn(before); !slices.Equal(got, []string{"been run", "只编过", "跑过"}) {
+		t.Fatalf("on README's old sentences the claims found are %q; want been run, 只编过, 跑过", got)
+	}
+	if got := bdRunClaimsIn("Paste the whole block at once; the installer says where the root went.\n"); len(got) != 0 {
+		t.Fatalf("on a clean sentence the claims found are %q; want none", got)
+	}
+	if got := bdRunClaimsIn(bdReadme(t)); len(got) != 0 {
+		t.Errorf("README still says which systems were run: %q", got)
 	}
 }
