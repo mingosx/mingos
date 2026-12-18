@@ -138,7 +138,7 @@ func (w *world) mainHead() string {
 
 func (w *world) sideCommit(file string) string {
 	w.t.Helper()
-	other := filepath.Join(w.root, "side-"+file)
+	other := r10FreshDir(w, "side-"+file)
 	env := goEnv(filepath.Join(w.root, "gitonly-home"))
 	if _, err := gitIn(w.root, env, "clone", "-q", w.remote, other); err != nil {
 		w.t.Fatal(err)

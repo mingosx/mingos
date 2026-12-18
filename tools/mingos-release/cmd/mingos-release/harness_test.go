@@ -1454,7 +1454,7 @@ func (w *world) commitIn(dir, file, message string) string {
 // clone: the main checkout knows nothing of it (no fetch).
 func (w *world) pushFromElsewhere(file string) string {
 	w.t.Helper()
-	other := filepath.Join(w.root, "elsewhere-"+file)
+	other := r10FreshDir(w, "elsewhere-"+file)
 	env := goEnv(filepath.Join(w.root, "gitonly-home"))
 	if _, err := gitIn(w.root, env, "clone", "-q", w.remote, other); err != nil {
 		w.t.Fatal(err)
@@ -1495,4 +1495,18 @@ func (w *world) homePaths() []string {
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
+}
+
+// r10FreshDir is a new, empty directory below w.root named after prefix,
+// for a clone: tests that share one world across subtests (actFresh) call
+// the same helper more than once, and a fixed name would make the second
+// clone fail on the first one's directory (the developer's report,
+// 2026-12-18) — a red no implementation could turn green.
+func r10FreshDir(w *world, prefix string) string {
+	w.t.Helper()
+	dir, err := os.MkdirTemp(w.root, prefix+"-")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return dir
 }

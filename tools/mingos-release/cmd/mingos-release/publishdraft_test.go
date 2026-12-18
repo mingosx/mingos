@@ -198,7 +198,7 @@ func TestPublishDraftPreviewsWithDryRunAndWithoutYesPublishesNothing(t *testing.
 // clone, with rel (a path from the repository's root) written.
 func pdPushToMain(w *world, rel string) string {
 	w.t.Helper()
-	other := filepath.Join(w.root, "pd-elsewhere-"+strings.ReplaceAll(rel, "/", "-"))
+	other := r10FreshDir(w, "pd-elsewhere-"+strings.ReplaceAll(rel, "/", "-"))
 	env := goEnv(filepath.Join(w.root, "gitonly-home"))
 	if _, err := gitIn(w.root, env, "clone", "-q", w.remote, other); err != nil {
 		w.t.Fatal(err)
@@ -222,7 +222,7 @@ func pdPushToMain(w *world, rel string) string {
 // change (additions, removals, renames) is committed. Returns the commit.
 func r3PushToMain(w *world, name string, edit func(dir string)) string {
 	w.t.Helper()
-	other := filepath.Join(w.root, "r3-elsewhere-"+name)
+	other := r10FreshDir(w, "r3-elsewhere-"+name)
 	env := goEnv(filepath.Join(w.root, "gitonly-home"))
 	if _, err := gitIn(w.root, env, "clone", "-q", w.remote, other); err != nil {
 		w.t.Fatal(err)

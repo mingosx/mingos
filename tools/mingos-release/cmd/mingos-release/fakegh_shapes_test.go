@@ -519,7 +519,7 @@ func actItoa(n int64) string { return strconv.FormatInt(n, 10) }
 // everything and pushes it to refs/heads/<branch>; it returns the commit.
 func r2SideCommit(t *testing.T, w *world, branch string, edit func(dir string)) string {
 	t.Helper()
-	dir := filepath.Join(w.root, "side-"+branch)
+	dir := r10FreshDir(w, "side-"+branch)
 	env := goEnv(filepath.Join(w.root, "gitonly-home"))
 	if _, err := gitIn(w.root, env, "clone", "-q", w.remote, dir); err != nil {
 		t.Fatal(err)
