@@ -8,6 +8,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -15,11 +18,12 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"unicode"
 
 	"github.com/mingosx/mingos/shared/testseal"
+	wordlist "github.com/mingosx/mingos/shared/words"
 )
 
 func TestMain(m *testing.M) { testseal.Main(m) }
@@ -53,71 +57,15 @@ func goTool() string {
 // other studio's name, the old series — live in a private list outside the
 // repository ([裁] 2026-12-15 06:16); the entry hands its path to the test
 // through wordsFileVar. This file holds only the scanning, and made-up words
-// for its controls.
+// for its controls. The list's format is read in one place, shared/words
+// (intent 2026-12-18 ②「私有词表两处解析收成一处」), which the release tool reads it
+// with too; its tests are there.
 const wordsFileVar = "MINGOS_FORBIDDEN_WORDS_FILE"
-
-// forbidden is one word of the list, and where it is checked.
-type forbidden struct {
-	word          string // lower case: the scan ignores case
-	outsideOfDocs bool   // " !docs" after the word: not checked under the top-level docs/ (the old series may be named in history there)
-	line          int    // its line in the list, for reports that never repeat the word
-}
-
-// parseWordList reads the list's format. The main session's dispatch of
-// 2026-12-15 set it: one word per line, case ignored; a line starting with #
-// is a comment; " !docs" after a word keeps it out of docs/; blank lines
-// skipped. The tester set the edges (to be registered by the main session):
-// spaces around a line do not count; a comment may be indented; the marker
-// is exactly one space and lower case; a word holds no space of any kind
-// (Unicode spaces and a byte order mark included); any other line makes the
-// whole list unusable — a line misread as a word would silently never match.
-func parseWordList(data []byte) ([]forbidden, error) {
-	var out []forbidden
-	for i, raw := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		f := forbidden{line: i + 1}
-		if w, ok := strings.CutSuffix(line, " !docs"); ok {
-			line, f.outsideOfDocs = w, true
-		}
-		if line == "" || strings.ContainsFunc(line, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }) ||
-			strings.Contains(strings.ToLower(line), "!docs") {
-			return nil, fmt.Errorf("line %d of the word list is not one word, optionally followed by \" !docs\"", i+1)
-		}
-		f.word = strings.ToLower(line)
-		out = append(out, f)
-	}
-	return out, nil
-}
-
-// loadWordList reads the list path names. why is empty when the words can be
-// used; otherwise it says why the repository cannot be judged — given but
-// not absolute, unreadable, not of the format, or holding no word ([裁]
-// 06:16: such a run records the scan not processed).
-func loadWordList(path string) (words []forbidden, why string) {
-	if !filepath.IsAbs(path) {
-		return nil, wordsFileVar + " is not an absolute path"
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, "the word list named by " + wordsFileVar + " cannot be read: " + err.Error()
-	}
-	words, err = parseWordList(data)
-	if err != nil {
-		return nil, err.Error()
-	}
-	if len(words) == 0 {
-		return nil, "the word list named by " + wordsFileVar + " holds no word"
-	}
-	return words, ""
-}
 
 // scanTracked judges one tracked file: its path and its content, both
 // public in the repository (review r2 L3). It returns the indexes (in
 // words) of the words found.
-func scanTracked(words []forbidden, path string, content []byte) []int {
+func scanTracked(words []wordlist.Word, path string, content []byte) []int {
 	hits := scanForForbidden(words, path, content)
 	for _, h := range scanForForbidden(words, path, []byte(path)) {
 		if !slices.Contains(hits, h) {
@@ -130,110 +78,42 @@ func scanTracked(words []forbidden, path string, content []byte) []int {
 
 // scanForForbidden is the single judging function used both for the real
 // tracked files and for the controls below.
-func scanForForbidden(words []forbidden, path string, content []byte) []int {
+func scanForForbidden(words []wordlist.Word, path string, content []byte) []int {
 	lower := bytes.ToLower(content)
 	inDocs := strings.HasPrefix(filepath.ToSlash(path), "docs/")
 	var hits []int
 	for i, f := range words {
-		if f.outsideOfDocs && inDocs {
+		if f.DocsExempt && inDocs {
 			continue
 		}
-		if bytes.Contains(lower, []byte(f.word)) {
+		if bytes.Contains(lower, []byte(f.Text)) {
 			hits = append(hits, i)
 		}
 	}
 	return hits
 }
 
-// The list's format (the dispatch of 2026-12-15:「格式：一行一个词，不分大小写；# 开头是
-// 注释；词后带 " !docs" 的不扫 docs/；空行忽略」) and the edges the tester set (see
-// parseWordList; review r14 中2, r15 低1: every edge, each where the right
-// reading and an easy wrong one differ). Oracle: lists written by
-// hand with made-up words, and the entries — or the refusal — each gives.
-func TestWordListFormat(t *testing.T) {
-	good := "# a comment\r\n\n   \n  # an indented comment\nZorblax\n  quuxfrob !docs  \nwib#ble\n"
-	want := []forbidden{{word: "zorblax", line: 5}, {word: "quuxfrob", outsideOfDocs: true, line: 6}, {word: "wib#ble", line: 7}}
-	if got, err := parseWordList([]byte(good)); err != nil || !slices.Equal(got, want) {
-		t.Errorf("parseWordList(good) = %+v, %v; want %+v", got, err, want)
-	}
-	if got, err := parseWordList([]byte("# only comments\n\n")); err != nil || len(got) != 0 {
-		t.Errorf("a list of comments and blank lines gave %+v, %v; want no word and no error", got, err)
-	}
-	for name, bad := range map[string]string{
-		"marker in upper case":           "zorblax !DOCS\n",
-		"marker after a tab":             "zorblax\t!docs\n",
-		"marker after two spaces":        "zorblax  !docs\n",
-		"two words on a line":            "zorb lax\n",
-		"the marker alone":               "!docs\n",
-		"a good line, then a bad one":    "zorblax\nquux frob\n",
-		"marker in upper case, no space": "zorblax!DOCS\n",
-		"a byte order mark":              "\ufeffzorblax\n",
-		"a no-break space inside":        "zorb\u00a0lax\n",
-		"an ideographic space inside":    "zorb\u3000lax\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got, err := parseWordList([]byte(bad)); err == nil {
-				t.Errorf("parseWordList(%q) = %+v and no error; a line not of the format must make the list unusable", bad, got)
-			}
-		})
-	}
-}
-
-// [裁] 06:16「给了却读不出，或读出零个词，记没处理完」(review r14 中1). Oracle: each
-// way the given list can fail gives a reason (the real scan then skips —
-// the entry's 'not processed'); a good list gives its words and no reason.
-func TestWordListThatCannotBeUsedGivesAReason(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, content string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	if words, why := loadWordList(write("good.txt", "zorblax\n")); why != "" || len(words) != 1 {
-		t.Fatalf("control: a good list gave %+v, %q", words, why)
-	}
-	rows := []struct {
-		name, path, says string // says: what the reason must name, to tell the rows apart (review r15 低2)
-	}{
-		{"not there", filepath.Join(dir, "missing.txt"), "cannot be read"},
-		{"a directory", dir, "cannot be read"},
-		{"relative path", "repo_test.go", "absolute"}, // exists relative to the package directory: only the rule refuses it
-		{"no word", write("empty.txt", "# nothing here\n\n"), "no word"},
-		{"not of the format", write("bad.txt", "zorb lax\n"), "line 1"},
-	}
-	for _, r := range rows {
-		t.Run(r.name, func(t *testing.T) {
-			words, why := loadWordList(r.path)
-			if why == "" {
-				t.Errorf("loadWordList(%s) = %+v and no reason; the repository cannot be judged with it", r.name, words)
-			} else if !strings.Contains(why, r.says) {
-				t.Errorf("loadWordList(%s) reason %q does not say %q", r.name, why, r.says)
-			}
-		})
-	}
-}
-
 // reportName is how a report names tracked file number n (from 0) of git
 // ls-files: by its path, unless the path holds any word of the list — then
 // by its number only, in every report about that file (review r15 中2, r16
 // 中1).
-func reportName(words []forbidden, n int, path string) string {
+func reportName(words []wordlist.Word, n int, path string) string {
 	if len(scanForForbidden(words, path, []byte(path))) > 0 {
 		return fmt.Sprintf("number %d of git ls-files (path withheld)", n+1)
 	}
 	return path
 }
 
+// scanSampleWords are the made-up words of the scan's controls, written out
+// as the list "zorblax\nquuxfrob !docs\n" reads (shared/words checks that
+// reading), so the controls stand on the scan alone.
+var scanSampleWords = []wordlist.Word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}}
+
 // Oracle for reportName (review r16 中1): with made-up words, a path holding
 // one where it counts is never shown; a clean path is, and so is a docs/
 // path holding only a !docs word (that is allowed there, as public as ever).
 func TestAReportNeverShowsAPathHoldingAWord(t *testing.T) {
-	words, err := parseWordList([]byte("zorblax\nquuxfrob !docs\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	words := scanSampleWords
 	for _, path := range []string{"root/zorblax/x.go", "root/quuxfrob.go", "docs/zorblax.md", "ROOT/ZORBLAX.go"} {
 		if got := reportName(words, 4, path); strings.Contains(strings.ToLower(got), "zorblax") || strings.Contains(strings.ToLower(got), "quuxfrob") || !strings.Contains(got, "5") {
 			t.Errorf("reportName(%s) = %q; want the file's number (5) and no path", path, got)
@@ -253,10 +133,7 @@ func TestAReportNeverShowsAPathHoldingAWord(t *testing.T) {
 // the content; only the top-level docs/ is history). Oracle: the indexes
 // each sample must hit, written out by hand.
 func TestForbiddenWordScanRules(t *testing.T) {
-	words, err := parseWordList([]byte("zorblax\nquuxfrob !docs\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	words := scanSampleWords
 	sample := []byte("x ZORBLAX@example.invalid and QuuxFrob there")
 	rows := []struct {
 		name    string
@@ -286,7 +163,7 @@ func TestForbiddenWordScanRules(t *testing.T) {
 // 06:16: the real words come from the private list whose path the entry
 // hands over in MINGOS_FORBIDDEN_WORDS_FILE. The test is behind a switch
 // (declared below): without the variable the entry does not select it and
-// lists it. Given but unusable (see loadWordList), the repository cannot be
+// lists it. Given but unusable (see shared/words.Load), the repository cannot be
 // judged and the test skips — the entry records it as not processed.
 // Oracle: git's own list of tracked files (working-tree content), judged by
 // the rules checked above. A hit names the word's line in the list, never
@@ -299,9 +176,9 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 	if path == "" {
 		t.Skip(wordsFileVar + " is not set: the private word list is not here, so the repository cannot be judged")
 	}
-	words, why := loadWordList(path)
-	if why != "" {
-		t.Skip(why)
+	words, err := wordlist.Load(path)
+	if err != nil {
+		t.Skip("the word list named by " + wordsFileVar + " cannot be used: " + err.Error())
 	}
 
 	root := repoRoot(t)
@@ -329,8 +206,90 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 			continue
 		}
 		for _, h := range scanTracked(words, f, data) {
-			t.Errorf("tracked file %s holds, in its path or content, the word on line %d of the list", name, words[h].line)
+			t.Errorf("tracked file %s holds, in its path or content, the word on line %d of the list", name, words[h].Line)
 		}
+	}
+}
+
+// rwDocsMarkerLiterals lists the string literals of the Go source src that
+// are the list's marker, " !docs" (or "!docs"), alone — what a parse of the
+// list's format must spell to cut it off a word. Text describing the format
+// (a help sentence naming the marker) and comments do not count.
+func rwDocsMarkerLiterals(name string, src []byte) ([]string, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if v, err := strconv.Unquote(lit.Value); err == nil && strings.TrimSpace(v) == "!docs" {
+				found = append(found, lit.Value)
+			}
+		}
+		return true
+	})
+	return found, nil
+}
+
+// Intent 2026-12-18 ②「私有词表两处解析收成一处」; 测什么「同一份词表样本，测试侧与工具侧读出
+// 相同，代码里只剩一处解析」: with one parse, the repository's scan and the
+// release tool read any list alike. Oracle: the marker " !docs" that every
+// parse of the format must spell — in the non-test Go files of the module
+// (test samples and stand-ins under testdata/ may hold lists), a literal
+// that is the marker alone lies in shared/words/ only. First the finder on
+// sources written by hand: the marker's literal is found, a comment or a
+// sentence describing the format is not.
+func TestTheWordListFormatIsParsedInOnePlace(t *testing.T) {
+	if got, err := rwDocsMarkerLiterals("a.go", []byte("package a\n\nconst m = \" !docs\"\n")); err != nil || len(got) != 1 {
+		t.Fatalf("control: a literal holding the marker gave %q, %v; want it found", got, err)
+	}
+	if got, err := rwDocsMarkerLiterals("b.go", []byte("package b\n\n// a word, then \" !docs\"\nconst m = 1\n")); err != nil || len(got) != 0 {
+		t.Fatalf("control: a comment naming the marker gave %q, %v; want nothing", got, err)
+	}
+	if got, err := rwDocsMarkerLiterals("c.go", []byte("package c\n\nconst help = \"one word per line, \\\" !docs\\\" after a word\"\n")); err != nil || len(got) != 0 {
+		t.Fatalf("control: a help sentence naming the marker gave %q, %v; want nothing", got, err)
+	}
+
+	root := repoRoot(t)
+	var holders []string
+	files := 0
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		files++
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		found, err := rwDocsMarkerLiterals(p, src)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		if len(found) > 0 && filepath.ToSlash(filepath.Dir(rel)) != "shared/words" {
+			holders = append(holders, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files < 10 {
+		t.Fatalf("walked %d non-test Go files; expected the whole module", files)
+	}
+	if len(holders) > 0 {
+		t.Errorf("the list's format is parsed outside shared/words: %v spell its marker \" !docs\"", holders)
 	}
 }
 
