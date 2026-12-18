@@ -721,9 +721,13 @@ type world struct {
 	ghDir  string // fakegh's state and call log
 	gitLog string
 	gitEnv string // the git shim's log of each call's environment
-	words  string
-	token  string
-	tmp    string
+	// stepFiles are the files a hosted runner hands a step to write into
+	// (GITHUB_STEP_SUMMARY, GITHUB_OUTPUT; runnerEnv sets them): the job
+	// summary is shown on the public run page like the log (review r5 低3).
+	stepFiles []string
+	words     string
+	token     string
+	tmp       string
 	// otherToken is a valid token of another account (see initGitHub).
 	otherToken string
 	// runs is where each run of the tool began in gh's call log.
@@ -930,7 +934,15 @@ func (w *world) noTokenIn(r result) {
 			w.t.Errorf("a token the world gave the tool was %s", where)
 		}
 	}
-	for what, out := range map[string][]byte{"stdout": r.stdout, "stderr": r.stderr} {
+	outs := map[string][]byte{"stdout": r.stdout, "stderr": r.stderr}
+	for _, f := range w.stepFiles {
+		data, err := os.ReadFile(f)
+		if err != nil && !os.IsNotExist(err) {
+			w.t.Fatal(err)
+		}
+		outs["step file "+filepath.Base(f)] = data
+	}
+	for what, out := range outs {
 		for _, word := range r3WordsIn(out) {
 			w.t.Errorf("the tool's %s holds a word of the fake list (%s…)", what, word[:2])
 		}
@@ -985,6 +997,15 @@ func TestHarnessPrivacyChecksSeeATokenOrAListWordWhereverItShows(t *testing.T) {
 	if got := r3SecretSeen(w, result{stdout: []byte("{}")}, tok); len(got) != 0 {
 		t.Errorf("clean output and logs: seen %q; want nothing", got)
 	}
+	// The job summary a step writes is public too (review r5 低3).
+	summary := filepath.Join(dir, "github_step_summary-x")
+	if err := os.WriteFile(summary, []byte("## draft\n"+tok+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.stepFiles = []string{summary}
+	if got := r3SecretSeen(w, result{}, tok); len(got) != 1 {
+		t.Errorf("the token in the job summary: seen %q; want the step file", got)
+	}
 }
 
 // r3SecretSeen is where tok shows — as it is or inside a base64 run
@@ -999,7 +1020,11 @@ func r3SecretSeen(w *world, r result, tok string) []string {
 	if r2HoldsSecret(string(r.stderr), tok) {
 		where = append(where, "printed on stderr")
 	}
-	for _, log := range []struct{ path, what string }{{w.gitLog, "an argument of git"}, {w.gitEnv, "in the environment of git"}} {
+	logs := []struct{ path, what string }{{w.gitLog, "an argument of git"}, {w.gitEnv, "in the environment of git"}}
+	for _, f := range w.stepFiles {
+		logs = append(logs, struct{ path, what string }{f, "in the step file " + filepath.Base(f)})
+	}
+	for _, log := range logs {
 		data, err := os.ReadFile(log.path)
 		if err != nil && !os.IsNotExist(err) {
 			w.t.Fatal(err)

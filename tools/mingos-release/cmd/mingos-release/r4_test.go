@@ -186,7 +186,7 @@ func TestPublishDraftTakesNoDraftRunOneAttemptOfWhichAnotherAccountTriggered(t *
 		return pdReady{commit: head, id: r.ID, files: files, sums: sha(files["SHA256SUMS"]), name: r.Name, body: r.Body}
 	}
 	m, o := machineLogin, personalLogin
-	for _, row := range []struct {
+	rows := []struct {
 		name     string
 		attempts []r4Attempt
 	}{
@@ -195,8 +195,20 @@ func TestPublishDraftTakesNoDraftRunOneAttemptOfWhichAnotherAccountTriggered(t *
 		// the run's own triggering_actor (the last attempt's) passes the
 		// first row and not the second (review r4 中2).
 		{"the last rerun another account's", []r4Attempt{{Actor: m, Conclusion: "failure"}, {Actor: o, Conclusion: "success"}}},
-		{"a rerun in the middle another account's, the last the machine account's", []r4Attempt{{Actor: m, Conclusion: "failure"}, {Actor: o, Conclusion: "failure"}, {Actor: m, Conclusion: "success"}}},
-	} {
+	}
+	// Review r4 中2, r5 低2 (the third report of this place): of a run of
+	// three attempts, the last green, each position in turn another
+	// account's — first, middle, last. Reading only the last attempt, or
+	// starting from the second, passes some rows and not all.
+	for i, pos := range []string{"first", "middle", "last"} {
+		at := []r4Attempt{{Actor: m, Conclusion: "failure"}, {Actor: m, Conclusion: "failure"}, {Actor: m, Conclusion: "success"}}
+		at[i].Actor = o
+		rows = append(rows, struct {
+			name     string
+			attempts []r4Attempt
+		}{"of three attempts the " + pos + " another account's", at})
+	}
+	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			w := actFresh(base, t)
 			p := ready(w, row.attempts)

@@ -548,6 +548,29 @@ func TestPublishDraftTakesItsOutcomeFromTheReleaseReadBackAfterThePublishingCall
 					t.Errorf("the second run wrote %v; want only reads", ws)
 				}
 				pdCleanCalls(w, again)
+				// Review r5 低1: «本已达成» is read off the public release itself
+				// (spec: the tag on a public, immutable release of the commit
+				// whose files are SHA256SUMS — no draft run asked for). A day
+				// later the draft run's artifact is gone, and main may have
+				// changed a workflow file since: both kinds of run, preview and
+				// real, still report already_published and write nothing.
+				later := w.gh()
+				later.Runs = nil
+				w.saveGH(later)
+				r3PushToMain(w, "workflow-after-publishing", func(dir string) {
+					w.write(filepath.Join(dir, ".github", "workflows", "later.yml"), "name: later\n")
+				})
+				for _, mode := range []string{"--dry-run", "--yes"} {
+					n = len(w.calls())
+					late := w.run(w.runnerEnv(w.mainHead()), p.args(mode)...)
+					if str(t, late.ok(t), "outcome") != "already_published" {
+						t.Errorf("%s with the draft run gone and a workflow changed on main: outcome %s; want already_published", mode, late.one(t)["outcome"])
+					}
+					if ws := writes(w.calls()[n:]); len(ws) != 0 {
+						t.Errorf("%s with the draft run gone wrote %v; want only reads", mode, ws)
+					}
+					pdCleanCalls(w, late)
+				}
 			case "publish_incomplete":
 				res.errorObject(t, row.want)
 				if r := pdReleaseByID(w, p.id); r == nil || !r.Draft {
