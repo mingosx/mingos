@@ -940,40 +940,31 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 
 // Intent [裁] 2026-12-18 18:12 ⑤「README 的 Windows 那一段要在 Windows PowerShell 5.1 上照样
 // 成立（客户的桌面 Windows 一定有的是 5.1，7 要另装），失败用 `throw`、不用 `exit`（`exit` 会关
-// 掉他粘贴进去的那扇窗）」. No Windows PowerShell 5.1 runs here; what is judged
-// is README's PowerShell blocks as PowerShell's own parser reads them
-// (System.Management.Automation.Language.Parser, by the pwsh on this
-// machine — review r24: a text search over PowerShell was refused by
-// aliases, comments, quoting and line continuations, the second time a
-// text judge of shell meaning was reported, so the parser judges now):
-//   - no exit statement, no [Environment]::Exit: both close the window he
-//     pasted into; fail with throw
-//   - none of the syntax PowerShell 7 added: the pipeline chain operators
-//     && and ||, the ternary ? :, ?? and ??=, ?. and ?[]
-//   - none of the parameters and commands PowerShell 7 added, by the
-//     command they belong to (aliases resolved: iwr, curl, wget are
-//     Invoke-WebRequest in 5.1): Invoke-WebRequest -SkipCertificateCheck,
-//     -NoProxy, -Resume, -MaximumRetryCount, -RetryIntervalSec,
-//     -SkipHttpErrorCheck; ForEach-Object -Parallel; ConvertFrom-Json
-//     -AsHashtable; Test-Json; $PSNativeCommandUseErrorActionPreference
-//   - every Invoke-WebRequest says -UseBasicParsing (not :$false): since
-//     the 2025-12 security update for CVE-2025-54100, 5.1 asks for a
-//     confirmation before parsing a page without it — a stop he cannot
-//     answer in a pasted block
-//   - $ProgressPreference is 'SilentlyContinue' (any quoting, any case)
-//     when the first download starts, set by an assignment before it and
-//     not set back: 5.1 redraws the bar per chunk and the program
-//     downloads slow down many times over (the tester's choice the [裁]
-//     left to the tree).
-//
-// The lists are what this judge knows, not every difference between the
-// two versions; whether a block runs on 5.1 is judged by the Windows smoke,
-// which runs README's text with powershell.exe
-// (TestSmokeRunsReadmesWindowsBlockWithWindowsPowerShell). Without pwsh the
-// test is skipped: the entry lists it as not processed.
-// Oracle: the judge refuses hand-written blocks, each breaking one rule
-// (review r24's spellings among them), and accepts right ones written
-// several ways; then every PowerShell block of README has no problem.
+// 掉他粘贴进去的那扇窗）；Windows 那台冒烟用 5.1 跑 README 原文」.
+// What this test promises, and what not (reviews r24, r25 — the third
+// report on judging PowerShell 5.1 from a Mac, by text and then by pwsh 7's
+// parser: each version of the judge had its own blind spots and false
+// reds, so the promise is drawn here instead of chasing 5.1's grammar): it
+// judges the two things ⑤ and the tree's own choice name in the text of
+// every PowerShell block of README (fences labelled powershell, ps1, pwsh
+// or ps), as PowerShell's parser reads them (aliases, comments, quoting
+// and continuations are the parser's): no exit statement and no
+// [Environment]::Exit — both close the window he pasted into, fail with
+// throw; and the progress bar off ($ProgressPreference assigned
+// 'SilentlyContinue', any quoting or case) before the first
+// Invoke-WebRequest (or its alias iwr, curl, wget) — 5.1 redraws the bar
+// per chunk and the program downloads slow down many times over (the
+// tester's choice the [裁] left to the tree). Whether a block runs on 5.1
+// at all — syntax and parameters PowerShell 7 added, -UseBasicParsing,
+// scope — is judged where 5.1 is: the Windows smoke runs README's text
+// with powershell.exe (TestSmokeRunsReadmesWindowsBlockWithWindowsPowerShell);
+// the first real run of release.yml reads it. Known limits of this judge:
+// an assignment in a child scope, a variable reached by a scope prefix,
+// splatting — read by text order, not by evaluation. Without pwsh the test
+// is skipped: the entry lists it as not processed.
+// Oracle: the judge refuses hand-written blocks, each breaking one of the
+// two rules, and accepts right ones written several ways; then every
+// PowerShell block of README has no problem.
 //
 //mingos:tier 2
 func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) {
@@ -994,11 +985,11 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 	dl := "  Invoke-WebRequest -UseBasicParsing -Uri https://example.invalid/a -OutFile a\n"
 	off := "  $ProgressPreference = 'SilentlyContinue'\n"
 	for name, good := range map[string]string{
-		"plain":                              head + off + dl + tail,
-		"double quotes, no space":            head + "  $progresspreference=\"silentlycontinue\"\n" + dl + tail,
-		"an alias, a continuation":           head + off + "  iwr `\n    -UseBasicParsing -Uri https://example.invalid/a -OutFile a\n" + tail,
-		"Group-Object -AsHashtable is 5.1's": head + off + dl + "  $h = Get-ChildItem | Group-Object Name -AsHashtable\n" + tail,
-		"a comment naming exit":              head + off + dl + "  # don't exit here\n" + tail,
+		"plain":                     head + off + dl + tail,
+		"double quotes, no space":   head + "  $progresspreference=\"silentlycontinue\"\n" + dl + tail,
+		"an alias, a continuation":  head + off + "  iwr `\n    -UseBasicParsing -Uri https://example.invalid/a -OutFile a\n" + tail,
+		"a comment naming exit":     head + off + dl + "  # don't exit here\n" + tail,
+		"the word exit in a string": head + off + dl + "  Write-Host 'exit codes are kept'\n" + tail,
 	} {
 		if p := judge(good); len(p) != 0 {
 			t.Errorf("the judge refuses the right sample %q: %q", name, p)
@@ -1009,17 +1000,11 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 		{"exit hard against a brace", head + off + dl + "  if ($LASTEXITCODE -ne 0) {exit}\n}\n", "exit"},
 		{"[Environment]::Exit", head + off + dl + "  [Environment]::Exit(1)\n}\n", "Exit"},
 		{"exit inside a string's subexpression", head + off + dl + "  \"$(exit 1)\"\n}\n", "exit"},
-		{"||", head + off + dl + "  .\\x.exe install --from \"$PWD\" || throw 'x'\n}\n", "&&"},
-		{"ternary", head + off + "  $u = $true ? 'a' : 'b'\n" + dl + tail, "ternary"},
-		{"??", head + off + "  $u = $x ?? 'a'\n" + dl + tail, "??"},
-		{"iwr without -UseBasicParsing", head + off + "  iwr -Uri https://example.invalid/a -OutFile a\n" + tail, "UseBasicParsing"},
-		{"-UseBasicParsing:$false", head + off + "  Invoke-WebRequest -UseBasicParsing:$false -Uri https://example.invalid/a -OutFile a\n" + tail, "UseBasicParsing"},
-		{"-MaximumRetryCount", head + off + "  Invoke-WebRequest -UseBasicParsing -MaximumRetryCount 3 -Uri https://example.invalid/a -OutFile a\n" + tail, "MaximumRetryCount"},
-		{"ConvertFrom-Json -AsHashtable", head + off + dl + "  $j = Get-Content a | ConvertFrom-Json -AsHashtable\n" + tail, "AsHashtable"},
 		{"the progress bar left on", head + dl + tail, "ProgressPreference"},
 		{"the progress bar off only after the first download", head + dl + off + tail, "ProgressPreference"},
 		{"the progress bar set to Continue", head + "  $ProgressPreference = 'Continue'\n" + dl + tail, "ProgressPreference"},
-		{"the progress bar off behind a comment's apostrophe", head + "  # it's off below\n  # $ProgressPreference = 'SilentlyContinue'\n" + dl + tail, "ProgressPreference"},
+		{"the progress bar off only in a comment", head + "  # it's off below\n  # $ProgressPreference = 'SilentlyContinue'\n" + dl + tail, "ProgressPreference"},
+		{"the progress bar left on before an iwr", head + "  iwr -UseBasicParsing -Uri https://example.invalid/a -OutFile a\n" + tail, "ProgressPreference"},
 	} {
 		p := judge(row.block)
 		if !slices.ContainsFunc(p, func(s string) bool { return strings.Contains(s, row.want) }) {
@@ -1028,7 +1013,8 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 	}
 	n := 0
 	for _, f := range bdFences(bdReadme(t)) {
-		if strings.HasPrefix(strings.TrimSpace(f.info), "powershell") {
+		switch strings.ToLower(strings.TrimSpace(f.info)) {
+		case "powershell", "ps1", "pwsh", "ps":
 			n++
 			for _, p := range judge(f.text) {
 				t.Errorf("README's PowerShell block %d: %s", n, p)
@@ -1042,43 +1028,23 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 
 // r24PS51Script reads the block at $args[0] with PowerShell's parser and
 // prints one JSON object: parse errors, exit statements, calls of a static
-// method named Exit, the node types of PowerShell 7 syntax found, every
-// command (name, parameters with whether they were given $false, offset)
-// and every assignment to a variable (name, the constant string assigned
-// or null, offset).
+// method named Exit, every command (name, offset) and every assignment to
+// a variable (name, the constant string assigned or null, offset).
 const r24PS51Script = `
 $errs = $null
 $tokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$tokens, [ref]$errs)
 $all = $ast.FindAll({ $true }, $true)
-$seven = @()
-foreach ($n in $all) {
-  $t = $n.GetType().Name
-  if ($t -eq 'PipelineChainAst') { $seven += '&& or ||' }
-  if ($t -eq 'TernaryExpressionAst') { $seven += 'the ternary ? :' }
-  if ($t -eq 'BinaryExpressionAst' -and $n.Operator -eq 'QuestionQuestion') { $seven += '??' }
-  if ($t -eq 'AssignmentStatementAst' -and "$($n.Operator)" -eq 'QuestionQuestionEquals') { $seven += '??=' }
-  if (($t -eq 'MemberExpressionAst' -or $t -eq 'InvokeMemberExpressionAst' -or $t -eq 'IndexExpressionAst') -and $n.NullConditional) { $seven += '?. or ?[]' }
-}
 $exits = @($all | Where-Object { $_.GetType().Name -eq 'ExitStatementAst' } | ForEach-Object { $_.Extent.Text })
 $envExit = @($all | Where-Object { $_.GetType().Name -eq 'InvokeMemberExpressionAst' -and $_.Static -and "$($_.Member)" -eq 'Exit' } | ForEach-Object { $_.Extent.Text })
-$cmds = @($all | Where-Object { $_.GetType().Name -eq 'CommandAst' } | ForEach-Object {
-  $c = $_
-  $params = @($c.CommandElements | Where-Object { $_.GetType().Name -eq 'CommandParameterAst' } | ForEach-Object {
-    $false_ = $false
-    if ($_.Argument -ne $null -and $_.Argument.Extent.Text -match '^\$false$') { $false_ = $true }
-    @{ name = $_.ParameterName; false = $false_ }
-  })
-  @{ name = "$($c.GetCommandName())"; params = $params; offset = $c.Extent.StartOffset }
-})
-$vars = @($all | Where-Object { $_.GetType().Name -eq 'VariableExpressionAst' } | ForEach-Object { $_.VariablePath.UserPath })
+$cmds = @($all | Where-Object { $_.GetType().Name -eq 'CommandAst' } | ForEach-Object { @{ name = "$($_.GetCommandName())"; offset = $_.Extent.StartOffset } })
 $assigns = @($all | Where-Object { $_.GetType().Name -eq 'AssignmentStatementAst' -and $_.Left.GetType().Name -eq 'VariableExpressionAst' } | ForEach-Object {
   $v = $null
   $r = $_.Right
   if ($r.GetType().Name -eq 'CommandExpressionAst' -and $r.Expression.GetType().Name -eq 'StringConstantExpressionAst') { $v = $r.Expression.Value }
   @{ name = $_.Left.VariablePath.UserPath; value = $v; offset = $_.Extent.StartOffset }
 })
-@{ errors = @($errs | ForEach-Object { $_.Message }); exits = $exits; envExit = $envExit; seven = $seven; commands = $cmds; vars = $vars; assigns = $assigns } | ConvertTo-Json -Depth 6 -Compress
+@{ errors = @($errs | ForEach-Object { $_.Message }); exits = $exits; envExit = $envExit; commands = $cmds; assigns = $assigns } | ConvertTo-Json -Depth 6 -Compress
 `
 
 // r24PS51Problems judges block (see the test above) by what pwsh's parser
@@ -1104,16 +1070,10 @@ func r24PS51Problems(pwsh, dir, block string) ([]string, error) {
 		Errors   []string `json:"errors"`
 		Exits    []string `json:"exits"`
 		EnvExit  []string `json:"envExit"`
-		Seven    []string `json:"seven"`
 		Commands []struct {
 			Name   string `json:"name"`
-			Params []struct {
-				Name  string `json:"name"`
-				False bool   `json:"false"`
-			} `json:"params"`
-			Offset int `json:"offset"`
+			Offset int    `json:"offset"`
 		} `json:"commands"`
-		Vars    []string `json:"vars"`
 		Assigns []struct {
 			Name   string  `json:"name"`
 			Value  *string `json:"value"`
@@ -1133,60 +1093,24 @@ func r24PS51Problems(pwsh, dir, block string) ([]string, error) {
 	for _, e := range r.EnvExit {
 		p = append(p, "it calls "+e+", which closes the window he pasted it into: fail with throw")
 	}
-	for _, s := range r.Seven {
-		p = append(p, "it uses "+s+", which Windows PowerShell 5.1 does not have")
-	}
-	for _, v := range r.Vars {
-		if strings.EqualFold(v, "PSNativeCommandUseErrorActionPreference") {
-			p = append(p, "it uses $PSNativeCommandUseErrorActionPreference, which Windows PowerShell 5.1 does not have")
-		}
-	}
-	sevenParams := map[string][]string{
-		"invoke-webrequest": {"SkipCertificateCheck", "NoProxy", "Resume", "MaximumRetryCount", "RetryIntervalSec", "SkipHttpErrorCheck"},
-		"foreach-object":    {"Parallel"},
-		"convertfrom-json":  {"AsHashtable"},
-	}
-	alias := map[string]string{"iwr": "invoke-webrequest", "curl": "invoke-webrequest", "wget": "invoke-webrequest", "%": "foreach-object", "foreach": "foreach-object"}
-	firstDownload := -1
+	first := -1
 	for _, c := range r.Commands {
-		name := strings.ToLower(c.Name)
-		if a, ok := alias[name]; ok {
-			name = a
-		}
-		if name == "test-json" {
-			p = append(p, "it uses Test-Json, which Windows PowerShell 5.1 does not have")
-		}
-		for _, want := range sevenParams[name] {
-			for _, pa := range c.Params {
-				if len(pa.Name) >= 2 && strings.HasPrefix(strings.ToLower(want), strings.ToLower(pa.Name)) && !strings.EqualFold(pa.Name, "") && (strings.EqualFold(pa.Name, want) || len(pa.Name) >= 4) {
-					p = append(p, "it passes "+c.Name+" -"+want+", which Windows PowerShell 5.1 does not have")
-				}
-			}
-		}
-		if name == "invoke-webrequest" {
-			if firstDownload < 0 || c.Offset < firstDownload {
-				firstDownload = c.Offset
-			}
-			basic := false
-			for _, pa := range c.Params {
-				if strings.EqualFold(pa.Name, "UseBasicParsing") && !pa.False {
-					basic = true
-				}
-			}
-			if !basic {
-				p = append(p, "a call of "+c.Name+" without -UseBasicParsing")
+		switch strings.ToLower(c.Name) {
+		case "invoke-webrequest", "iwr", "curl", "wget":
+			if first < 0 || c.Offset < first {
+				first = c.Offset
 			}
 		}
 	}
-	if firstDownload >= 0 {
+	if first >= 0 {
 		var last *string
 		for _, a := range r.Assigns {
-			if strings.EqualFold(a.Name, "ProgressPreference") && a.Offset < firstDownload {
-				last = a.Value
-				if last == nil {
-					empty := ""
-					last = &empty
+			if strings.EqualFold(a.Name, "ProgressPreference") && a.Offset < first {
+				v := ""
+				if a.Value != nil {
+					v = *a.Value
 				}
+				last = &v
 			}
 		}
 		if last == nil || !strings.EqualFold(*last, "SilentlyContinue") {

@@ -66,7 +66,7 @@ func smokePSProblems(script string) []string {
 	}
 	// The README run is the one with -File (review r24 中3: a mention of
 	// powershell.exe in an echo is not a start of it).
-	if !regexp.MustCompile(`(^|[\s;(|&$])powershell(\.exe)?\s[^\n]*-File\s`).MatchString(text) {
+	if !regexp.MustCompile(`(?i)(^|[\s;(|&$])powershell(\.exe)?\s[^\n]*-File\s`).MatchString(text) {
 		p = append(p, "it runs no script with powershell.exe -File")
 	}
 	return p
