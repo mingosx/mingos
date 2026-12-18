@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -860,7 +861,18 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 			if row.spoil {
 				files["FORMAT"] = []byte("2\n")
 			}
-			srv := httptest.NewServer(&releasePage{files: files, tag: "v0.1.0"})
+			// Whether the page ever served the installer (review r17): only
+			// then is the premise checked below; a README that stops before
+			// the download, or checks before it downloads, is judged by its
+			// exit and the stand-in alone.
+			var installerServed atomic.Bool
+			page := &releasePage{files: files, tag: "v0.1.0"}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/objects/mingos-install_windows_amd64.exe") {
+					installerServed.Store(true)
+				}
+				page.ServeHTTP(w, r)
+			}))
 			defer srv.Close()
 			home := filepath.Join(dir, "home")
 			download := filepath.Join(home, "mingos-download")
@@ -902,12 +914,12 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 			if ctx.Err() != nil {
 				t.Fatalf("pwsh did not end within 90 seconds:\n%s", out)
 			}
-			// The premise (see above), on every row — each downloads the
-			// installer before it checks anything.
+			// The premise (see above), on each row whose run fetched the
+			// installer from the page.
 			kept, kerr := os.Stat(keep)
 			now, serr := os.Stat(pre)
 			got, _ := os.ReadFile(keep)
-			if kerr != nil || serr != nil || !os.SameFile(kept, now) || now.Mode().Perm()&0o111 == 0 || !bytes.Equal(got, files["mingos-install_windows_amd64.exe"]) {
+			if installerServed.Load() && (kerr != nil || serr != nil || !os.SameFile(kept, now) || now.Mode().Perm()&0o111 == 0 || !bytes.Equal(got, files["mingos-install_windows_amd64.exe"])) {
 				t.Fatalf("the test's premise broke, not necessarily README: %s is not the executable file put there before the block ran, holding what the page served (stat %v, %v); README removing it, downloading elsewhere or into another directory breaks it — chmod in README is no fix, Windows has none\n%s", pre, kerr, serr, out)
 			}
 			ok := err == nil
