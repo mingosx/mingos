@@ -1473,6 +1473,25 @@ func api(args []string) int {
 				}
 				switch method {
 				case "GET":
+					// "To download the asset's binary content, set the Accept
+					// header of the request to application/octet-stream. The API
+					// will either redirect the client to the location, or stream
+					// it directly if possible" (REST, get a release asset); gh
+					// api follows the redirect, so the caller gets the bytes as
+					// stored — of a draft's asset too, with a token that may
+					// write contents. Without that header: the asset's JSON.
+					for _, h := range f.opts["header"] {
+						k, v, _ := strings.Cut(h, ":")
+						if strings.EqualFold(strings.TrimSpace(k), "Accept") && strings.EqualFold(strings.TrimSpace(v), "application/octet-stream") {
+							call.Op = "api download-asset"
+							data, err := os.ReadFile(filepath.Join(stateDir, a.Data))
+							if err != nil {
+								fail(1, "fakegh: %v", err)
+							}
+							os.Stdout.Write(data)
+							return 0
+						}
+					}
 					printBody(restAsset(r, a))
 					return 0
 				case "DELETE":

@@ -446,6 +446,29 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 	// triggering_actor and conclusion, previous_attempt_url the attempt
 	// before (null for the first); …/attempts/{n}/jobs that attempt's
 	// jobs; an attempt past the last is 404.
+	// Developer's stop on the stand-in (2026-12-18): the bytes of a draft's
+	// asset are reachable as on GitHub — GET …/releases/assets/{id} with
+	// Accept: application/octet-stream gives them as stored; without it,
+	// the asset's JSON.
+	t.Run("an asset's bytes: Accept application/octet-stream gives them, of a draft too; without it the JSON", func(t *testing.T) {
+		body := []byte("abc\x00def\n")
+		w.presetRelease("v0.0.9", head, true, map[string][]byte{"SHA256SUMS": body})
+		var aid int64
+		for _, r := range w.gh().Releases {
+			if r.Tag == "v0.0.9" {
+				aid = r.Assets[0].ID
+			}
+		}
+		raw, code := actAPI(t, w, tok, R+"releases/assets/"+actItoa(aid), "-H", "Accept: application/octet-stream")
+		if code != 0 || !bytes.Equal(raw, body) {
+			t.Errorf("asset %d with Accept octet-stream: exit %d, %q; want exit 0 and %q", aid, code, raw, body)
+		}
+		js, code := actAPI(t, w, tok, R+"releases/assets/"+actItoa(aid))
+		if code != 0 || !strings.Contains(string(js), `"name":"SHA256SUMS"`) {
+			t.Errorf("asset %d without the header: exit %d, %s; want its JSON", aid, code, js)
+		}
+	})
+
 	t.Run("attempts: each its own triggering actor and conclusion", func(t *testing.T) {
 		rerun := w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, DraftID: 77,
 			Attempts: []r4Attempt{{Actor: machineLogin, Conclusion: "failure"}, {Actor: personalLogin, Conclusion: "success"}}})
