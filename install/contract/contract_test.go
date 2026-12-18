@@ -38,8 +38,8 @@ func TestAReleaseIsTheEightProgramsFormatAndSHA256SUMS(t *testing.T) {
 	}
 }
 
-// Intent 怎么做「发布格式文件 `FORMAT` 只写一个数（最低读者版本，现为 1）」; spec
-// (/tmp/mingos-v010/spec.md §1, the tester's reading): the content is one
+// Intent 怎么做「发布格式文件 `FORMAT` 只写一个数（最低读者版本，现为 1）」; the
+// tester's reading, which this test is the record of: the content is one
 // decimal number, at least 1, followed by at most one newline; anything else
 // is no format at all. Guards: a reader that takes a line it should refuse
 // (a leading zero, spaces, a Windows line end, a second line) and so
