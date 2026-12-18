@@ -555,6 +555,18 @@ func bdInstallProblems(readme string) []string {
 		if !strings.Contains(b, "install --from") {
 			p = append(p, sys.label+": the block does not install with the installer's install --from")
 		}
+		// Review r1 (code) 中3: PowerShell does not stop on a program's
+		// non-zero exit, and a script run with pwsh -File ends 0 unless it
+		// exits with a code itself; an installer that failed must not read
+		// as installed — to him following README, or to the Windows smoke
+		// that runs this block as written. So the Windows block looks at the
+		// installer's exit code after it, and passes it on.
+		if exe != "" {
+			_, after, _ := strings.Cut(b, "install --from")
+			if !strings.Contains(after, "$LASTEXITCODE") {
+				p = append(p, sys.label+": the block does not look at the installer's exit code ($LASTEXITCODE) after it runs")
+			}
+		}
 	}
 	return p
 }
@@ -584,7 +596,11 @@ func bdSampleInstall(drop string) string {
 		}
 	}
 	b.WriteString("foreach ($line in Get-Content SHA256SUMS) { $sum, $name = $line -split '  '; if ((Get-FileHash $name).Hash -ne $sum) { throw \"$name\" } }\n")
-	b.WriteString(".\\mingos-install_windows_amd64.exe install --from \"$PWD\"\n```\n")
+	b.WriteString(".\\mingos-install_windows_amd64.exe install --from \"$PWD\"\n")
+	if drop != "exitcode" {
+		b.WriteString("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n")
+	}
+	b.WriteString("```\n")
 	return b.String()
 }
 
@@ -598,7 +614,8 @@ func bdSampleInstall(drop string) string {
 // release (intent「四台冒烟……把 README 里对应系统那一段原文只换下载地址前缀照跑」).
 // Oracle: the judge (bdInstallProblems) accepts a hand-written sample with
 // four sections and refuses it with FORMAT left out of the Windows block,
-// with the Windows section left out, with the check left out of a Linux
+// with the Windows section left out, with the installer's exit code not
+// looked at in the Windows block, with the check left out of a Linux
 // block; then README itself has no problem.
 func TestReadmeHasAnInstallSectionPerSystemDownloadingAndCheckingFORMAT(t *testing.T) {
 	if p := bdInstallProblems(bdSampleInstall("")); len(p) != 0 {
@@ -607,6 +624,7 @@ func TestReadmeHasAnInstallSectionPerSystemDownloadingAndCheckingFORMAT(t *testi
 	for _, row := range []struct{ name, readme, want string }{
 		{"Windows without FORMAT", bdSampleInstall(bdFormatName), "Windows (x86-64): the block does not download FORMAT"},
 		{"no Windows section", bdSampleInstall("section"), "Windows (x86-64): no section"},
+		{"Windows, the installer's exit code not looked at", bdSampleInstall("exitcode"), "Windows (x86-64): the block does not look at the installer's exit code"},
 		{"a Linux block without the check", strings.Replace(bdSampleInstall(""), "sha256sum -c --ignore-missing SHA256SUMS &&\n  ./mingos-install_linux_arm64", "./mingos-install_linux_arm64", 1), "Linux (ARM64): the block does not check"},
 	} {
 		p := bdInstallProblems(row.readme)

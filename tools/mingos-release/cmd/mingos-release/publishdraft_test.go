@@ -431,6 +431,21 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 				r.Assets = append(r.Assets, &extra)
 			})
 		}, "tag_taken"},
+		// Review r1 (code) 中1; intent 测什么「草稿少一个或多一个文件 → 拒」, 怎么做「草稿里的文件
+		// 指纹没变」「文件等于 `SHA256SUMS`」: the ten files of a release are the
+		// contract's, not whatever SHA256SUMS happens to list. A SHA256SUMS
+		// that lists one file, or that cannot be read as one, proves nothing
+		// about the other nine — even with --sums naming exactly it.
+		{"the draft's SHA256SUMS lists only FORMAT, --sums matching it: draft_mismatch", func(w *world, p *pdReady) {
+			*p = r12RemakeReady(w, p.commit, []byte(sha([]byte("1\n"))+"  FORMAT\n"))
+		}, "draft_mismatch"},
+		{"the draft's SHA256SUMS is not a SHA256SUMS at all, --sums matching it: draft_mismatch", func(w *world, p *pdReady) {
+			*p = r12RemakeReady(w, p.commit, []byte("not a list of fingerprints\n"))
+		}, "draft_mismatch"},
+		{"the tag on the commit, the release public and true to a SHA256SUMS that lists only FORMAT: tag_taken", func(w *world, p *pdReady) {
+			*p = r12RemakeReady(w, p.commit, []byte(sha([]byte("1\n"))+"  FORMAT\n"))
+			r2PublicButNot(w, p, func(*ghState, *ghRelease) {})
+		}, "tag_taken"},
 		{"the tag on the commit, the release public but not immutable: tag_taken", func(w *world, p *pdReady) {
 			r2PublicButNot(w, p, func(_ *ghState, r *ghRelease) { r.Immutable = false })
 		}, "tag_taken"},
@@ -630,4 +645,22 @@ func TestPublishIsRetiredAndTheCommandsAreBuildGuardDraftAndPublishDraft(t *test
 	if want := []string{"build", "draft", "guard", "publish-draft"}; !slices.Equal(got, want) {
 		t.Errorf("--help lists the commands %q; want %q", got, want)
 	}
+}
+
+// r12RemakeReady clears the fake's releases and runs and readies them again
+// as pdMakeReady does, but with sums as the draft's SHA256SUMS (and --sums
+// its fingerprint): every other file of the release as pdRelease makes it.
+func r12RemakeReady(w *world, commit string, sums []byte) pdReady {
+	w.t.Helper()
+	s := w.gh()
+	s.Releases, s.Runs = nil, nil
+	w.saveGH(s)
+	files := pdRelease(commit)
+	files["SHA256SUMS"] = sums
+	w.presetRelease(pdTag, commit, true, files)
+	rs := w.gh().releasesFor(pdTag)
+	r := rs[len(rs)-1]
+	w.releaseRun(actReleaseRun{Stage: "draft", SHA: commit, Conclusion: "success", DraftID: r.ID})
+	w.setImmutableReleases(true)
+	return pdReady{commit: commit, id: r.ID, files: files, sums: sha(sums), name: r.Name, body: r.Body}
 }
