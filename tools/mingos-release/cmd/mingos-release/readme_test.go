@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -793,7 +794,9 @@ func TestReadmeMakesNoClaimAboutWhichSystemsWereRun(t *testing.T) {
 func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 	pwsh, err := exec.LookPath("pwsh")
 	if err != nil {
-		t.Fatalf("pwsh is not on PATH: README's Windows block cannot be run here (%v)", err)
+		// A missing premise, not a verdict (测试标准「测试入口」: 前提缺失 is
+		// not processed; review r13 低2): the entry lists the skip.
+		t.Skipf("pwsh is not on PATH: README's Windows block cannot be run here (%v)", err)
 	}
 	var block string
 	for _, f := range bdFences(bdReadme(t)) {
@@ -804,9 +807,11 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 	if block == "" {
 		t.Fatal("README has no block downloading mingos_windows_amd64.exe")
 	}
-	const installer = `.\mingos-install_windows_amd64.exe`
-	if strings.Count(block, installer) != 1 {
-		t.Fatalf("README's Windows block starts %s %d times; want once", installer, strings.Count(block, installer))
+	// The installer's start, however README spells it — `.\x.exe`, `./x.exe`,
+	// quoted, after & (review r13 低1) — is the one thing replaced.
+	installer := regexp.MustCompile(`(?:&\s*)?(?:'|")?\.[\\/]mingos-install_windows_amd64\.exe(?:'|")?`)
+	if n := len(installer.FindAllStringIndex(block, -1)); n != 1 {
+		t.Fatalf("README's Windows block starts mingos-install_windows_amd64.exe %d times; want once", n)
 	}
 	files := map[string][]byte{
 		"mingos_windows_amd64.exe":         []byte("root stand-in\n"),
@@ -847,7 +852,7 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := strings.ReplaceAll(block, releasesURL, srv.URL+"/")
-			text = strings.Replace(text, installer, "& '"+stand+"'", 1)
+			text = installer.ReplaceAllLiteralString(text, "& '"+stand+"'")
 			script := filepath.Join(dir, "windows.ps1")
 			if err := os.WriteFile(script, []byte(text), 0o644); err != nil {
 				t.Fatal(err)
@@ -861,6 +866,12 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 			cmd := exec.CommandContext(ctx, pwsh, "-NoProfile", "-NonInteractive", "-File", script)
 			cmd.Dir = dir
 			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin:" + filepath.Dir(pwsh), "TMPDIR=" + dir, "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off", "DOTNET_CLI_TELEMETRY_OPTOUT=1"}
+			// No way out but the local page (review r13 低3): the proxies point
+			// at a closed port, as for the other README runs.
+			for _, k := range proxyVars {
+				cmd.Env = append(cmd.Env, k+"="+closedProxy)
+			}
+			cmd.Env = append(cmd.Env, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
 			out, err := cmd.CombinedOutput()
 			if ctx.Err() != nil {
 				t.Fatalf("pwsh did not end within 90 seconds:\n%s", out)
