@@ -60,8 +60,10 @@ package main
 //	func (w *world) callsWithOp(op string) []ghCall
 //	    every gh call so far whose op is op ("api user", "api GET", …).
 //	func (w *world) noRunTokenIn(r result)
-//	    the run token is not in what the tool printed, nor in any argument
-//	    of gh or git so far.
+//	    the run token — as it is or base64-encoded (r2HoldsSecret, the
+//	    world token's test) — is not in what the tool printed, nor in any
+//	    argument of gh or git so far, nor in git's environment (review r1
+//	    低1).
 //	func actGH(w *world, token string, args ...string) (stdout []byte, exit int)
 //	    runs the world's gh (the fake, through its wrapper) by hand with
 //	    GH_TOKEN=token; for the stand-in's own controls.
@@ -258,18 +260,27 @@ func (w *world) callsWithOp(op string) []ghCall {
 func (w *world) noRunTokenIn(r result) {
 	w.t.Helper()
 	tok := w.runToken()
-	if bytes.Contains(r.stdout, []byte(tok)) || bytes.Contains(r.stderr, []byte(tok)) {
-		w.t.Errorf("the tool printed the run's token")
+	if r2HoldsSecret(string(r.stdout), tok) || r2HoldsSecret(string(r.stderr), tok) {
+		w.t.Errorf("the tool printed the run's token (as it is or base64-encoded)")
 	}
 	for _, c := range w.calls() {
 		for _, a := range c.Args {
-			if strings.Contains(a, tok) {
+			if r2HoldsSecret(a, tok) {
 				w.t.Errorf("the run's token was an argument of gh: %q", c.Args)
 			}
 		}
 	}
-	if data, err := os.ReadFile(w.gitLog); err == nil && bytes.Contains(data, []byte(tok)) {
-		w.t.Errorf("the run's token was an argument of git")
+	for _, log := range []struct{ path, what string }{{w.gitLog, "an argument of git"}, {w.gitEnv, "in the environment of git"}} {
+		data, err := os.ReadFile(log.path)
+		if err != nil && !os.IsNotExist(err) {
+			w.t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if r2HoldsSecret(line, tok) {
+				w.t.Errorf("the run's token was %s", log.what)
+				break
+			}
+		}
 	}
 }
 

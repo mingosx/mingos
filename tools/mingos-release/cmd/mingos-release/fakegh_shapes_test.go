@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -326,6 +327,102 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 		}
 	})
 
+	// Review r1 中5: where the stand-in was tidier than GitHub. Each shape's
+	// source is in fakegh's own comments (REST documentation of releases
+	// and of compare, read 2026-12-18; gh api --help).
+	t.Run("make_latest is a string enum; --input sends the body; the run's token cannot touch a release whose target changes workflows; compare names renames, stops at 300 files, lists them on page 1 only", func(t *testing.T) {
+		out, code := actAPI(t, w, tok, R+"releases", "-X", "POST", "-f", "tag_name=v0.0.6", "-F", "draft=true", "-f", "target_commitish="+head)
+		var made struct {
+			ID int64 `json:"id"`
+		}
+		if code != 0 || json.Unmarshal(out, &made) != nil {
+			t.Fatalf("a draft with the run's token: exit %d, %s", code, out)
+		}
+		rel := R + "releases/" + actItoa(made.ID)
+		for _, bad := range []string{"-F", "-f"} {
+			v := "make_latest=true"
+			if bad == "-f" {
+				v = "make_latest=maybe"
+			}
+			if out, code := actAPI(t, w, tok, rel, "-X", "PATCH", "-F", "draft=false", "-f", "tag_name=v0.0.6", bad, v); code == 0 || !strings.Contains(string(out), "make_latest") {
+				t.Errorf("PATCH with %s %s: exit %d, %s; want a 422 naming make_latest", bad, v, code, out)
+			}
+		}
+		for _, r := range w.gh().releasesFor("v0.0.6") {
+			if !r.Draft {
+				t.Errorf("a refused make_latest still made v0.0.6 public")
+			}
+		}
+
+		body := filepath.Join(w.root, "r2-body.json")
+		w.write(body, `{"draft": false, "tag_name": "v0.0.6", "make_latest": "true"}`)
+		n := len(w.calls())
+		if out, code := actAPI(t, w, tok, rel, "-X", "PATCH", "--input", body); code != 0 || !strings.Contains(string(out), `"draft":false`) {
+			t.Errorf("PATCH --input: exit %d, %s; want the release public", code, out)
+		}
+		if c := w.calls()[n]; c.Params["draft"] != false || c.Params["make_latest"] != "true" || !pdPublishes(c) || !pdMarksLatest(c) {
+			t.Errorf("the --input call logged params %v; want draft false, make_latest \"true\", seen as publishing and marking the latest", c.Params)
+		}
+		w.write(body, `{"tag_name": "v0.0.7", "draft": true, "target_commitish": "`+head+`", "make_latest": true}`)
+		if out, code := actAPI(t, w, tok, R+"releases", "-X", "POST", "--input", body); code == 0 || !strings.Contains(string(out), "make_latest") {
+			t.Errorf("POST --input with make_latest a JSON boolean: exit %d, %s; want a 422", code, out)
+		}
+
+		wf := r2SideCommit(t, w, "r2-wf", func(dir string) {
+			w.write(filepath.Join(dir, ".github", "workflows", "extra.yml"), "on: push\n")
+		})
+		out, code = actAPI(t, w, tok, R+"releases", "-X", "POST", "-f", "tag_name=v0.0.8", "-F", "draft=true", "-f", "target_commitish="+wf)
+		if code == 0 || !strings.Contains(string(out), `"Not Found"`) {
+			t.Errorf("a draft with the run's token on a commit adding a workflow file: exit %d, %s; want 404 Not Found", code, out)
+		}
+		if out, code := actAPI(t, w, w.token, R+"releases", "-X", "POST", "-f", "tag_name=v0.0.8", "-F", "draft=true", "-f", "target_commitish="+wf); code != 0 {
+			t.Errorf("control: the machine account's token on the same commit: exit %d, %s", code, out)
+		}
+		var onWF int64
+		for _, r := range w.gh().releasesFor("v0.0.8") {
+			onWF = r.ID
+		}
+		if out, code := actAPI(t, w, tok, R+"releases/"+actItoa(onWF), "-X", "PATCH", "-F", "draft=false", "-f", "tag_name=v0.0.8", "-f", "make_latest=true"); code == 0 || !strings.Contains(string(out), `"Not Found"`) {
+			t.Errorf("publishing with the run's token a draft whose target adds a workflow file: exit %d, %s; want 404", code, out)
+		}
+		for _, r := range w.gh().releasesFor("v0.0.8") {
+			if !r.Draft {
+				t.Errorf("the refused publish made v0.0.8 public")
+			}
+		}
+
+		ren := r2SideCommit(t, w, "r2-ren", func(dir string) {
+			if _, err := gitIn(dir, pinned(goEnv(filepath.Join(w.root, "gitonly-home")), dir), "mv", "go.mod", "go.mod.moved"); err != nil {
+				t.Fatal(err)
+			}
+		})
+		out, _ = actAPI(t, w, tok, R+"compare/main..."+ren)
+		var cmp struct {
+			Files []struct {
+				Filename string `json:"filename"`
+				Status   string `json:"status"`
+				Previous string `json:"previous_filename"`
+			} `json:"files"`
+		}
+		if json.Unmarshal(out, &cmp) != nil || len(cmp.Files) != 1 || cmp.Files[0].Status != "renamed" || cmp.Files[0].Previous != "go.mod" || cmp.Files[0].Filename != "go.mod.moved" {
+			t.Errorf("compare across a rename: %s; want one file, renamed, previous_filename go.mod", out)
+		}
+		many := r2SideCommit(t, w, "r2-many", func(dir string) {
+			for i := range 301 {
+				w.write(filepath.Join(dir, "many", fmt.Sprintf("f%03d.txt", i)), fmt.Sprintf("file %d\n", i))
+			}
+		})
+		for _, c := range []struct {
+			q    string
+			want int
+		}{{"", 300}, {"?page=2", 0}} {
+			out, _ := actAPI(t, w, tok, R+"compare/main..."+many+c.q)
+			if json.Unmarshal(out, &cmp) != nil || len(cmp.Files) != c.want {
+				t.Errorf("compare with 301 changed files%s lists %d files; want %d", c.q, len(cmp.Files), c.want)
+			}
+		}
+	})
+
 	t.Run("anything not copied is refused loudly and logged as unsupported", func(t *testing.T) {
 		before := len(w.callsWithOp("unsupported"))
 		for _, args := range [][]string{
@@ -345,3 +442,26 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 }
 
 func actItoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// r2SideCommit clones the remote, lets edit change the clone, commits
+// everything and pushes it to refs/heads/<branch>; it returns the commit.
+func r2SideCommit(t *testing.T, w *world, branch string, edit func(dir string)) string {
+	t.Helper()
+	dir := filepath.Join(w.root, "side-"+branch)
+	env := goEnv(filepath.Join(w.root, "gitonly-home"))
+	if _, err := gitIn(w.root, env, "clone", "-q", w.remote, dir); err != nil {
+		t.Fatal(err)
+	}
+	edit(dir)
+	pin := pinned(env, dir)
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "side " + branch}, {"push", "-q", "origin", "HEAD:refs/heads/" + branch}} {
+		if _, err := gitIn(dir, pin, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := gitIn(dir, pin, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(c)
+}

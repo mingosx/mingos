@@ -10,8 +10,8 @@ package main
 // （`draft=false`、带标签名、标成最新），结局只凭读回定（不再是草稿、`immutable=true`、标签指向那个
 // 提交、文件等于 `SHA256SUMS`）」). Its command line — publish-draft --commit
 // --draft-id --sums (--dry-run | --yes) — its codes and its output are the
-// tester's contract (/tmp/mingos-v010/spec.md §2), asked of the
-// implementation for testability; --dry-run and --yes because making a
+// tester's contract, asked of the implementation for testability (these
+// tests are its record); --dry-run and --yes because making a
 // release public cannot be taken back (开发标准「3.7」: a destructive write has a
 // preview and needs --yes when nobody is there).
 //
@@ -19,6 +19,7 @@ package main
 // the draft subcommand: these tests stand on their own.
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -98,7 +99,7 @@ func pdOnePublishingWrite(w *world, n int) {
 	if !pdPublishes(c) || !pdMarksLatest(c) {
 		w.t.Errorf("the one write %q does not make the release public and the latest (draft=false, make_latest=true)", c.Args)
 	}
-	if !(c.Op == "edit" || pdHasArg(c, "tag_name="+pdTag)) {
+	if tag, _ := c.Params["tag_name"].(string); !(c.Op == "edit" || tag == pdTag) {
 		w.t.Errorf("the one write %q does not name the tag (tag_name): without it GitHub takes the draft off its tag (cli/cli#5422)", c.Args)
 	}
 	if !c.RunToken {
@@ -201,6 +202,19 @@ func pdPushToMain(w *world, rel string) string {
 	return strings.TrimSpace(c)
 }
 
+// r2PublicButNot makes release p.id public on its commit — the remote's
+// tag on p.commit, immutable, the latest — and then spoils it with spoil:
+// a release already public under the tag that is not the one he saw.
+func r2PublicButNot(w *world, p *pdReady, spoil func(s *ghState, r *ghRelease)) {
+	w.t.Helper()
+	w.tagRemote(pdTag, p.commit)
+	pdEditDraft(w, p.id, func(s *ghState, r *ghRelease) {
+		r.Draft, r.Immutable, r.Latest = false, true, true
+		r.Published = r.Created
+		spoil(s, r)
+	})
+}
+
 // pdEditDraft changes the fake's release id with edit.
 func pdEditDraft(w *world, id int64, edit func(s *ghState, r *ghRelease)) {
 	w.t.Helper()
@@ -220,9 +234,13 @@ func pdEditDraft(w *world, id int64, edit func(s *ghState, r *ghRelease)) {
 // 拒、说明原因；只差别的文件不在 `.github/workflows/` 下 → 照常公开」「三系统都必须过：…→ 汇总作业
 // 红，`publish` 守门拒，零写调用」(a red draft run is no green one).
 // Oracle: every row breaks one premise of pdMakeReady's state, so the code
-// names the premise (spec §2); a refusal leaves gh without a write, the
-// releases as they were and no tag; the control rows pass with the one
-// publishing write.
+// names the premise; a refusal leaves gh without a write, the
+// releases as they were and no tag, and its --dry-run is refused first
+// with the same code and exit code, also without a write; the control
+// rows pass with the one publishing write. The tag_taken rows include a
+// release already public on the commit that differs from what he saw — a
+// file a byte off, one missing, one more, not immutable — which is not
+// already_published.
 //
 //mingos:tier 2
 func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) {
@@ -319,6 +337,34 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 			pdPushToMain(w, ".github/workflows/release.yml")
 		}, "workflows_changed"},
 		{"the remote's tag names another commit: tag_taken", func(w *world, _ *pdReady) { w.tagRemote(pdTag, parent) }, "tag_taken"},
+		// Review r1 中1 (the old TestPublishOfAReleaseAlreadyPublic): the tag
+		// on this commit and the release public, but not as he saw it — not
+		// already_published, and nothing written over it.
+		{"the tag on the commit, the release public with a file a byte off: tag_taken", func(w *world, p *pdReady) {
+			r2PublicButNot(w, p, func(_ *ghState, r *ghRelease) {
+				for _, a := range r.Assets {
+					if a.Name == "mingos_linux_amd64" {
+						a.Digest = "sha256:" + sha([]byte("one byte off"))
+					}
+				}
+			})
+		}, "tag_taken"},
+		{"the tag on the commit, the release public lacking a file: tag_taken", func(w *world, p *pdReady) {
+			r2PublicButNot(w, p, func(_ *ghState, r *ghRelease) {
+				r.Assets = slices.DeleteFunc(r.Assets, func(a *ghAsset) bool { return a.Name == "FORMAT" })
+			})
+		}, "tag_taken"},
+		{"the tag on the commit, the release public holding a file more: tag_taken", func(w *world, p *pdReady) {
+			r2PublicButNot(w, p, func(s *ghState, r *ghRelease) {
+				extra := *r.Assets[0]
+				s.NextID++
+				extra.ID, extra.Name = s.NextID, "mingos_freebsd_amd64"
+				r.Assets = append(r.Assets, &extra)
+			})
+		}, "tag_taken"},
+		{"the tag on the commit, the release public but not immutable: tag_taken", func(w *world, p *pdReady) {
+			r2PublicButNot(w, p, func(_ *ghState, r *ghRelease) { r.Immutable = false })
+		}, "tag_taken"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w := actFresh(base, t)
@@ -328,8 +374,22 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 			row.setup(w, &p)
 			before := mustJSON(w.gh().Releases)
 			tagBefore := w.remoteRefs()["refs/tags/"+pdTag]
+			dryCode := -1
+			if row.want != "" {
+				// 开发标准「3.7」「预览判出执行会失败的，报出与执行相同的错误与退出码」(review
+				// r1 中3; the old publish's sameRefusal): the preview of a run
+				// that will be refused is refused the same way, with no write.
+				dry := w.run(w.runnerEnv(w.mainHead()), p.args("--dry-run")...)
+				dry.errorObject(t, row.want)
+				w.noWrites()
+				pdCleanCalls(w, dry)
+				dryCode = dry.code
+			}
 			n := len(w.calls())
 			res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+			if row.want != "" && res.code != dryCode {
+				t.Errorf("--dry-run exited %d, --yes %d; a preview of a refused run exits as the run does", dryCode, res.code)
+			}
 			if row.want == "" {
 				if str(t, res.ok(t), "outcome") != "published" {
 					t.Errorf("outcome %s; want published", res.one(t)["outcome"])
@@ -424,8 +484,19 @@ func TestPublishDraftTakesItsOutcomeFromTheReleaseReadBackAfterThePublishingCall
 				}
 			case "published_mismatch":
 				obj := res.errorObject(t, row.want)
-				if !strings.Contains(string(obj["details"]), "immutable") {
-					t.Errorf("details %s; want differences naming immutable", obj["details"])
+				// Review r1 中2: the list of differences names immutable — a
+				// details carrying the whole release read back (its
+				// "immutable": false key) would pass a search of the text.
+				diffs := field[[]json.RawMessage](t, field[map[string]json.RawMessage](t, obj, "details"), "differences")
+				named := false
+				for _, d := range diffs {
+					var s string
+					if json.Unmarshal(d, &s) == nil && (s == "immutable" || strings.HasPrefix(s, "immutable ")) {
+						named = true
+					}
+				}
+				if !named {
+					t.Errorf("details.differences %s; want an entry naming immutable (the string \"immutable\", or one starting \"immutable \")", diffs)
 				}
 			default:
 				res.errorObject(t, row.want)
@@ -436,7 +507,7 @@ func TestPublishDraftTakesItsOutcomeFromTheReleaseReadBackAfterThePublishingCall
 }
 
 // Intent 他要什么「v0.1.0」「`mingos-release publish` 报用法错」(测什么「①本机 `go tool
-// mingos-release publish` 退役、代码删掉」); spec §2: the commands after it.
+// mingos-release publish` 退役、代码删掉」); the commands after it are the tester's contract.
 // Oracle: publish <commit> --dry-run exits 2 with usage and no gh call;
 // --help's commands are exactly build, guard, draft, publish-draft.
 //

@@ -143,6 +143,10 @@ type ghCall struct {
 	Account  string   `json:"account,omitempty"`
 	Exit     int      `json:"exit"`
 	RunToken bool     `json:"run_token,omitempty"`
+	// Params is the body of a gh api call that is not a GET as GitHub
+	// gets it, from -f/-F or --input (the fake logs it): what was asked,
+	// whichever way gh was told.
+	Params map[string]any `json:"params,omitempty"`
 }
 
 func (w *world) ghStatePath() string { return filepath.Join(w.ghDir, "state.json") }
@@ -276,16 +280,20 @@ func accountReadFirst(calls []ghCall) string {
 
 // holdsToken says whether s holds the token as it is or inside a base64
 // run (as in an Authorization: Basic header), standard or URL alphabet.
-func (w *world) holdsToken(s string) bool {
-	if strings.Contains(s, w.token) {
+func (w *world) holdsToken(s string) bool { return r2HoldsSecret(s, w.token) }
+
+// r2HoldsSecret says whether s holds tok as it is or inside a base64 run,
+// standard or URL alphabet — for the world's token and the run's alike.
+func r2HoldsSecret(s, tok string) bool {
+	if strings.Contains(s, tok) {
 		return true
 	}
 	for _, run := range base64Runs.FindAllString(s, -1) {
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-			if d, err := enc.DecodeString(strings.TrimRight(run, "=")); err == nil && strings.Contains(string(d), w.token) {
+			if d, err := enc.DecodeString(strings.TrimRight(run, "=")); err == nil && strings.Contains(string(d), tok) {
 				return true
 			}
-			if d, err := enc.DecodeString(run); err == nil && strings.Contains(string(d), w.token) {
+			if d, err := enc.DecodeString(run); err == nil && strings.Contains(string(d), tok) {
 				return true
 			}
 		}

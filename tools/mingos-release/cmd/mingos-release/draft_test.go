@@ -8,11 +8,12 @@ package main
 // `SHA256SUMS`、说明用固定模板，交出草稿号」). Its command line — draft --commit
 // <40 hex> --tag <vX.Y.Z> --from <dir> — and its codes (release_damaged,
 // tag_taken, draft_unverified, github_failed, no_token) are the tester's
-// contract (/tmp/mingos-v010/spec.md §2), asked of the implementation for
-// testability.
+// contract, asked of the implementation for testability; these tests are
+// its record.
 //
 // The release directory --from names is made here: ten small files named
-// as the release format names them (spec §1), not real programs — the draft
+// as the release format names them (four systems × the root and the
+// installer, FORMAT, SHA256SUMS), not real programs — the draft
 // uploads bytes and never starts them. Its SHA256SUMS is computed here, by
 // the test, from those bytes.
 
@@ -31,7 +32,7 @@ import (
 const pdTag = "v0.1.0"
 
 // pdNames are the ten files of a release (intent ⑥「`FORMAT`…列进 `SHA256SUMS`」;
-// spec §1: four systems × the root and the installer, FORMAT, SHA256SUMS),
+// four systems × the root and the installer, FORMAT, SHA256SUMS),
 // written out by hand, sorted.
 var pdNames = []string{
 	"FORMAT", "SHA256SUMS",
@@ -93,18 +94,29 @@ func pdHasArg(c ghCall, args ...string) bool {
 // One predicate for both sides: draft must never match it (intent 测什么
 // 「「`draft` 一趟」的任何路径都不发 `draft=false`、不标最新」), publish-draft's one
 // write must (its positive control, publishdraft_test.go).
+// A gh api call is judged by its body as the fake logged it (Params: from
+// -f/-F or --input alike), gh's own commands by their flags.
 func pdPublishes(c ghCall) bool {
 	switch c.Op {
-	case "create", "api create":
-		return !pdHasArg(c, "--draft", "-d", "--draft=true", "draft=true")
+	case "create":
+		return !pdHasArg(c, "--draft", "-d", "--draft=true")
+	case "api create":
+		d, _ := c.Params["draft"].(bool)
+		return !d
 	}
-	return pdHasArg(c, "draft=false", "--draft=false")
+	if d, ok := c.Params["draft"].(bool); ok && !d {
+		return true
+	}
+	return pdHasArg(c, "--draft=false")
 }
 
 // pdMarksLatest says whether a gh call asks for the release to be the
-// latest (make_latest=true, gh's --latest).
+// latest (make_latest "true" in an api call's body, gh's --latest).
 func pdMarksLatest(c ghCall) bool {
-	return pdHasArg(c, "make_latest=true", "--latest", "--latest=true")
+	if v, ok := c.Params["make_latest"].(string); ok && v == "true" {
+		return true
+	}
+	return pdHasArg(c, "--latest", "--latest=true")
 }
 
 // pdNeverPublished: no call so far asked to make a release public or the
@@ -187,7 +199,8 @@ func pdDraftHolds(w *world, r *ghRelease, files map[string][]byte) {
 // 的服务端指纹逐个对 `SHA256SUMS`、说明用固定模板，交出草稿号」; 测什么「标签在公开那一刻生成：
 // 建完草稿远端没有 `v0.1.0` 标签、草稿目标是那个 40 位提交」「「`draft` 一趟」的任何路径都不发
 // `draft=false`、不标最新」「两个 Go 子命令在临时令牌调 `/user` 失败时照常工作」; the old
-// publish's rule「说明不带 @」 (AGENTS.md: the notes are a fixed template).
+// publish's rules「说明不带 @」 (AGENTS.md: the notes are a fixed template),
+// no word of the list in the name or the notes, no prerelease.
 // Oracle: the fake GitHub's state after the run — one draft of v0.1.0,
 // target the full commit, named v0.1.0, its notes holding the tag and the
 // full commit and no "@", the ten files whole with the server's
@@ -211,6 +224,21 @@ func TestDraftCreatesOneDraftOnTheFullCommitUploadsEveryFileAndHoldsTheServerFin
 	}
 	if !strings.Contains(r.Body, pdTag) || !strings.Contains(r.Body, head) || strings.Contains(r.Body, "@") {
 		t.Errorf("the draft's notes %q; want the fixed template naming %s and %s, no @", r.Body, pdTag, head)
+	}
+	// The old publish's checkNotes / checkPage (review r1 高2): the commit's
+	// author is quillfeather, a word of the list, and its message holds
+	// "@quillfeather" — notes or a title made from the commit would carry
+	// it; the list is in no step but the build's, so only the fixed
+	// template keeps it out. And a prerelease is never the latest.
+	for what, text := range map[string]string{"name": r.Name, "notes": r.Body} {
+		for _, word := range r2Words {
+			if strings.Contains(strings.ToLower(text), word) {
+				t.Errorf("the draft's %s holds a word of the list (%s…)", what, word[:2])
+			}
+		}
+	}
+	if r.Prerelease {
+		t.Errorf("the draft is a prerelease; GitHub never makes a prerelease the latest")
 	}
 	pdDraftHolds(w, r, rel)
 	if got := field[int64](t, obj, "draft_id"); got != r.ID {
@@ -389,7 +417,7 @@ func TestDraftWhoseReadBackDoesNotProveEveryFileIsRefusedAsUnverifiedAndNeverPub
 
 // Intent 怎么做「`draft` 守门另要求…远端没有 `v0.1.0` 标签、没有已公开的同标签发布」(the
 // draft subcommand, the last step before the writes and the first that
-// knows the tag, checks it: spec §2); 他要什么「标签在公开那一刻生成」; 替身「422 标签被
+// knows the tag, checks it: the tester's reading — the guard runs before the build and knows no version); 他要什么「标签在公开那一刻生成」; 替身「422 标签被
 // 不可改发布用过」; the old publish's TestPublishRefusesWhenTheTagNamesAnotherCommit.
 // Oracle: with the remote's tag on another commit, on the commit itself,
 // or a public release of the tag (its tag removed), the run exits with
@@ -455,7 +483,7 @@ func TestDraftRefusesATagThatIsAlreadyTakenBeforeAnyWrite(t *testing.T) {
 
 // Intent 怎么做「它们与草稿是同一批字节，由「编出的文件 = `SHA256SUMS` = 草稿服务端指纹」这条链
 // 钉住」(the first link: what --from holds is what SHA256SUMS vouches for);
-// 测什么「「⑥发布格式…」…缺 `FORMAT` → 拒」(the release format's ten files, spec §1).
+// 测什么「「⑥发布格式…」…缺 `FORMAT` → 拒」(the release format's ten files).
 // Oracle: --from with a program missing, a file more, one byte of a
 // program changed (SHA256SUMS as it was), or FORMAT missing (its line
 // taken out of SHA256SUMS too) exits with release_damaged and gh receives
@@ -537,8 +565,8 @@ func TestDraftRefusesATagWithASuffixOrACommitThatIsNotFortyHexAsAUsageError(t *t
 // as him).
 // Oracle: with GH_TOKEN empty and the run's token in GITHUB_TOKEN, or
 // GH_TOKEN unset (the stored login there), draft and publish-draft exit
-// with no_token before any gh call; the control (GH_TOKEN the run's token)
-// passes for draft.
+// with no_token before any gh call; the controls (GH_TOKEN the run's token)
+// pass, for draft and for publish-draft.
 //
 //mingos:tier 2
 func TestDraftAndPublishDraftTakeTheTokenOnlyFromGHTokenAndNeverFallBackToTheStoredLogin(t *testing.T) {
@@ -572,4 +600,17 @@ func TestDraftAndPublishDraftTakeTheTokenOnlyFromGHTokenAndNeverFallBackToTheSto
 	res := w.run(w.runnerEnv(head), pdDraftArgs(head, dir)...)
 	res.ok(t)
 	pdCleanCalls(w, res)
+	// The same control for publish-draft (review r1 低2): with the run's
+	// token in GH_TOKEN it gets past the token and reaches GitHub — here
+	// a ready state, previewed — so its no_token rows above are about the
+	// token, not about a command that never calls gh.
+	f := actFresh(w, t)
+	p := pdMakeReady(f, head)
+	n := len(f.calls())
+	pres := f.run(f.runnerEnv(f.mainHead()), p.args("--dry-run")...)
+	pres.ok(t)
+	if len(f.calls()[n:]) == 0 {
+		t.Errorf("publish-draft with the run's token made no gh call; the control must reach GitHub")
+	}
+	pdCleanCalls(f, pres)
 }

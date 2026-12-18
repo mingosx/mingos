@@ -140,24 +140,43 @@ func TestBuildReplacesTheWholeReleaseDirectory(t *testing.T) {
 // (so a scan leaving any one out is caught), the fixed release directory
 // (holding an earlier release) byte for byte as before, the main checkout
 // as before. The plain module in the same table builds: the refusal is
-// about the content, not every build.
+// about the content, not every build. Intent 测什么「有程序含词表里的词或家目录路径 → 停
+// 在出证明、建草稿之前，日志里不出现那个词」(review r1 高1): on the hosted machine
+// the refusal is printed into a public run log, so nothing the tool prints
+// on it — stdout and stderr whole, into the fixed directory or --out —
+// holds a word of the list (any case), the tainted products' own paths or
+// this world's home; details.files naming the programs is the control that
+// the refusal still says which files (an empty error would pass the rest).
 //
 //mingos:tier 2
 func TestBuildRefusesProductsHoldingAListedWordOrAHomePath(t *testing.T) {
-	for _, v := range []string{"tainted", "plain"} {
-		t.Run(v, func(t *testing.T) {
+	for _, row := range []struct {
+		variant string
+		out     bool
+	}{{"tainted", false}, {"tainted", true}, {"plain", false}} {
+		name := row.variant
+		if row.out {
+			name += " --out"
+		}
+		t.Run(name, func(t *testing.T) {
+			v := row.variant
 			w := newWorld(t, v)
 			w.write(filepath.Join(w.releaseDir(), "mingos_darwin_arm64"), "an earlier release\n")
 			w.write(filepath.Join(w.releaseDir(), sumsName), strings.Repeat("1", 64)+"  mingos_darwin_arm64\n")
 			before := dirFiles(t, w.releaseDir())
 			checkout := w.tree(w.local)
 
-			r := w.run(w.env(), "build", w.seed.head)
+			args := []string{"build", w.seed.head}
+			if row.out {
+				args = append(args, "--out", filepath.Join(w.root, "r2-out"))
+			}
+			r := w.run(w.env(), args...)
 			if v == "plain" {
 				r.ok(t)
 				return
 			}
 			obj := r.errorObject(t, "forbidden_content")
+			r2PrintsNothingPrivate(t, w, r)
 			var want []string
 			for n := range taints {
 				want = append(want, n)
@@ -181,12 +200,38 @@ func TestBuildRefusesProductsHoldingAListedWordOrAHomePath(t *testing.T) {
 	}
 }
 
+// r2Words are the words of fakeWords, written out by hand.
+var r2Words = []string{"quillfeather", "zorbwick"}
+
+// r2PrintsNothingPrivate: nothing the tool printed holds a word of the
+// fake list (case ignored), a tainted product's own path ("someone/src",
+// see taints) or this world's home.
+func r2PrintsNothingPrivate(t *testing.T, w *world, r result) {
+	t.Helper()
+	for what, out := range map[string][]byte{"stdout": r.stdout, "stderr": r.stderr} {
+		low := strings.ToLower(string(out))
+		for _, word := range r2Words {
+			if strings.Contains(low, word) {
+				t.Errorf("the tool's %s holds a word of the list (line of %q)", what, word[:2]+"…")
+			}
+		}
+		if strings.Contains(low, "someone/src") {
+			t.Errorf("the tool's %s repeats a path a product holds", what)
+		}
+		if strings.Contains(string(out), w.home) {
+			t.Errorf("the tool's %s holds the build machine's home %s", what, w.home)
+		}
+	}
+}
+
 // Intent 怎么做「build……扫私有词表」 and the repository's own rule for the list
 // (AGENTS.md「没给词表的判决不算通过」): without the list the scan cannot be
 // done, so nothing is put out.
-// Oracle: MINGOS_FORBIDDEN_WORDS_FILE unset — the build is refused with
-// no_word_list and the release directory holding an earlier release is as
-// before; the same run with the list given builds (the control).
+// Oracle: MINGOS_FORBIDDEN_WORDS_FILE unset, naming an empty file, or one
+// holding a single newline — the build, into the fixed directory or --out,
+// is refused with no_word_list, the release directory holding an earlier
+// release is as before and --out's directory is not made; the same run
+// with the list given builds (the control).
 //
 //mingos:tier 2
 func TestBuildWithoutTheWordListRefusesAndLeavesTheReleaseDirectory(t *testing.T) {
@@ -194,10 +239,32 @@ func TestBuildWithoutTheWordListRefusesAndLeavesTheReleaseDirectory(t *testing.T
 	w.write(filepath.Join(w.releaseDir(), "mingos_darwin_arm64"), "an earlier release\n")
 	before := dirFiles(t, w.releaseDir())
 
-	w.run(w.env(wordsVar), "build", w.seed.head).errorObject(t, "no_word_list")
-	after := dirFiles(t, w.releaseDir())
-	if !slices.Equal(names(after), names(before)) || !bytes.Equal(after["mingos_darwin_arm64"], before["mingos_darwin_arm64"]) {
-		t.Errorf("a build without the word list changed the release directory: %q", names(after))
+	empty := filepath.Join(w.root, "r2-empty-list.txt")
+	newline := filepath.Join(w.root, "r2-newline-list.txt")
+	w.write(empty, "")
+	w.write(newline, "\n")
+	for _, row := range []struct {
+		name string
+		env  []string
+	}{
+		{"the variable unset", w.env(wordsVar)},
+		// Intent 测什么「词表 secret 空着 → 拒」(review r1 中4): the hosted machine
+		// writes an empty secret out as a file holding one newline.
+		{"an empty file", w.env(wordsVar + "=" + empty)},
+		{"a file holding one newline", w.env(wordsVar + "=" + newline)},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			out := filepath.Join(w.root, "r2-out-"+strings.ReplaceAll(row.name, " ", "-"))
+			w.run(row.env, "build", w.seed.head).errorObject(t, "no_word_list")
+			w.run(row.env, "build", w.seed.head, "--out", out).errorObject(t, "no_word_list")
+			after := dirFiles(t, w.releaseDir())
+			if !slices.Equal(names(after), names(before)) || !bytes.Equal(after["mingos_darwin_arm64"], before["mingos_darwin_arm64"]) {
+				t.Errorf("a build without a usable word list changed the release directory: %q", names(after))
+			}
+			if exists(out) {
+				t.Errorf("a build without a usable word list made %s", out)
+			}
+		})
 	}
 	w.run(w.env(), "build", w.seed.head).ok(t)
 }

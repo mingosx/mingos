@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// The error codes the tests fix (see the header of harness_test.go and
-// /tmp/mingos-v010/spec.md §2); --help must list each. The old publish's
+// The error codes the tests fix (each test names the ones it fixes; see
+// the header of harness_test.go); --help must list each. The old publish's
 // own (wrong_account, main_out_of_sync, not_main_head, verdict_failed) went
 // with it (intent ①「`publish` 退役」; the guard and publish-draft took over
 // what they guarded): their rows are gone, the new commands' are here.

@@ -3,8 +3,12 @@
 package main
 
 // Harness for the command-boundary tests of the release tool,
-// mingos-release (intent 怎么做「发版工具住 `tools/mingos-release`……`go tool
-// mingos-release` 起，两个子命令：`build <提交>` 与 `publish <提交> --dry-run|--yes`」).
+// mingos-release. It was built for intent 2026-12-16 (怎么做「发版工具住
+// `tools/mingos-release`……两个子命令：`build <提交>` 与 `publish <提交>
+// --dry-run|--yes`」); intent 2026-12-18「发 v0.1.0」 retired publish (①「本机
+// `go tool mingos-release publish` 退役、代码删掉」) and added guard, draft and
+// publish-draft, which run on GitHub's hosted machines with the run's own
+// temporary token.
 //
 // Stand-ins, as the intent names them (替身「GitHub 一侧用 PATH 前置的假 `gh`（测试进程里
 // 没有令牌、家目录封死，漏拦也碰不到真仓）；远端用本地裸仓；编译用真的 go 与真的 git；私有词表用测试
@@ -19,19 +23,21 @@ package main
 //     GIT_DIR and GIT_WORK_TREE. Commits are authored by quillfeather, a
 //     word of the fake list, and head's message holds "@quillfeather": a
 //     release note made from the author or the message is caught.
-//   - The verdict is the real one: the tool runs `go tool mingos-test
-//     verdict <commit>` in its clone; the fixture's one test passes, or, in
-//     the variant "red", fails. No stand-in: the verdict is what the intent
-//     says the tool recognises.
+//   - The fixture's one test passes, or, in the variant "red", fails; the
+//     retired publish ran the real verdict on it. No command of the tool
+//     runs the verdict now: on the hosted path the merge queue has judged
+//     the commit, and guard reads that judgement (ci.yml's gate check).
 //   - GitHub's release side is fakegh (testdata/fakegh), first on PATH as
 //     gh. It keeps its releases in a state file of the world and logs every
 //     call. Its surface and shapes follow gh 2.106.1 (see its own header).
 //     A world's tag lives in the bare repository: fakegh reads tags there and
 //     creates the tag there when a draft is published, as GitHub does.
 //   - git on PATH is a shim that logs the name of the process that started
-//     it and its arguments, then runs the real git: the token must never be
-//     an argument of gh or git, and the tool's own git calls (started by
-//     mingos-release, not by go) must go through the shim.
+//     it and its arguments (git-args.log) and its environment
+//     (git-env.log), then runs the real git: neither token — the world's,
+//     nor the run's — is ever an argument of gh or git or in git's
+//     environment, and the tool's own git calls (started by mingos-release,
+//     not by go) must go through the shim.
 //   - The word list is the world's own file, in the format of the private
 //     list (repo_test.go: one word per line, case ignored, # comments, a
 //     " !docs" marker after a word): quillfeather, and zorbwick !docs.
@@ -49,8 +55,9 @@ package main
 // way out (it could still read the login keychain; the tool is trusted to
 // start gh by name, through PATH, where the fake stands first).
 //
-// Contract read from the tool, fixed here (the intent names the commands,
-// --dry-run and --yes; the rest is the tester's choice):
+// Contract read from the tool (the intent names the stages, the inputs and
+// what each Go subcommand checks; the command lines, codes and fields are
+// the tester's, asked for testability — each test says which it fixes):
 //   - machine output: stdout exactly one JSON object, stderr silent.
 //   - every output carries program "mingos-release" (--version adds version,
 //     commit and modified; only program and a non-empty version are read).
@@ -60,38 +67,11 @@ package main
 //     every file it wrote, the programs, FORMAT and SHA256SUMS (intent
 //     2026-12-18「`build` 加输出目录选项编进运行临时目录」「它编出的发布目录同样带
 //     `FORMAT`」).
-//   - publish --dry-run: dry_run true, commit, tag, files[{name, size,
-//     sha256}] (every file it would upload), notes (the release notes in
-//     full).
-//   - publish --yes: outcome "published" | "already_published", commit, tag.
+//   - guard, draft, publish-draft: see guard_test.go, draft_test.go and
+//     publishdraft_test.go; they take the token only from GH_TOKEN, never
+//     read /user, and name the repository to gh.
 //   - errors: type "error", code, message, hint, details; exit 2 for usage,
-//     a code from help's exit_codes in 3–125 for the others. The codes
-//     (grouped by what the caller does next): usage; unknown_commit (the
-//     commit named is not in the main checkout); no_word_list
-//     (MINGOS_FORBIDDEN_WORDS_FILE not given); no_token (GH_TOKEN not
-//     given); wrong_account (the token belongs to another account than the
-//     studio's machine account; details login: the token's account, want:
-//     the machine account); main_out_of_sync (local main is not remote main; details
-//     local and remote: the two full shas); not_main_head (the commit named
-//     is not main's head); verdict_failed (the verdict did not pass);
-//     forbidden_content (a product holds a word of the list, /Users/ or
-//     /home/; details.files names every such product); tag_taken (the tag exists and names another commit);
-//     published_mismatch (the release is public and differs from the
-//     build); publish_incomplete (an upload failed or a server fingerprint
-//     differs or is missing: the release stays a draft; run again);
-//     publish_indeterminate (the release could not be read back after the
-//     call that makes it public; run again to find out). The outcome of a
-//     publish follows the release as read back after that call — never the
-//     call's own reply: public with the tag on the commit and the assets as
-//     built → published; still a draft → publish_incomplete; the read back
-//     itself failed → publish_indeterminate. Once the release is public, no
-//     later write call deletes it or an asset or makes it a draft again;
-//     confirmation_required (publish without --dry-run or --yes and nobody
-//     there; the hint names --yes). One more, only if the tool chooses to
-//     refuse rather than take over: stale_draft (a draft for the tag
-//     belongs to another commit). publish --dry-run reports the refusals a
-//     --yes run would (开发标准「3.7」: a preview that can tell the run would
-//     fail reports the same error and exit code).
+//     a code from help's exit_codes in 3–125 for the others.
 //   - gh is told the repository: -R mingosx/mingos or GH_REPO (the main
 //     checkout's remote is not GitHub).
 //   - --help: one JSON object with exit_codes[{code, name}] and
@@ -739,6 +719,7 @@ type world struct {
 	bin    string // first on PATH: gh and git
 	ghDir  string // fakegh's state and call log
 	gitLog string
+	gitEnv string // the git shim's log of each call's environment
 	words  string
 	token  string
 	tmp    string
@@ -764,6 +745,7 @@ func newWorld(t *testing.T, variant string) *world {
 		bin:        filepath.Join(root, "bin"),
 		ghDir:      filepath.Join(root, "github"),
 		gitLog:     filepath.Join(root, "git-args.log"),
+		gitEnv:     filepath.Join(root, "git-env.log"),
 		words:      filepath.Join(root, "words.txt"),
 		token:      "ghp_madeup" + hex.EncodeToString(tok[:]),
 		otherToken: "ghp_otheraccount" + hex.EncodeToString(tok[:]),
@@ -784,7 +766,7 @@ func newWorld(t *testing.T, variant string) *world {
 	w.write(w.words, fakeWords)
 	quietGo(t, w.home)
 	w.write(filepath.Join(w.bin, "gh"), "#!/bin/sh\nFAKEGH_STATE='"+w.ghDir+"' FAKEGH_REMOTE='"+w.remote+"' FAKEGH_GIT='"+gitBin()+"' exec '"+shared.fakegh+"' \"$@\"\n")
-	w.write(filepath.Join(w.bin, "git"), "#!/bin/sh\nprintf '%s\\t%s\\n' \"$(ps -o comm= -p $PPID)\" \"$*\" >> '"+w.gitLog+"'\nexec '"+gitBin()+"' \"$@\"\n")
+	w.write(filepath.Join(w.bin, "git"), "#!/bin/sh\nprintf '%s\\t%s\\n' \"$(ps -o comm= -p $PPID)\" \"$*\" >> '"+w.gitLog+"'\n/usr/bin/env >> '"+w.gitEnv+"'\nexec '"+gitBin()+"' \"$@\"\n")
 	for _, p := range []string{filepath.Join(w.bin, "gh"), filepath.Join(w.bin, "git")} {
 		if err := os.Chmod(p, 0o755); err != nil {
 			t.Fatal(err)

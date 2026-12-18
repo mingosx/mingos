@@ -53,9 +53,8 @@ type actGuardRow struct {
 // 工作」「两个 Go 子命令只认这次运行 GitHub 发的临时令牌，不再用 `gh api user` 核登录名」).
 // The interface — guard --stage --commit, the runner's variables, the
 // codes wrong_actor, not_main_ref, not_run_commit, not_on_main,
-// no_ci_gate, no_token, the output's ci_run — is the tester's contract
-// (/tmp/mingos-v010/spec.md §2), asked of the implementation for
-// testability.
+// no_ci_gate, no_token, the output's ci_run — is the tester's contract,
+// asked of the implementation for testability; this test is its record.
 //
 // Oracle: each row breaks exactly one premise of a state that passes (the
 // pass rows), so the code names the premise; the fake's runs, checks and

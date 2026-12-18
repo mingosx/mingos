@@ -153,8 +153,23 @@
 //     section below. Any other query parameter, the two-dot compare, logs
 //     and gh run's other subcommands are unsupported.
 //
+//   - Less tidy than before, as GitHub is (review r1 中5; sources quoted at
+//     each function): make_latest is a string, one of "true", "false",
+//     "legacy" (REST schema), so a JSON boolean (gh api -F make_latest=true)
+//     or another string is a 422 (latestParam); gh api --input <file|->
+//     sends the body as it is, -f/-F then going to the query (gh api
+//     --help); a create or an update of a release made with the run's
+//     token whose target commit adds or modifies a file under
+//     .github/workflows/ relative to main's head is a 404 Not Found (REST
+//     documentation: "the authenticating token must be authorized to
+//     modify workflows … The GITHUB_TOKEN available to GitHub Actions
+//     cannot be authorized for this"; refuseWorkflowTarget); compare lists
+//     a rename as one file, status renamed with previous_filename, at most
+//     300 files, and only on its first page (compare).
+//
 // Every call is appended to calls.jsonl: its arguments, whether it wrote,
-// the operation, whether the token was right, and the exit code.
+// the operation, whether the token was right, the exit code, and for a
+// gh api call that is not a GET the body GitHub received (params).
 package main
 
 import (
@@ -311,6 +326,10 @@ type Call struct {
 	Exit    int      `json:"exit"`
 	// RunToken: the call came with the run's temporary token.
 	RunToken bool `json:"run_token,omitempty"`
+	// Params: the body of a gh api call that is not a GET, as GitHub
+	// receives it — from -f/-F, or from --input — so the tests judge what
+	// was asked, not how gh was told.
+	Params map[string]any `json:"params,omitempty"`
 }
 
 var (
@@ -792,6 +811,7 @@ func create(f flags) int {
 		body += "\n## What's Changed\n* first release by @" + "octo-contributor in https://github.com/" + st.Repo + "/pull/1\n"
 	}
 	refuseUsedTag(tag)
+	refuseWorkflowTarget(f.get("target"))
 	r := &Release{ID: newID(), Tag: tag, Target: f.get("target"), Name: f.get("title"), Body: body, Draft: true, Created: now(), Author: call.Account}
 	r.Prerelease, _ = f.boolOpt("prerelease")
 	r.Untagged = fmt.Sprintf("untagged-%x", sha256.Sum256([]byte(fmt.Sprint(r.ID))))[:29]
@@ -966,6 +986,11 @@ func edit(f flags) int {
 	}
 	if f.has("tag") {
 		refuseUsedTag(f.get("tag"))
+	}
+	if f.has("target") {
+		refuseWorkflowTarget(f.get("target"))
+	} else {
+		refuseWorkflowTarget(r.Target)
 	}
 	if d, set := f.boolOpt("draft"); set && !d && r.Draft {
 		refusedBeforeEffect()
@@ -1288,16 +1313,56 @@ func api(args []string) int {
 	if len(f.pos) != 1 {
 		fail(1, "accepts 1 arg(s), received %d", len(f.pos))
 	}
-	if f.has("input") {
-		return unsupported()
-	}
 	params := map[string]any{}
+	var fieldsToQuery url.Values
+	if f.has("input") {
+		// gh api --input <file|->: the file (or stdin) is the request body,
+		// sent as it is; -f/-F then go into the query string (gh api
+		// --help: "Pass "-" to read from standard input. In this mode,
+		// parameters specified via --field flags are serialized into URL
+		// query parameters.").
+		var data []byte
+		var err error
+		if in := f.get("input"); in == "-" {
+			data, err = io.ReadAll(os.Stdin)
+		} else {
+			data, err = os.ReadFile(in)
+		}
+		if err != nil {
+			fail(1, "%v", err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		var body map[string]any
+		if err := dec.Decode(&body); err != nil || body == nil {
+			apiError(400, "Problems parsing JSON", "https://docs.github.com/rest")
+		}
+		for k, v := range body {
+			if n, ok := v.(json.Number); ok {
+				if i, err := n.Int64(); err == nil {
+					v = i
+				} else {
+					v = n.String()
+				}
+			}
+			params[k] = v
+		}
+		fieldsToQuery = url.Values{}
+	}
 	for _, kv := range f.opts["raw-field"] {
 		k, v, _ := strings.Cut(kv, "=")
+		if fieldsToQuery != nil {
+			fieldsToQuery.Add(k, v)
+			continue
+		}
 		params[k] = v
 	}
 	for _, kv := range f.opts["field"] {
 		k, v, _ := strings.Cut(kv, "=")
+		if fieldsToQuery != nil {
+			fieldsToQuery.Add(k, v)
+			continue
+		}
 		switch {
 		case v == "true":
 			params[k] = true
@@ -1322,6 +1387,9 @@ func api(args []string) int {
 	}
 	call.Write = method != "GET"
 	call.Op = "api " + method
+	if method != "GET" && len(params) > 0 {
+		call.Params = params
+	}
 	auth()
 	if method == "GET" && strings.Trim(f.pos[0], "/") != "user" {
 		readGate()
@@ -1342,6 +1410,11 @@ func api(args []string) int {
 	}
 	path, rawQuery, _ := strings.Cut(endpoint, "?")
 	query, _ := url.ParseQuery(rawQuery)
+	for k, vs := range fieldsToQuery {
+		for _, v := range vs {
+			query.Add(k, v)
+		}
+	}
 	if method == "GET" {
 		for k, v := range params {
 			query.Set(k, fmt.Sprint(v))
@@ -1468,6 +1541,26 @@ func boolParam(params map[string]any, k string) (bool, bool) {
 	return b, true
 }
 
+// latestParam reads make_latest, which GitHub's REST schema types as a
+// string, "Can be one of: `true`, `false`, `legacy`" (docs.github.com/rest/
+// releases/releases, read 2026-12-18): a JSON boolean (gh api -F
+// make_latest=true) or another string is a 422. The texts follow the
+// schema-violation form of the boolean case above (inferred, not seen).
+func latestParam(params map[string]any) (string, bool) {
+	v, ok := params["make_latest"]
+	if !ok {
+		return "", false
+	}
+	s, isStr := v.(string)
+	if !isStr {
+		apiError(422, fmt.Sprintf("Invalid request.\n\nFor 'properties/make_latest', %v is not a string.", v), "https://docs.github.com/rest/releases/releases")
+	}
+	if s != "true" && s != "false" && s != "legacy" {
+		apiError(422, fmt.Sprintf("Invalid request.\n\nFor 'properties/make_latest', %q is not a member of enum.", s), "https://docs.github.com/rest/releases/releases")
+	}
+	return s, true
+}
+
 func strParam(params map[string]any, k string) (string, bool) {
 	v, ok := params[k]
 	if !ok {
@@ -1482,8 +1575,10 @@ func apiCreate(params map[string]any) int {
 		apiError(422, "Validation Failed", "https://docs.github.com/rest/releases/releases#create-a-release")
 	}
 	refuseUsedTag(tag)
+	ml, _ := latestParam(params)
 	r := &Release{ID: newID(), Tag: tag, Draft: false, Created: now(), Author: call.Account}
 	r.Target, _ = strParam(params, "target_commitish")
+	refuseWorkflowTarget(r.Target)
 	r.Name, _ = strParam(params, "name")
 	r.Body, _ = strParam(params, "body")
 	if g, _ := boolParam(params, "generate_release_notes"); g {
@@ -1495,8 +1590,7 @@ func apiCreate(params map[string]any) int {
 	r.Draft = true
 	st.Releases = append(st.Releases, r)
 	if !d {
-		l, _ := strParam(params, "make_latest")
-		publish(r, l != "false")
+		publish(r, ml != "false")
 	}
 	save()
 	printBody(restRelease(r))
@@ -1518,6 +1612,12 @@ func refusedBeforeEffect() {
 }
 
 func apiUpdate(r *Release, params map[string]any) int {
+	ml, mlSet := latestParam(params) // a 422 before anything is changed
+	target := r.Target
+	if v, ok := strParam(params, "target_commitish"); ok {
+		target = v
+	}
+	refuseWorkflowTarget(target)
 	if r.Immutable {
 		for _, k := range []string{"tag_name", "target_commitish", "draft", "prerelease"} {
 			if _, ok := params[k]; ok {
@@ -1553,7 +1653,6 @@ func apiUpdate(r *Release, params map[string]any) int {
 	if p, ok := boolParam(params, "prerelease"); ok {
 		r.Prerelease = p
 	}
-	ml, mlSet := strParam(params, "make_latest")
 	if d, ok := boolParam(params, "draft"); ok {
 		if !d && r.Draft {
 			publish(r, ml != "false")
@@ -1628,6 +1727,38 @@ func refuseUsedTag(tag string) {
 		"documentation_url": "https://docs.github.com/rest/releases/releases#create-a-release"})
 	stdout.Write(body)
 	fail(1, "gh: Validation Failed (HTTP 422)")
+}
+
+// refuseWorkflowTarget fails a create or an update of a release made with
+// the run's token when the release's target commit adds or modifies a
+// file under .github/workflows/ relative to the default branch's head.
+// GitHub's REST documentation, create and update a release (read
+// 2026-12-18): "If the commit identified by target_commitish adds or
+// modifies any file under .github/workflows/ relative to the repository's
+// default branch, the authenticating token must be authorized to modify
+// workflows. Otherwise, this endpoint returns 404 Not Found; some
+// authentication paths surface 403 Resource not accessible by integration
+// instead." and "The GITHUB_TOKEN available to GitHub Actions cannot be
+// authorized for this." The stand-in answers the 404. Inferred: a file
+// only deleted on the target is not "adds or modifies" and passes; a
+// target that does not resolve (none given: the default branch) passes.
+func refuseWorkflowTarget(target string) {
+	if !call.RunToken || target == "" {
+		return
+	}
+	c, main := resolve(target), resolve("refs/heads/main")
+	if c == "" || main == "" {
+		return
+	}
+	out, err := git("diff", "--name-status", "--no-renames", main, c, "--", ".github/workflows/")
+	if err != nil || out == "" {
+		return
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if st0, _, _ := strings.Cut(line, "\t"); st0 != "D" {
+			apiError(404, "Not Found", "https://docs.github.com/rest/releases/releases#update-a-release")
+		}
+	}
 }
 
 func contains(list []string, s string) bool {
@@ -1915,7 +2046,7 @@ func apiRead(parts []string, query url.Values, paginate bool) int {
 			"comments_url": "https://api.github.com/repos/" + st.Repo + "/commits/" + sha + "/comments",
 			"url":          "https://api.github.com/repos/" + st.Repo + "/commits/" + sha, "html_url": "https://github.com/" + st.Repo + "/commit/" + sha})
 	case len(parts) == 2 && parts[0] == "compare":
-		return compare(parts[1])
+		return compare(parts[1], query)
 	case len(parts) == 2 && parts[0] == "branches":
 		sha := resolve("refs/heads/" + parts[1])
 		if sha == "" {
@@ -1988,7 +2119,7 @@ func checkRunsOf(sha string, query url.Values, paginate bool) map[string]any {
 // compare answers compare/{base}...{head} from the remote's real history:
 // status is head against base; files are what changed from their merge
 // base to head.
-func compare(spec string) int {
+func compare(spec string, query url.Values) int {
 	base, head, ok := strings.Cut(spec, "...")
 	if !ok {
 		return unsupported() // the two-dot form is not copied
@@ -2016,14 +2147,36 @@ func compare(spec string) int {
 	case ahead == 0:
 		status = "behind"
 	}
+	// Files as GitHub lists them (docs.github.com/rest/commits/commits#
+	// compare-two-commits, read 2026-12-18): a rename is one entry,
+	// status "renamed" with previous_filename ("files with a renamed status
+	// have a previous_filename field showing the previous filename of the
+	// file"); "it includes up to 300 changed files for the entire
+	// comparison", the rest left out without a word; and "The list of
+	// changed files is only shown on the first page of results."
 	files := []any{}
-	if out, err := git("diff", "--name-status", "--no-renames", mb, h); err == nil && out != "" {
+	if out, err := git("diff", "--name-status", "-M", mb, h); err == nil && out != "" {
 		for _, line := range strings.Split(out, "\n") {
-			st0, name, _ := strings.Cut(line, "\t")
-			status := map[string]string{"A": "added", "D": "removed", "M": "modified", "T": "changed"}[st0]
-			files = append(files, map[string]any{"filename": name, "status": status, "sha": "", "additions": 0, "deletions": 0, "changes": 0,
-				"blob_url": "", "raw_url": "", "contents_url": "", "patch": ""})
+			cols := strings.Split(line, "\t")
+			st0 := cols[0]
+			f := map[string]any{"filename": cols[len(cols)-1], "sha": "", "additions": 0, "deletions": 0, "changes": 0,
+				"blob_url": "", "raw_url": "", "contents_url": "", "patch": ""}
+			switch {
+			case strings.HasPrefix(st0, "R") && len(cols) == 3:
+				f["status"], f["previous_filename"] = "renamed", cols[1]
+			case strings.HasPrefix(st0, "C") && len(cols) == 3:
+				f["status"], f["previous_filename"] = "copied", cols[1]
+			default:
+				f["status"] = map[string]string{"A": "added", "D": "removed", "M": "modified", "T": "changed"}[st0]
+			}
+			files = append(files, f)
 		}
+	}
+	if len(files) > 300 {
+		files = files[:300]
+	}
+	if p, err := strconv.Atoi(query.Get("page")); err == nil && p > 1 {
+		files = []any{}
 	}
 	commits := []any{}
 	if out, err := git("rev-list", "--reverse", b+".."+h); err == nil && out != "" {
