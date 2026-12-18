@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/mingosx/mingos/tools/mingos-release/internal/draft"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -350,14 +351,18 @@ func (w *world) storedBytes(a *ghAsset) []byte {
 
 // presetRelease puts a release on the fake GitHub as if an earlier run had
 // made it: the files given (name → bytes) as its assets, and, when it is
-// published, its tag in the remote at commit.
-func (w *world) presetRelease(tag, commit string, draft bool, assets map[string][]byte) {
+// published, its tag in the remote at commit. Its name and notes are the
+// fixed template a draft run writes (draft.Page — the input of these
+// worlds, not what a test judges by: a release a test wants other than
+// that, it edits; the developer's report on 7cfc964, 2026-12-18).
+func (w *world) presetRelease(tag, commit string, isDraft bool, assets map[string][]byte) {
 	w.t.Helper()
 	s := w.gh()
 	s.NextID++
-	r := &ghRelease{ID: s.NextID, Tag: tag, Target: commit, Name: tag, Body: "an earlier run's notes\n", Draft: draft,
+	page := draft.Page(tag, commit)
+	r := &ghRelease{ID: s.NextID, Tag: tag, Target: commit, Name: page.Title, Body: page.Notes, Draft: isDraft,
 		Created: time.Now().UTC().Format(time.RFC3339), Untagged: fmt.Sprintf("untagged-%d", s.NextID)}
-	if !draft {
+	if !isDraft {
 		r.Published, r.Latest = r.Created, true
 	}
 	for _, name := range names(assets) {
@@ -369,7 +374,7 @@ func (w *world) presetRelease(tag, commit string, draft bool, assets map[string]
 	}
 	s.Releases = append(s.Releases, r)
 	w.saveGH(s)
-	if !draft {
+	if !isDraft {
 		w.tagRemote(tag, commit)
 	}
 }
