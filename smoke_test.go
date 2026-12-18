@@ -14,8 +14,13 @@ import (
 // (powershell.exe), what a customer's desktop has, not by PowerShell 7
 // (pwsh), which the hosted machine also has and a customer must install.
 // What is judged here is the smoke script's text (.github/smoke.sh, which
-// release.yml's smoke jobs run): every command it starts a PowerShell
-// with is powershell.exe; none is pwsh. Shell comments do not count.
+// release.yml's smoke jobs run): the README block is run by
+// powershell.exe -File; no command word pwsh is left, the $HOME it reads
+// included (stricter than ⑤ needs, on purpose: one PowerShell on that
+// machine, not two). Shell comments do not count. A text judge of a shell
+// script catches a slip, not a script written to get round it (pwsh by
+// way of a variable, `command -v`, quoting) — review r24 中3, and the
+// gate's own known limit on shell meaning.
 // Whether the block then passes on 5.1 is read on the first real run.
 // Oracle: the judge (smokePSProblems) refuses a script starting pwsh and
 // one starting no PowerShell at all, and accepts one starting
@@ -26,9 +31,10 @@ func TestSmokeRunsReadmesWindowsBlockWithWindowsPowerShell(t *testing.T) {
 		t.Fatalf("the judge refuses the right sample: %q", p)
 	}
 	for name, bad := range map[string]string{
-		"pwsh runs the block":  strings.Replace(ok, "powershell.exe -NoProfile", "pwsh -NoProfile", 1),
-		"pwsh reads $HOME":     ok + "home=$(pwsh -NoProfile -Command '[Console]::Write($HOME)')\n",
-		"no PowerShell at all": "#!/bin/bash\necho nothing\n",
+		"pwsh runs the block":                  strings.Replace(ok, "powershell.exe -NoProfile", "pwsh -NoProfile", 1),
+		"pwsh reads $HOME":                     ok + "home=$(pwsh -NoProfile -Command '[Console]::Write($HOME)')\n",
+		"no PowerShell at all":                 "#!/bin/bash\necho nothing\n",
+		"powershell.exe only named in an echo": "#!/bin/bash\necho 'run it with powershell.exe -NoProfile'\n",
 	} {
 		if p := smokePSProblems(bad); len(p) == 0 {
 			t.Errorf("the judge accepts a script where %s", name)
@@ -58,8 +64,10 @@ func smokePSProblems(script string) []string {
 	if regexp.MustCompile(`(^|[\s;(|&$])pwsh(\.exe)?(\s|$)`).MatchString(text) {
 		p = append(p, "it starts pwsh (PowerShell 7); README's Windows block is run with Windows PowerShell 5.1, powershell.exe")
 	}
-	if !regexp.MustCompile(`(^|[\s;(|&$])powershell(\.exe)?\s`).MatchString(text) {
-		p = append(p, "it starts no powershell.exe")
+	// The README run is the one with -File (review r24 中3: a mention of
+	// powershell.exe in an echo is not a start of it).
+	if !regexp.MustCompile(`(^|[\s;(|&$])powershell(\.exe)?\s[^\n]*-File\s`).MatchString(text) {
+		p = append(p, "it runs no script with powershell.exe -File")
 	}
 	return p
 }
