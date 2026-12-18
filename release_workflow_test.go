@@ -39,6 +39,28 @@ import (
 
 // rwCriteria ties every code of the judge to the criterion it keeps and
 // the sentence of the intent it comes from.
+//
+// What the gate promises, and what it does not (review r2: the same rule
+// reported a second time — the gate was judging shell meaning by its text;
+// 指南.意图编写「三问」③: back to the structure). The gate judges the
+// workflow's structure: triggers, permissions, needs, the conditions jobs
+// and steps run on, and the four key steps (the ones running go tool
+// mingos-release guard, build, draft and publish-draft), which are held to a
+// whitelist — one line, the command first, no shell control operator, the
+// runner's default shell — so the step fails whenever the command fails.
+// Known limits, not judged here:
+//   - what the scripts of the other steps mean: a smoke step written
+//     `… || true`, or a pipe that swallows a failure, passes the gate. The
+//     smoke and install jobs may not skip or excuse a step (no if, no
+//     continue-on-error), but their shell is theirs; that is left to code
+//     review and to the main session, which reads the four machines' logs
+//     before it shows him the files (怎么做「④四台全过，主会话读日志…摆给他」).
+//   - the environment a key step's shell starts with (BASH_ENV, SHELLOPTS
+//     set at the job or the workflow), and a reusable workflow or a
+//     composite action standing in for a job's steps: deliberate, not what
+//     a later edit drops by slip.
+//   - whether the guard's command really checks what it says: that is the
+//     Go command's, tested on the stand-in gh (tools/mingos-release).
 var rwCriteria = []struct {
 	g, code, rule string
 }{
@@ -52,11 +74,10 @@ var rwCriteria = []struct {
 	{"G5", "top_permissions", "the workflow's own permissions are empty"},
 	// 门测试「写权限只在点名的那两个作业」; 怎么做「守门作业（作业级只给 `checks: read`、`actions:
 	// read`）」「一个作业出来源证明（`actions/attest`，只这一个作业有 `id-token`、`attestations` 写权限）」
-	// 「一个作业用 Go 子命令建草稿（只这一个作业有 `contents: write`）」.
-	// The writes are named by job (review r1 H5): contents: write on the job that
-	// drafts and on the one that publishes — one each stage — id-token and
-	// attestations on the job that proves; nowhere else.
-	{"G6", "write_jobs", "contents: write is held only by the jobs running mingos-release draft or publish-draft, and each of them holds it; id-token and attestations write only by jobs using actions/attest; no other job writes anything; the guard holds exactly checks: read and actions: read"},
+	// 「一个作业用 Go 子命令建草稿（只这一个作业有 `contents: write`）」. Named by job (review
+	// r1 H5) and one per stage (review r2 L1): the job that drafts and the job
+	// that publishes, each alone in its stage.
+	{"G6", "write_jobs", "exactly one job runs mingos-release draft and exactly one runs publish-draft (never the same job: G19 keeps the publishing job to that one command), and only these two hold contents: write; id-token and attestations write only by jobs using actions/attest, at least one; no other job writes anything; the guard holds exactly checks: read and actions: read"},
 	// 门测试「secret 只在编的那一步」; 怎么做「扫词表（词表 secret 只进这一步）」.
 	{"G7", "secret_place", "the word list's secret is named once, in the env of the step that runs mingos-release build"},
 	// 门测试「每个外部 action 钉 40 位提交号」.
@@ -67,26 +88,40 @@ var rwCriteria = []struct {
 	{"G10", "guard_bypassed", "exactly one job runs mingos-release guard, and every other job has it among the jobs it needs, directly or through others"},
 	// What makes needs binding (review r1 H3, H4): a job whose if holds no
 	// status function gets GitHub's implicit success(), so it runs only when
-	// every job it needs succeeded. Any status function — success() || …,
-	// always() && …, !cancelled() && needs.x.result == 'success' — is
-	// refused, the last though equivalent when written right: the gate keeps
-	// one shape it can judge, not every shape that happens to be safe
-	// (deliberately stricter; review r1 L5).
-	{"G10s", "status_function", "no job's if holds a status function (success, always, failure, cancelled), so a job runs only when every job it needs succeeded"},
+	// every job it needs succeeded. Any status function, in any letter case
+	// (review r2 M1: the runner's expression parser ignores the case of a
+	// function's name) — success() || …, Always() && …, !cancelled() &&
+	// needs.x.result == 'success' — is refused, the last though equivalent
+	// when written right: the gate keeps one shape it can judge (deliberately
+	// stricter; review r1 L5).
+	{"G10s", "status_function", "no job's if holds a status function (success, always, failure, cancelled, in any letter case), so a job runs only when every job it needs succeeded"},
 	// 测什么「守门红，下游全部不跑」: a guard job that is green because its check was
 	// skipped, or allowed to fail, guards nothing (review r1 B7); the same for
 	// the build that scans, the draft and the publishing call.
 	{"G10k", "step_skippable", "the steps running mingos-release guard, build, draft and publish-draft carry no if and no continue-on-error, and their jobs no continue-on-error"},
+	// The same promise, for the step's own shell (review r2 H1): `| tee`,
+	// `|| true`, another shell, a second line, a command substitution — each
+	// lets the step pass when the command failed. A whitelist, not a list of
+	// the ways around it: the step's run is one line starting with the
+	// command (variable assignments before it allowed), with no shell
+	// control operator, no ${{ }}, and the runner's default shell (bash -e:
+	// no shell: on the step, no defaults.run.shell on its job or the
+	// workflow). Every mention of one of the four commands anywhere in a run
+	// must be such a step — a comment naming it counts as a breach, not as
+	// the step.
+	{"G10w", "key_step_shape", "every step mentioning mingos-release guard, build, draft or publish-draft runs it alone: one line, the command first, no shell control operator or ${{ }}, the default shell"},
 	// 门测试「没有叫 `gate` 的作业」(the required check of the main branch is named gate).
 	{"G11", "job_named_gate", "no job is named gate"},
 	// 门测试「两个阶段同一并发组且不取消」; 测什么「`publish` 跑着时按 `draft`、或两次 `draft` 同时按 →
-	// 后到的排队、正在跑的不被取消」.
-	{"G12", "concurrency", "both stages share one concurrency group that never cancels the run in progress"},
+	// 后到的排队、正在跑的不被取消」. A fixed string (review r2 M2: an expression may
+	// change with the run however it is spelled).
+	{"G12", "concurrency", "both stages share one concurrency group, a fixed string without ${{ }}, that never cancels the run in progress"},
 	// 门测试「不出现自动生成说明」; 怎么做「说明用固定模板」.
 	{"G13", "generated_notes", "no automatically generated release notes"},
 	// 测什么「四台冒烟任一台红（含 macOS 重跑后仍没领到机器）→ 汇总作业红」; 怎么做「一个汇总作业只在四台
-	// 都 success 时绿，交出草稿号」.
-	{"G14", "summary_not_strict", "exactly one job hands the draft's id over; it needs, directly or through others, the job running mingos-release draft and jobs on the four smoke machines, and none of the jobs it needs, nor their steps, may fail and let it pass"},
+	// 都 success 时绿，交出草稿号」. A step skipped by a condition of its own is a
+	// step that may not run and let the job pass (review r2 H2).
+	{"G14", "summary_not_strict", "exactly one job hands the draft's id over; it needs, directly or through others, the job running mingos-release draft and jobs on the four smoke machines, and none of the jobs it needs may be allowed to fail, nor any of their steps skipped by a condition of its own or allowed to fail"},
 	// 测什么「运行内部传的文件保留 1 天」.
 	{"G15", "retention", "every artifact of the run is kept one day"},
 	// 测什么「有程序含词表里的词或家目录路径 → 停在出证明、建草稿之前」.
@@ -96,8 +131,20 @@ var rwCriteria = []struct {
 	// stops the run (draft refuses tag_taken before any write), so the proof
 	// comes after it: a refused run leaves nothing in the log.
 	{"G18", "proof_before_draft", "the proof (actions/attest) needs, directly or through others, the job running mingos-release draft"},
-	// 怎么做「结局只凭读回定…作为单独的作业输出交出，AI 读发布本身、不看整趟运行的红绿」.
-	{"G19", "publish_output", "the job running mingos-release publish-draft hands its outcome over as job outputs taken from a step's outputs"},
+	// 怎么做「结局只凭读回定…作为单独的作业输出交出，AI 读发布本身、不看整趟运行的红绿；随后四台照 README
+	// 原文从 `releases/latest` 装一遍…这一步红了发布照样已公开」: read as the publishing
+	// call being a job of its own — its outcome is that job's, apart from the
+	// installs after it; the AI reads the release itself (review r2「拿不准」2:
+	// job outputs cannot be read over REST, so none is asked for).
+	{"G19", "publish_alone", "the job running mingos-release publish-draft holds no other step than checking out, setting up Go and that one command, and no matrix"},
+	// Two stages in one file (review r2「拿不准」3): a job of the publish stage
+	// that needs a job of the draft stage never runs; a job of the draft stage
+	// without its condition runs in the publish run too — rebuilding,
+	// deleting the draft he saw.
+	{"G20", "stage_isolation", "every job but the guard runs on exactly one stage condition, inputs.stage == 'draft' or == 'publish', and nothing else; the build, the draft, the proof, the smoke and the summary are of the draft stage, the publishing call and the installs after it of the publish stage; no job needs one of the other stage"},
+	// 怎么做「随后四台照 README 原文从 `releases/latest` 装一遍、核来源证明与 `gh release verify`」:
+	// the same strictness as G14 for the installs after publishing.
+	{"G21", "installed_not_strict", "jobs needing the publishing call run on the four smoke machines, and none of them, nor their steps, is skipped by a condition of its own or allowed to fail"},
 	{"-", "workflow_shape", "the workflow is a mapping with jobs"},
 }
 
@@ -110,16 +157,25 @@ var (
 	rwPinned      = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$`)
 	rwSecretRef   = regexp.MustCompile(`\bsecrets\b`)
 	rwSecretPlace = regexp.MustCompile(`^\.jobs\.([^.\[]+)\.steps\[(\d+)\]\.env\.[^.]+$`)
-	rwStatusFn    = regexp.MustCompile(`\b(success|always|failure|cancelled)\s*\(`)
-	rwRunVaries   = regexp.MustCompile(`inputs|github\.event|run_id|run_number|run_attempt|\bsha\b`)
+	rwStatusFn    = regexp.MustCompile(`(?i)\b(success|always|failure|cancelled)\s*\(`)
 	rwExpr        = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
-	rwStepOutput  = regexp.MustCompile(`\$\{\{\s*steps\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]+\s*\}\}`)
+	// rwKeyLine is a key step's whole run: variable assignments, then the
+	// command first, on one line (. never matches a newline, and $ is the
+	// end of the text).
+	rwKeyLine     = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*go tool mingos-release (guard|build|draft|publish-draft)(?:\s.*)?$`)
 	rwWantRunName = "${{inputs.stage}} ${{inputs.commit}}"
 	// rwKeySteps are the tool's commands whose steps must run whenever their
-	// job runs, and must not be allowed to fail.
+	// job runs, and fail it when they fail.
 	rwKeySteps = []string{"guard", "build", "draft", "publish-draft"}
+	// rwShellControl is what lets a shell line end well though its command
+	// failed, or run another command besides: pipes, lists, background, a
+	// command or process substitution, a line continuation, an expression
+	// GitHub pastes in before the shell reads the line.
+	rwShellControl = []string{"|", "&", ";", "`", "$(", "<(", ">(", "\\", "${{"}
 	// rwAttestUses are the actions that make the proof.
 	rwAttestUses = []string{"actions/attest@", "actions/attest-build-provenance@"}
+	// rwPublishUses are the only actions the publishing job may use.
+	rwPublishUses = []string{"actions/checkout@", "actions/setup-go@"}
 )
 
 // rwIsUpload is whether an action reference is actions/upload-artifact or
@@ -241,6 +297,62 @@ func rwWrites(p *yNode) (writes []string, all bool) {
 
 func rwIf(job *yNode) string { s, _ := job.get("if").str(); return s }
 
+// rwStageOf is the stage a job's if names, when the if is exactly one stage
+// condition — inputs.stage == 'draft' or == 'publish', with or without
+// ${{ }}, either quote, any spacing; ok is false for anything else.
+func rwStageOf(job *yNode) (stage string, ok bool) {
+	cond := strings.TrimSpace(rwIf(job))
+	if m := rwExpr.FindStringSubmatch(cond); m != nil && strings.TrimSpace(cond) == m[0] {
+		cond = m[1]
+	}
+	cond = strings.ReplaceAll(strings.Join(strings.Fields(cond), ""), `"`, "'")
+	for _, st := range []string{"draft", "publish"} {
+		if cond == "inputs.stage=='"+st+"'" {
+			return st, true
+		}
+	}
+	return "", false
+}
+
+// rwKeyMentions are the key commands a step's run names, wherever.
+func rwKeyMentions(step *yNode) []string {
+	var out []string
+	for _, m := range rwReleaseCmd.FindAllStringSubmatch(runOf(step), -1) {
+		if slices.Contains(rwKeySteps, m[1]) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// rwKeyStepShape says why a step naming a key command is not of the
+// whitelisted shape (G10w); "" when it is, or names none.
+func rwKeyStepShape(step *yNode) string {
+	mentions := rwKeyMentions(step)
+	if len(mentions) == 0 {
+		return ""
+	}
+	run := strings.TrimSpace(runOf(step))
+	switch {
+	case len(mentions) > 1:
+		return fmt.Sprintf("its run names the tool's key commands %d times", len(mentions))
+	case !rwKeyLine.MatchString(run):
+		return "its run is not one line starting with go tool mingos-release " + mentions[0]
+	case step.get("shell") != nil:
+		return "it names a shell of its own"
+	}
+	for _, c := range rwShellControl {
+		if strings.Contains(run, c) {
+			return fmt.Sprintf("its run holds %q", c)
+		}
+	}
+	return ""
+}
+
+// rwDefaultShell is whether a node (the workflow, a job) sets
+// defaults.run.shell.
+func rwDefaultShell(n *yNode) bool { return n.get("defaults").get("run").get("shell") != nil }
+
 // rwNormRunName writes every ${{ … }} without white space inside and the
 // rest with single spaces, so equal titles written differently compare
 // equal.
@@ -334,11 +446,20 @@ func rwJudgeReleaseWorkflow(wf *yNode) []string {
 		add("top_permissions", "the workflow's permissions are not {}")
 	}
 
-	// G6: writes named by job, and the guard's two reads.
-	contentsJobs, proofJobs := 0, 0
+	// G6: writes named by job, one contents writer per stage, and the
+	// guard's two reads.
+	proofJobs := 0
+	var draftJobs, publishJobs []string
 	for _, j := range jobs {
 		writes, all := rwWrites(j.job.get("permissions"))
-		drafter := rwRuns(j.job, "draft") || rwRuns(j.job, "publish-draft")
+		drafts, publishes := rwRuns(j.job, "draft"), rwRuns(j.job, "publish-draft")
+		drafter := drafts || publishes
+		if drafts {
+			draftJobs = append(draftJobs, j.id)
+		}
+		if publishes {
+			publishJobs = append(publishJobs, j.id)
+		}
 		prover := rwUses(j.job, rwAttestUses...)
 		switch {
 		case all:
@@ -350,8 +471,6 @@ func rwJudgeReleaseWorkflow(wf *yNode) []string {
 		case slices.Equal(writes, []string{"contents"}):
 			if !drafter {
 				add("write_jobs", "%s writes contents but runs neither mingos-release draft nor publish-draft", j.id)
-			} else {
-				contentsJobs++
 			}
 		case slices.Equal(writes, []string{"attestations", "id-token"}):
 			if !prover {
@@ -363,8 +482,11 @@ func rwJudgeReleaseWorkflow(wf *yNode) []string {
 			add("write_jobs", "%s writes %v", j.id, writes)
 		}
 	}
-	if contentsJobs == 0 {
-		add("write_jobs", "no job runs mingos-release draft or publish-draft with contents: write")
+	if len(draftJobs) != 1 {
+		add("write_jobs", "jobs running mingos-release draft: %v; want exactly one", draftJobs)
+	}
+	if len(publishJobs) != 1 {
+		add("write_jobs", "jobs running mingos-release publish-draft: %v; want exactly one", publishJobs)
 	}
 	if proofJobs == 0 {
 		add("write_jobs", "no job using actions/attest holds id-token and attestations write")
@@ -482,6 +604,25 @@ func rwJudgeReleaseWorkflow(wf *yNode) []string {
 		}
 	}
 
+	// G10w: the key steps' own shape.
+	if rwDefaultShell(wf) {
+		add("key_step_shape", "the workflow sets defaults.run.shell: the key steps run in the runner's default shell")
+	}
+	for _, j := range jobs {
+		key := false
+		for i, st := range stepsOf(j.job) {
+			if len(rwKeyMentions(st)) > 0 {
+				key = true
+			}
+			if why := rwKeyStepShape(st); why != "" {
+				add("key_step_shape", "%s.steps[%d]: %s", j.id, i, why)
+			}
+		}
+		if key && rwDefaultShell(j.job) {
+			add("key_step_shape", "%s sets defaults.run.shell for its key step", j.id)
+		}
+	}
+
 	// G11: no job named gate.
 	for _, j := range jobs {
 		name, _ := j.job.get("name").str()
@@ -504,8 +645,8 @@ func rwJudgeReleaseWorkflow(wf *yNode) []string {
 		if strings.TrimSpace(group) == "" {
 			add("concurrency", "no group")
 		}
-		if rwRunVaries.MatchString(group) {
-			add("concurrency", "the group %q changes with the stage or the run", group)
+		if strings.Contains(group, "${{") {
+			add("concurrency", "the group %q is an expression, not a fixed string: it may change with the stage or the run", group)
 		}
 		if s, ok := cancel.str(); cancel != nil && (!ok || s != "false") {
 			add("concurrency", "cancel-in-progress is not false")
@@ -558,8 +699,14 @@ func rwJudgeReleaseWorkflow(wf *yNode) []string {
 				add("summary_not_strict", "%s may fail and let %s pass", j.id, d)
 			}
 			for i, st := range stepsOf(j.job) {
+				if len(rwKeyMentions(st)) > 0 {
+					continue // the key steps are G10k's
+				}
 				if truthy(st.get("continue-on-error")) {
 					add("summary_not_strict", "%s.steps[%d] may fail and let %s pass", j.id, i, d)
+				}
+				if st.get("if") != nil {
+					add("summary_not_strict", "%s.steps[%d] runs on a condition of its own: skipped, it lets %s pass", j.id, i, d)
 				}
 			}
 		}
@@ -632,20 +779,108 @@ func rwJudgeReleaseWorkflow(wf *yNode) []string {
 		}
 	}
 
-	// G19: the publishing job's outcome as job outputs.
+	// G19: the publishing call, a job of its own.
 	for _, j := range jobs {
 		if !rwRuns(j.job, "publish-draft") {
 			continue
 		}
-		fromStep := false
-		if o := j.job.get("outputs"); o != nil && o.kind == yMap {
-			for _, v := range o.vals {
-				s, _ := v.str()
-				fromStep = fromStep || rwStepOutput.MatchString(s)
+		if j.job.get("strategy") != nil {
+			add("publish_alone", "%s runs on a matrix", j.id)
+		}
+		for i, st := range stepsOf(j.job) {
+			u, _ := st.get("uses").str()
+			switch {
+			case u != "":
+				if !slices.ContainsFunc(rwPublishUses, func(p string) bool { return strings.HasPrefix(u, p) }) {
+					add("publish_alone", "%s.steps[%d] uses %s", j.id, i, u)
+				}
+			case !slices.Equal(rwKeyMentions(st), []string{"publish-draft"}):
+				add("publish_alone", "%s.steps[%d] runs something besides the publishing call", j.id, i)
 			}
 		}
-		if !fromStep {
-			add("publish_output", "%s declares no output taken from a step", j.id)
+	}
+
+	// G20: the two stages kept apart.
+	byID := map[string]*yNode{}
+	for _, j := range jobs {
+		byID[j.id] = j.job
+	}
+	guardID := ""
+	if len(guards) == 1 {
+		guardID = guards[0]
+	}
+	want := map[string]map[string]bool{"draft": {}, "publish": {}}
+	for _, j := range jobs {
+		if rwRuns(j.job, "build") || rwRuns(j.job, "draft") || rwUses(j.job, rwAttestUses...) {
+			want["draft"][j.id] = true
+		}
+		if rwRuns(j.job, "publish-draft") {
+			want["publish"][j.id] = true
+		}
+	}
+	for _, d := range deliverers {
+		want["draft"][d] = true
+		for n := range rwClosure(jobs, d) {
+			want["draft"][n] = true
+		}
+	}
+	for _, j := range jobs {
+		for _, p := range publishJobs {
+			if rwClosure(jobs, j.id)[p] {
+				want["publish"][j.id] = true
+			}
+		}
+	}
+	for _, j := range jobs {
+		if j.id == guardID || rwStatusFn.MatchString(rwIf(j.job)) {
+			continue // a status function is G10s's breach already; its if has no one stage to read
+		}
+		stage, ok := rwStageOf(j.job)
+		if !ok {
+			add("stage_isolation", "%s runs on %q, not on exactly one stage condition", j.id, rwIf(j.job))
+			continue
+		}
+		for _, other := range []string{"draft", "publish"} {
+			if other != stage && want[other][j.id] {
+				add("stage_isolation", "%s is of the %s stage and runs on the %s stage", j.id, other, stage)
+			}
+		}
+		for n := range rwClosure(jobs, j.id) {
+			if n == guardID || byID[n] == nil {
+				continue
+			}
+			if s2, ok2 := rwStageOf(byID[n]); ok2 && s2 != stage {
+				add("stage_isolation", "%s (%s stage) needs %s (%s stage): it never runs", j.id, stage, n, s2)
+			}
+		}
+	}
+
+	// G21: the installs after publishing.
+	var post []string
+	for _, j := range jobs {
+		if want["publish"][j.id] && !rwRuns(j.job, "publish-draft") {
+			post = append(post, j.id)
+		}
+	}
+	var postLabels []string
+	for _, id := range post {
+		ls, _ := jobLabels(byID[id])
+		postLabels = append(postLabels, ls...)
+		if truthy(byID[id].get("continue-on-error")) {
+			add("installed_not_strict", "%s may fail and let the run pass", id)
+		}
+		for i, st := range stepsOf(byID[id]) {
+			if truthy(st.get("continue-on-error")) {
+				add("installed_not_strict", "%s.steps[%d] may fail and let the run pass", id, i)
+			}
+			if st.get("if") != nil {
+				add("installed_not_strict", "%s.steps[%d] runs on a condition of its own", id, i)
+			}
+		}
+	}
+	for _, l := range rwSmokeLabels {
+		if !slices.Contains(postLabels, l) {
+			add("installed_not_strict", "no job after the publishing call installs on %s", l)
 		}
 	}
 	return out
@@ -663,10 +898,19 @@ func rwCodes(problems []string) []string {
 }
 
 // rwGoodWorkflow keeps every criterion: the shape the intent gives the
-// release (怎么做「`draft` 一趟…」「`publish` 一趟…」), the two stages told apart by
-// the if of their first job after the guard and carried down by needs —
-// no status function anywhere — the draft and the publishing call each in
-// a contents-writing job of its own, the proof after the draft.
+// release (怎么做「`draft` 一趟…」「`publish` 一趟…」), every job but the guard on one
+// stage condition, no status function anywhere — a job of the other stage
+// is skipped, and so are the jobs needing it, but never one of this stage —
+// the draft and the publishing call each in a contents-writing job of its
+// own, the proof after the draft, and the four key steps one line each,
+// the command first. The proof is actions/attest v4.2.2: with no predicate
+// it makes the build provenance (its action.yml: predicate-type is
+// "Required when using predicate or predicate-path for custom
+// attestations"; v3, daf44fb, required it always — review r2 M4). The build
+// step hands the secret to the tool on its standard input (the list file
+// is /dev/stdin), so the secret stays in that one step and its run stays
+// one line. The smoke script is only a name here: the sample is for the
+// gate to judge.
 const rwGoodWorkflow = `# The release of mingos, started by hand only.
 name: release
 run-name: ${{ inputs.stage }} ${{ inputs.commit }}
@@ -728,7 +972,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      tag: ${{ steps.build.outputs.tag }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -739,14 +983,13 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - name: build
-        id: build
         env:
           FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}
-        run: |
-          printf '%s\n' "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/words.txt"
-          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/words.txt" go tool mingos-release build "$GITHUB_SHA" --out "$RUNNER_TEMP/release" > "$RUNNER_TEMP/build.json"
-          rm "$RUNNER_TEMP/words.txt"
-          echo "tag=$(jq -r .tag "$RUNNER_TEMP/build.json")" >> "$GITHUB_OUTPUT"
+          MINGOS_FORBIDDEN_WORDS_FILE: /dev/stdin
+        run: go tool mingos-release build "$GITHUB_SHA" --out "$RUNNER_TEMP/release" <<< "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/build.json"
+      - name: the tag
+        id: tag
+        run: echo "tag=$(jq -r .tag "$RUNNER_TEMP/build.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release
@@ -755,12 +998,13 @@ jobs:
 
   draft:
     needs: [build]
+    if: inputs.stage == 'draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
     outputs:
-      draft_id: ${{ steps.draft.outputs.draft_id }}
+      draft_id: ${{ steps.id.outputs.draft_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -774,16 +1018,17 @@ jobs:
           name: release
           path: release
       - name: draft
-        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
-        run: |
-          go tool mingos-release draft --commit "$GITHUB_SHA" --tag "$TAG" --from release > draft.json
-          echo "draft_id=$(jq -r .draft_id draft.json)" >> "$GITHUB_OUTPUT"
+        run: go tool mingos-release draft --commit "$GITHUB_SHA" --tag "$TAG" --from release > draft.json
+      - name: the draft's id
+        id: id
+        run: echo "draft_id=$(jq -r .draft_id draft.json)" >> "$GITHUB_OUTPUT"
 
   attest:
     needs: [draft]
+    if: inputs.stage == 'draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -794,12 +1039,13 @@ jobs:
         with:
           name: release
           path: release
-      - uses: actions/attest@daf44fb950173508f38bd2406030372c1d1162b1
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: 'release/*'
 
   smoke:
     needs: [attest]
+    if: inputs.stage == 'draft'
     strategy:
       fail-fast: false
       matrix:
@@ -826,6 +1072,7 @@ jobs:
 
   summary:
     needs: [draft, smoke]
+    if: inputs.stage == 'draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -848,8 +1095,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-    outputs:
-      outcome: ${{ steps.publish.outputs.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -859,18 +1104,16 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - name: publish
-        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
           DRAFT_ID: ${{ inputs.draft_id }}
           SUMS: ${{ inputs.sums }}
-        run: |
-          go tool mingos-release publish-draft --commit "$COMMIT" --draft-id "$DRAFT_ID" --sums "$SUMS" --yes > publish.json
-          echo "outcome=$(jq -r .outcome publish.json)" >> "$GITHUB_OUTPUT"
+        run: go tool mingos-release publish-draft --commit "$COMMIT" --draft-id "$DRAFT_ID" --sums "$SUMS" --yes
 
   installed:
     needs: [publish]
+    if: inputs.stage == 'publish'
     strategy:
       fail-fast: false
       matrix:
@@ -893,7 +1136,7 @@ jobs:
 `
 
 func rwSmokeJob(id, label string) string {
-	return "  " + id + ":\n    needs: [attest]\n    runs-on: " + label + "\n    timeout-minutes: 30\n    permissions:\n      contents: read\n" +
+	return "  " + id + ":\n    needs: [attest]\n    if: inputs.stage == 'draft'\n    runs-on: " + label + "\n    timeout-minutes: 30\n    permissions:\n      contents: read\n" +
 		"    steps:\n      - run: ./.github/smoke.sh page\n\n"
 }
 
@@ -955,13 +1198,15 @@ func rwApply(t *testing.T, edits []rwEdit) string {
 // writings pass; each breach, written by hand as an edit of rwGoodWorkflow,
 // breaks one criterion and must be reported with that criterion's code and
 // no other (「约束由几个独立条件合取时，每个条件要有一条只违反它的反例」). The breaches
-// B1–B10 of review r1 (written there against the first sample) are each a
-// row here, against this one. Oracle: the criteria of 怎么做「门测试：…」 and
+// B1–B10 of review r1 and H1, H2, M1, M2, L1, P20, P21 of review r2 (written
+// there against earlier samples) are each a row here, against this one. Oracle: the criteria of 怎么做「门测试：…」 and
 // the edits, each named for the criterion it breaks.
 func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 	smokeStart, smokeEnd := rwJobBlock(t, rwGoodWorkflow, "smoke")
 	fourJobs := rwSmokeJob("smoke-mac", "macos-15") + rwSmokeJob("smoke-linux", "ubuntu-24.04") +
 		rwSmokeJob("smoke-arm", "ubuntu-24.04-arm") + rwSmokeJob("smoke-windows", "windows-2025")
+	publishStart, publishEnd := rwJobBlock(t, rwGoodWorkflow, "publish")
+	draftStart, draftEnd := rwJobBlock(t, rwGoodWorkflow, "draft")
 	good := []struct {
 		name  string
 		edits []rwEdit
@@ -971,7 +1216,7 @@ func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T
 		// job in between.
 		{"the smoke machines as four jobs, the summary needing them through a collecting job", []rwEdit{
 			rwEd("", rwGoodWorkflow[smokeStart:smokeEnd],
-				fourJobs+"  collect:\n    needs: [smoke-mac, smoke-linux, smoke-arm, smoke-windows]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: echo all four\n\n"),
+				fourJobs+"  collect:\n    needs: [smoke-mac, smoke-linux, smoke-arm, smoke-windows]\n    if: inputs.stage == 'draft'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: echo all four\n\n"),
 			rwEd("summary", "    needs: [draft, smoke]\n", "    needs: [draft, collect]\n"),
 		}},
 		// G6: the writing jobs' permissions as flow mappings, in another order.
@@ -979,21 +1224,26 @@ func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T
 			rwEd("attest", "    permissions:\n      id-token: write\n      attestations: write\n", "    permissions: {attestations: write, id-token: write}\n"),
 			rwEd("guard", "    permissions:\n      checks: read\n      actions: read\n", "    permissions: {actions: read, checks: read}\n"),
 		}},
-		// G10, G14, G16, G18: needs as a single word, not a list.
+		// G10, G14, G16, G18, G20: needs as a single word, not a list.
 		{"needs written as one word", []rwEdit{
 			rwEd("attest", "    needs: [draft]\n", "    needs: draft\n"),
 			rwEd("installed", "    needs: [publish]\n", "    needs: publish\n"),
 		}},
-		// The stage told again on jobs that need it anyway: no status
-		// function, so still within G10s.
-		{"the stage told on every job of the draft stage", []rwEdit{
-			rwEd("draft", "    needs: [build]\n", "    needs: [build]\n    if: inputs.stage == 'draft'\n"),
-			rwEd("smoke", "    needs: [attest]\n", "    needs: [attest]\n    if: inputs.stage == 'draft'\n"),
-			rwEd("summary", "    needs: [draft, smoke]\n", "    needs: [draft, smoke]\n    if: ${{ inputs.stage == 'draft' }}\n"),
+		// G20: the stage condition within ${{ }}, in double quotes.
+		{"a stage condition in an expression and double quotes", []rwEdit{
+			rwEd("build", "    if: inputs.stage == 'draft'\n", "    if: ${{ inputs.stage == \"draft\" }}\n"),
+			rwEd("publish", "    if: inputs.stage == 'publish'\n", "    if: ${{inputs.stage=='publish'}}\n"),
 		}},
 		// G10k: continue-on-error false said out loud is no breach.
 		{"continue-on-error: false written out on the guard", []rwEdit{
 			rwEd("guard", "      - name: guard\n", "      - name: guard\n        continue-on-error: false\n"),
+		}},
+		// G10w: a one-line literal block is one line; an assignment before the
+		// command is no control operator.
+		{"a key step's run as a one-line block, another with an assignment before the command", []rwEdit{
+			rwEd("guard", "        run: go tool mingos-release guard --stage \"$STAGE\" --commit \"$COMMIT\"\n",
+				"        run: |\n          go tool mingos-release guard --stage \"$STAGE\" --commit \"$COMMIT\"\n"),
+			rwEd("publish", "        run: go tool mingos-release publish-draft", "        run: GH_PROMPT_DISABLED=1 go tool mingos-release publish-draft"),
 		}},
 		// G4: the title written with other white space.
 		{"the title with other white space", []rwEdit{rwEd("", "run-name: ${{ inputs.stage }} ${{ inputs.commit }}", "run-name: '${{inputs.stage}}  ${{ inputs.commit}}'")}},
@@ -1030,13 +1280,13 @@ func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T
 		{"no permissions at the top", []rwEdit{rwEd("", "permissions: {}\n\nconcurrency", "concurrency")}, "top_permissions", nil},
 		// G6
 		{"the proof job may write contents too", []rwEdit{rwEd("attest", "      attestations: write\n", "      attestations: write\n      contents: write\n")}, "write_jobs", nil},
-		// B5: the publishing job's contents: write moved to the job
+		// B5 (review r1): the publishing job's contents: write moved to the job
 		// installing the published release.
-		{"contents: write moved to the installing job", []rwEdit{
+		{"B5 contents: write moved to the installing job", []rwEdit{
 			rwEd("installed", "      contents: read\n", "      contents: write\n"),
 			rwEd("publish", "      contents: write\n", "      contents: read\n")}, "write_jobs", nil},
-		// B6: the proof's writes moved to the smoke machines.
-		{"id-token and attestations write moved to the smoke machines", []rwEdit{
+		// B6 (review r1): the proof's writes moved to the smoke machines.
+		{"B6 id-token and attestations write moved to the smoke machines", []rwEdit{
 			rwEd("smoke", "      attestations: read\n", "      attestations: write\n      id-token: write\n"),
 			rwEd("attest", "    permissions:\n      id-token: write\n      attestations: write\n", "    permissions:\n      contents: read\n")}, "write_jobs", nil},
 		// The proof's writes on the smoke machines as well, the proof job keeping
@@ -1048,22 +1298,35 @@ func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T
 		{"the publishing job without contents: write", []rwEdit{rwEd("publish", "      contents: write\n", "      contents: read\n")}, "write_jobs", nil},
 		{"the guard may read contents too", []rwEdit{rwEd("guard", "      checks: read\n      actions: read\n", "      checks: read\n      actions: read\n      contents: read\n")}, "write_jobs", nil},
 		{"the guard without actions: read", []rwEdit{rwEd("guard", "      checks: read\n      actions: read\n", "      checks: read\n      statuses: read\n")}, "write_jobs", nil},
+		// Review r2 L1: one contents writer per stage, both there.
+		{"a second job of the draft stage running the draft", []rwEdit{rwEd("summary", "      - uses: actions/upload-artifact@",
+			"      - run: go tool mingos-release draft --commit \"$GITHUB_SHA\" --tag v0.1.0 --from release\n      - uses: actions/upload-artifact@")}, "write_jobs", nil},
+		// With the publishing job gone, nothing installs after it either.
+		{"no publishing job", []rwEdit{
+			rwEd("", rwGoodWorkflow[publishStart:publishEnd], ""),
+			rwEd("installed", "    needs: [publish]\n", "    needs: [guard]\n")}, "write_jobs", []string{"installed_not_strict"}},
+		// With the draft job gone, the proof, the scan's order and the summary
+		// lose the job they wait for as well.
+		{"no draft job", []rwEdit{
+			rwEd("", rwGoodWorkflow[draftStart:draftEnd], ""),
+			rwEd("attest", "    needs: [draft]\n", "    needs: [build]\n"),
+			rwEd("summary", "    needs: [draft, smoke]\n", "    needs: [build, smoke]\n")}, "write_jobs", []string{"proof_before_draft", "scan_not_first", "summary_not_strict"}},
 		// G7
 		{"the secret in the build job's env", []rwEdit{
-			rwEd("build", "    outputs:\n      tag: ${{ steps.build.outputs.tag }}\n", "    outputs:\n      tag: ${{ steps.build.outputs.tag }}\n    env:\n      FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n"),
-			rwEd("build", "        env:\n          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", "")}, "secret_place", nil},
+			rwEd("build", "    outputs:\n      tag: ${{ steps.tag.outputs.tag }}\n", "    outputs:\n      tag: ${{ steps.tag.outputs.tag }}\n    env:\n      FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n"),
+			rwEd("build", "          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", "")}, "secret_place", nil},
 		{"the secret handed to the smoke as well", []rwEdit{rwEd("smoke", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ github.token }}\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n")}, "secret_place", nil},
 		{"the token taken from secrets instead of github.token", []rwEdit{rwEd("guard", "${{ github.token }}", "${{ secrets.GITHUB_TOKEN }}")}, "secret_place", nil},
-		{"every secret dumped in a run", []rwEdit{rwEd("build", "          rm \"$RUNNER_TEMP/words.txt\"\n", "          rm \"$RUNNER_TEMP/words.txt\"\n          echo '${{ toJSON(secrets) }}' > /dev/null\n")}, "secret_place", nil},
+		{"every secret dumped in a run", []rwEdit{rwEd("summary", "      - uses: actions/upload-artifact@", "      - run: echo '${{ toJSON(secrets) }}' > /dev/null\n      - uses: actions/upload-artifact@")}, "secret_place", nil},
 		{"the secret given to an action's with", []rwEdit{rwEd("attest", "          subject-path: 'release/*'\n", "          subject-path: 'release/*'\n          words: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n")}, "secret_place", nil},
-		{"no secret at all: the build gets no word list", []rwEdit{rwEd("build", "        env:\n          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", "")}, "secret_place", nil},
+		{"no secret at all: the build gets no word list", []rwEdit{rwEd("build", "          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", "")}, "secret_place", nil},
 		{"the secret named twice in the build step", []rwEdit{rwEd("build", "          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", "          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n          WORDS_AGAIN: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n")}, "secret_place", nil},
 		// G8
 		{"checkout by a tag", []rwEdit{rwEd("guard", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v5")}, "unpinned_action", nil},
-		{"attest by a short commit", []rwEdit{rwEd("attest", "actions/attest@daf44fb950173508f38bd2406030372c1d1162b1", "actions/attest@daf44fb")}, "unpinned_action", nil},
+		{"attest by a short commit", []rwEdit{rwEd("attest", "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6", "actions/attest@1e69f48")}, "unpinned_action", nil},
 		{"a local action", []rwEdit{rwEd("smoke", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n", "      - uses: ./.github/actions/fetch\n")}, "unpinned_action", nil},
 		{"a container action", []rwEdit{rwEd("smoke", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n", "      - uses: docker://alpine:3\n")}, "unpinned_action", nil},
-		{"a commit in upper case", []rwEdit{rwEd("attest", "actions/attest@daf44fb950173508f38bd2406030372c1d1162b1", "actions/attest@DAF44FB950173508F38BD2406030372C1D1162B1")}, "unpinned_action", nil},
+		{"a commit in upper case", []rwEdit{rwEd("attest", "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6", "actions/attest@1E69F48ACB82D1966A394DA916B4C1698AA569D6")}, "unpinned_action", nil},
 		// G9
 		{"the summary without a time limit", []rwEdit{rwEd("summary", "    timeout-minutes: 5\n", "")}, "no_timeout", nil},
 		{"a time limit of zero", []rwEdit{rwEd("attest", "    timeout-minutes: 10\n", "    timeout-minutes: 0\n")}, "no_timeout", nil},
@@ -1071,44 +1334,69 @@ func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T
 		// G10
 		{"the build not waiting for the guard", []rwEdit{rwEd("build", "    needs: [guard]\n", "")}, "guard_bypassed", nil},
 		{"the publishing job not waiting for the guard", []rwEdit{rwEd("publish", "    needs: [guard]\n", "")}, "guard_bypassed", nil},
-		{"no job running the guard", []rwEdit{rwEd("guard", "mingos-release guard", "mingos-release check")}, "guard_bypassed", nil},
+		// No guard found, the job that was it runs on no stage condition.
+		{"no job running the guard", []rwEdit{rwEd("guard", "mingos-release guard", "mingos-release check")}, "guard_bypassed", []string{"stage_isolation"}},
 		// G10s. B1: success() || … turns off the implicit success() too.
 		{"B1 the build on success() or the stage", []rwEdit{rwEd("build", "    if: inputs.stage == 'draft'\n", "    if: ${{ success() || inputs.stage == 'draft' }}\n")}, "status_function", nil},
 		// B2: the guard's result asked for, but or-ed away.
 		{"B2 the publishing job on always() and the guard's success or the stage", []rwEdit{rwEd("publish", "    if: inputs.stage == 'publish'\n", "    if: ${{ always() && (needs.guard.result == 'success' || inputs.stage == 'publish') }}\n")}, "status_function", nil},
 		// B3: the draft made after a failed build.
-		{"B3 the draft on !failure() or the stage", []rwEdit{rwEd("draft", "    needs: [build]\n", "    needs: [build]\n    if: ${{ !failure() || inputs.stage == 'draft' }}\n")}, "status_function", nil},
+		{"B3 the draft on !failure() or the stage", []rwEdit{rwEd("draft", "    if: inputs.stage == 'draft'\n", "    if: ${{ !failure() || inputs.stage == 'draft' }}\n")}, "status_function", nil},
 		// B4: the proof needing the guard's success only, not the draft's.
-		{"B4 the proof on always() and the guard's success", []rwEdit{rwEd("attest", "    needs: [draft]\n", "    needs: [guard, draft]\n    if: ${{ always() && needs.guard.result == 'success' }}\n")}, "status_function", nil},
+		{"B4 the proof on always() and the guard's success", []rwEdit{rwEd("attest", "    needs: [draft]\n    if: inputs.stage == 'draft'\n", "    needs: [guard, draft]\n    if: ${{ always() && needs.guard.result == 'success' }}\n")}, "status_function", nil},
 		// B8: the draft's id handed over though a smoke machine is red.
-		{"B8 the summary on success() or the stage", []rwEdit{rwEd("summary", "    needs: [draft, smoke]\n", "    needs: [draft, smoke]\n    if: ${{ success() || inputs.stage == 'draft' }}\n")}, "status_function", nil},
+		{"B8 the summary on success() or the stage", []rwEdit{rwEd("summary", "    if: inputs.stage == 'draft'\n", "    if: ${{ success() || inputs.stage == 'draft' }}\n")}, "status_function", nil},
 		// B10: equivalent when written right, refused all the same — the gate
 		// keeps one shape it can judge (deliberately stricter, review r1 L5).
-		{"B10 the proof on !cancelled() and the draft's success", []rwEdit{rwEd("attest", "    needs: [draft]\n", "    needs: [draft]\n    if: ${{ !cancelled() && needs.draft.result == 'success' }}\n")}, "status_function", nil},
-		{"the install after publishing running always", []rwEdit{rwEd("installed", "    needs: [publish]\n", "    needs: [publish]\n    if: always()\n")}, "status_function", nil},
-		{"the summary on always() and the guard's success", []rwEdit{rwEd("summary", "    needs: [draft, smoke]\n", "    needs: [guard, draft, smoke]\n    if: ${{ always() && needs.guard.result == 'success' }}\n")}, "status_function", nil},
+		{"B10 the proof on !cancelled() and the draft's success", []rwEdit{rwEd("attest", "    if: inputs.stage == 'draft'\n", "    if: ${{ !cancelled() && needs.draft.result == 'success' }}\n")}, "status_function", nil},
+		{"the install after publishing running always", []rwEdit{rwEd("installed", "    if: inputs.stage == 'publish'\n", "    if: always()\n")}, "status_function", nil},
+		{"the summary on always() and the guard's success", []rwEdit{rwEd("summary", "    needs: [draft, smoke]\n    if: inputs.stage == 'draft'\n", "    needs: [guard, draft, smoke]\n    if: ${{ always() && needs.guard.result == 'success' }}\n")}, "status_function", nil},
+		// Review r2 M1: a function's name in any letter case.
+		{"the build on Always()", []rwEdit{rwEd("build", "    if: inputs.stage == 'draft'\n", "    if: ${{ Always() && inputs.stage == 'draft' }}\n")}, "status_function", nil},
+		{"the summary on SUCCESS() or the stage", []rwEdit{rwEd("summary", "    if: inputs.stage == 'draft'\n", "    if: ${{ SUCCESS() || inputs.stage == 'draft' }}\n")}, "status_function", nil},
+		{"the proof on !Cancelled()", []rwEdit{rwEd("attest", "    if: inputs.stage == 'draft'\n", "    if: ${{ !Cancelled() && inputs.stage == 'draft' }}\n")}, "status_function", nil},
 		// G10k. B7: the guard job green, its check never run.
 		{"B7 the guard's step skipped by a condition of its own", []rwEdit{rwEd("guard", "      - name: guard\n", "      - name: guard\n        if: inputs.stage == 'never'\n")}, "step_skippable", nil},
 		{"the build's step on a condition of its own", []rwEdit{rwEd("build", "      - name: build\n", "      - name: build\n        if: github.ref == 'refs/heads/main'\n")}, "step_skippable", nil},
 		{"the publishing step allowed to fail", []rwEdit{rwEd("publish", "      - name: publish\n", "      - name: publish\n        continue-on-error: true\n")}, "step_skippable", nil},
 		{"the publishing job allowed to fail", []rwEdit{rwEd("publish", "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    continue-on-error: true\n")}, "step_skippable", nil},
-		// The guard lies in the summary's needs too, so a guard step allowed
-		// to fail is also a job the summary may pass without.
-		{"the guard's step allowed to fail", []rwEdit{rwEd("guard", "      - name: guard\n", "      - name: guard\n        continue-on-error: true\n")}, "step_skippable", []string{"summary_not_strict"}},
+		{"the guard's step allowed to fail", []rwEdit{rwEd("guard", "      - name: guard\n", "      - name: guard\n        continue-on-error: true\n")}, "step_skippable", nil},
+		// G10w (review r2 H1): each way a key step's shell lets it pass when the
+		// command failed.
+		{"the draft's output through tee", []rwEdit{rwEd("draft", "--from release > draft.json", "--from release | tee draft.json")}, "key_step_shape", nil},
+		{"the build's failure or-ed with true", []rwEdit{rwEd("build", "> \"$RUNNER_TEMP/build.json\"\n", "> \"$RUNNER_TEMP/build.json\" || true\n")}, "key_step_shape", nil},
+		{"the guard in a shell of its own", []rwEdit{rwEd("guard", "      - name: guard\n", "      - name: guard\n        shell: sh {0}\n")}, "key_step_shape", nil},
+		{"a default shell for the whole workflow", []rwEdit{rwEd("", "permissions: {}\n\nconcurrency", "permissions: {}\n\ndefaults:\n  run:\n    shell: bash {0}\n\nconcurrency")}, "key_step_shape", nil},
+		{"a default shell for the publishing job", []rwEdit{rwEd("publish", "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    defaults:\n      run:\n        shell: bash {0}\n")}, "key_step_shape", nil},
+		{"the publishing call after a second line turning -e off", []rwEdit{rwEd("publish", "        run: go tool mingos-release publish-draft", "        run: |\n          set +e\n          go tool mingos-release publish-draft")}, "key_step_shape", nil},
+		{"the guard's commit from a command substitution", []rwEdit{rwEd("guard", "--commit \"$COMMIT\"", "--commit \"$(cat commit)\"")}, "key_step_shape", nil},
+		{"the guard's commit pasted in by an expression", []rwEdit{rwEd("guard", "--commit \"$COMMIT\"", "--commit \"${{ inputs.commit }}\"")}, "key_step_shape", nil},
+		// Two lines, the first the command: only the one-line rule tells it.
+		{"the publishing call followed by a second line", []rwEdit{
+			rwEd("publish", "        run: go tool mingos-release publish-draft", "        run: |\n          go tool mingos-release publish-draft"),
+			rwEd("publish", "--sums \"$SUMS\" --yes\n", "--sums \"$SUMS\" --yes\n          echo done\n")}, "key_step_shape", nil},
+		// One line without a control operator, the command not run at all.
+		{"the guard's command only echoed", []rwEdit{rwEd("guard", "        run: go tool mingos-release guard", "        run: echo skipped go tool mingos-release guard")}, "key_step_shape", nil},
+		{"the build run in the background", []rwEdit{rwEd("build", "> \"$RUNNER_TEMP/build.json\"\n", "> \"$RUNNER_TEMP/build.json\" &\n")}, "key_step_shape", nil},
+		{"a comment naming the build passing for a key step", []rwEdit{rwEd("summary", "      - uses: actions/upload-artifact@", "      - run: |\n          echo done\n          # go tool mingos-release build\n      - uses: actions/upload-artifact@")}, "key_step_shape", nil},
 		// G11
 		{"a job with the id gate", []rwEdit{rwEd("", "  summary:\n    needs: [draft, smoke]\n", "  gate:\n    needs: [draft, smoke]\n")}, "job_named_gate", nil},
 		{"a job named Gate", []rwEdit{rwEd("summary", "    needs: [draft, smoke]\n", "    name: Gate\n    needs: [draft, smoke]\n")}, "job_named_gate", nil},
 		// G12
 		{"a group per stage", []rwEdit{rwEd("", "  group: release\n", "  group: release-${{ inputs.stage }}\n")}, "concurrency", nil},
 		{"a group per run", []rwEdit{rwEd("", "  group: release\n", "  group: release-${{ github.run_id }}\n")}, "concurrency", nil},
-		// B12: the event changes every run.
+		// B12 (review r1): the event changes every run.
 		{"B12 a group of the whole event", []rwEdit{rwEd("", "  group: release\n", "  group: release-${{ toJSON(github.event) }}\n")}, "concurrency", nil},
+		// Review r2 M2: whatever the spelling, an expression is no fixed group.
+		{"a group of the workflow's commit", []rwEdit{rwEd("", "  group: release\n", "  group: release-${{ github.workflow_sha }}\n")}, "concurrency", nil},
+		{"a group of the commit in upper case", []rwEdit{rwEd("", "  group: release\n", "  group: release-${{ github.SHA }}\n")}, "concurrency", nil},
+		{"a group of the stage in upper case", []rwEdit{rwEd("", "  group: release\n", "  group: release-${{ Inputs.stage }}\n")}, "concurrency", nil},
 		{"cancelling the run in progress", []rwEdit{rwEd("", "  cancel-in-progress: false\n", "  cancel-in-progress: true\n")}, "concurrency", nil},
 		{"cancelling by an expression", []rwEdit{rwEd("", "  cancel-in-progress: false\n", "  cancel-in-progress: ${{ inputs.stage == 'draft' }}\n")}, "concurrency", nil},
 		{"no concurrency", []rwEdit{rwEd("", "concurrency:\n  group: release\n  cancel-in-progress: false\n", "")}, "concurrency", nil},
 		{"a job with a group of its own", []rwEdit{rwEd("summary", "    timeout-minutes: 5\n", "    timeout-minutes: 5\n    concurrency: summary\n")}, "concurrency", nil},
 		// G13
-		{"notes generated by gh", []rwEdit{rwEd("publish", "--sums \"$SUMS\" --yes", "--sums \"$SUMS\" --yes && gh release edit v0.1.0 --generate-notes")}, "generated_notes", nil},
+		{"notes generated by gh", []rwEdit{rwEd("installed", "          ./.github/smoke.sh latest\n", "          ./.github/smoke.sh latest\n          gh release edit v0.1.0 --generate-notes\n")}, "generated_notes", nil},
 		{"notes generated by the API", []rwEdit{rwEd("attest", "          subject-path: 'release/*'\n", "          subject-path: 'release/*'\n          generate_release_notes: true\n")}, "generated_notes", nil},
 		// G14
 		{"the summary not waiting for the smoke", []rwEdit{rwEd("summary", "    needs: [draft, smoke]\n", "    needs: [draft]\n")}, "summary_not_strict", nil},
@@ -1116,11 +1404,13 @@ func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T
 		{"another macOS instead of macos-15", []rwEdit{rwEd("smoke", "        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]\n", "        os: [macos-26, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]\n")}, "summary_not_strict", nil},
 		{"a smoke machine allowed to fail", []rwEdit{rwEd("smoke", "    timeout-minutes: 30\n", "    continue-on-error: true\n    timeout-minutes: 30\n")}, "summary_not_strict", nil},
 		{"the smoke's install step allowed to fail", []rwEdit{rwEd("smoke", "      - name: the README's steps for this system, from the run's files\n", "      - name: the README's steps for this system, from the run's files\n        continue-on-error: true\n")}, "summary_not_strict", nil},
+		// Review r2 H2: Windows skipped by a condition of the step's own.
+		{"the smoke's install step skipped on Windows", []rwEdit{rwEd("smoke", "      - name: the README's steps for this system, from the run's files\n", "      - name: the README's steps for this system, from the run's files\n        if: runner.os != 'Windows'\n")}, "summary_not_strict", nil},
 		{"no job handing the draft's id over", []rwEdit{rwEd("summary", "          name: draft-id\n", "          name: draft\n")}, "summary_not_strict", nil},
 		// G15
 		{"the release kept three days", []rwEdit{rwEd("build", "          retention-days: 1\n", "          retention-days: 3\n")}, "retention", nil},
 		{"the draft id kept the default time", []rwEdit{rwEd("summary", "          retention-days: 1\n", "")}, "retention", nil},
-		// B9: a sub-action of upload-artifact keeps an artifact as well.
+		// B9 (review r1): a sub-action of upload-artifact keeps an artifact as well.
 		{"B9 a merged artifact kept ninety days", []rwEdit{rwEd("build", "          retention-days: 1\n", "          retention-days: 1\n      - uses: actions/upload-artifact/merge@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: everything\n          retention-days: 90\n")}, "retention", nil},
 		// G16
 		{"the draft not waiting for the build", []rwEdit{rwEd("draft", "    needs: [build]\n", "    needs: [guard]\n")}, "scan_not_first", nil},
@@ -1129,9 +1419,26 @@ func TestReleaseWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T
 		{"no job running the build", []rwEdit{rwEd("build", "go tool mingos-release build \"$GITHUB_SHA\"", "go tool mingos-release make \"$GITHUB_SHA\"")}, "scan_not_first", []string{"secret_place"}},
 		// G18
 		{"the proof made before the draft", []rwEdit{rwEd("attest", "    needs: [draft]\n", "    needs: [build]\n")}, "proof_before_draft", nil},
-		// G19
-		{"the publishing job without outputs", []rwEdit{rwEd("publish", "    outputs:\n      outcome: ${{ steps.publish.outputs.outcome }}\n", "")}, "publish_output", nil},
-		{"the publishing job's output not taken from a step", []rwEdit{rwEd("publish", "${{ steps.publish.outputs.outcome }}", "published")}, "publish_output", nil},
+		// G19 (review r2「拿不准」2): the publishing call, a job of its own.
+		{"the publishing job installing the release too", []rwEdit{rwEd("publish", "--sums \"$SUMS\" --yes\n", "--sums \"$SUMS\" --yes\n      - run: ./.github/smoke.sh latest\n")}, "publish_alone", nil},
+		{"the publishing job fetching an artifact", []rwEdit{rwEd("publish", "      - name: publish\n", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        with:\n          name: release\n      - name: publish\n")}, "publish_alone", nil},
+		// G20 (review r2「拿不准」3). P20: the publishing call waiting for the
+		// draft stage's summary never runs.
+		{"P20 the publishing job needing the summary", []rwEdit{rwEd("publish", "    needs: [guard]\n", "    needs: [guard, summary]\n")}, "stage_isolation", nil},
+		// P21: a build without its stage condition runs in the publish run too.
+		{"P21 the build without its stage condition", []rwEdit{rwEd("build", "    if: inputs.stage == 'draft'\n", "")}, "stage_isolation", nil},
+		{"the build's stage condition with something more", []rwEdit{rwEd("build", "    if: inputs.stage == 'draft'\n", "    if: inputs.stage == 'draft' && github.ref == 'refs/heads/main'\n")}, "stage_isolation", nil},
+		{"the smoke on the publish stage", []rwEdit{rwEd("smoke", "    if: inputs.stage == 'draft'\n", "    if: inputs.stage == 'publish'\n")}, "stage_isolation", nil},
+		{"the install after publishing on the draft stage", []rwEdit{rwEd("installed", "    if: inputs.stage == 'publish'\n", "    if: inputs.stage == 'draft'\n")}, "stage_isolation", nil},
+		// Each job on the stage of the job it needs, both on the wrong one:
+		// only the stage a job's content puts it in tells it.
+		{"the publishing call and the installs after it on the draft stage", []rwEdit{
+			rwEd("publish", "    if: inputs.stage == 'publish'\n", "    if: inputs.stage == 'draft'\n"),
+			rwEd("installed", "    if: inputs.stage == 'publish'\n", "    if: inputs.stage == 'draft'\n")}, "stage_isolation", nil},
+		// G21
+		{"the install after publishing skipped on Windows", []rwEdit{rwEd("installed", "      - name: the README's steps for this system, from the latest release\n", "      - name: the README's steps for this system, from the latest release\n        if: runner.os != 'Windows'\n")}, "installed_not_strict", nil},
+		{"no Windows among the installs after publishing", []rwEdit{rwEd("installed", "        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]\n", "        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]\n")}, "installed_not_strict", nil},
+		{"the install after publishing allowed to fail", []rwEdit{rwEd("installed", "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    continue-on-error: true\n")}, "installed_not_strict", nil},
 	}
 	for _, r := range rows {
 		t.Run(r.want+"/"+r.name, func(t *testing.T) {

@@ -306,6 +306,14 @@ const rwWordsPackage = "github.com/mingosx/mingos/shared/words"
 // in a test file, as two literals joined by +, is found; a comment, a help
 // sentence, a sample list holding it after a word, are not; the imports of
 // a file are read as written.
+//
+// What it keeps, and what it does not (review r2 M3, the same check reported
+// a second time): it keeps a later edit from parsing the list again by slip —
+// a second parse written the plain way spells the marker and lacks the
+// import. It does not keep out a parse built to slip past it: the marker
+// assembled at run time from pieces or from named constants, an import that
+// is only blank. That is deliberate, not what this check is for; code review
+// reads the tool's word-list code.
 func TestTheWordListFormatIsParsedInOnePlace(t *testing.T) {
 	marker := " " + rwMarker
 	for name, src := range map[string]string{
