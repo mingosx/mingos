@@ -82,6 +82,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -902,17 +903,124 @@ func (w *world) runWith(o runOpts, env []string, args ...string) result {
 
 func (w *world) run(env []string, args ...string) result { return w.runWith(runOpts{}, env, args...) }
 
-// noTokenIn: the token never shows in what the tool prints (开发标准「1.10」:
-// errors, hints and logs never echo a credential).
+// noTokenIn: neither token the world gives the tool (its own and another
+// account's) shows in what the tool prints, as it is or base64-encoded, nor
+// in the arguments or the environment of any git the tool started (开发标准
+// 「1.10」: errors, hints and logs never echo a credential; review r2 低3:
+// the same test as for the run's token, r3SecretSeen). Nor does any word
+// of the fake list (review r2 低4; intent 测什么「日志里不出现那个词」): every
+// commit of the fixtures is authored by quillfeather and head's message
+// holds "@quillfeather", so a tool that repeats a commit's author or
+// message — guard, draft, publish-draft, build, refused or not — is caught
+// on every run.
 func (w *world) noTokenIn(r result) {
 	w.t.Helper()
-	for _, s := range [][]byte{r.stdout, r.stderr} {
-		for _, tok := range []string{w.token, w.otherToken} {
-			if bytes.Contains(s, []byte(tok)) {
-				w.t.Errorf("the tool printed a token it was given")
+	for _, tok := range []string{w.token, w.otherToken} {
+		for _, where := range r3SecretSeen(w, r, tok) {
+			w.t.Errorf("a token the world gave the tool was %s", where)
+		}
+	}
+	for what, out := range map[string][]byte{"stdout": r.stdout, "stderr": r.stderr} {
+		for _, word := range r3WordsIn(out) {
+			w.t.Errorf("the tool's %s holds a word of the fake list (%s…)", what, word[:2])
+		}
+	}
+}
+
+// r3WordsIn are the words of the fake list out holds, case ignored.
+func r3WordsIn(out []byte) []string {
+	var found []string
+	low := strings.ToLower(string(out))
+	for _, word := range r3Words() {
+		if strings.Contains(low, word) {
+			found = append(found, word)
+		}
+	}
+	return found
+}
+
+// The checks every run of the tool goes through (noTokenIn) find what
+// they are for (review r2 低3、低4; 测试标准「门与防线的验法」: a check that
+// never fires and one that is green look the same). Oracle: made-up
+// output and git logs, each holding one thing the checks must see — a
+// word of the fake list in another case, the token as it is, base64 in an
+// Authorization header, the token in git's environment — and a clean one
+// they must not flag.
+func TestHarnessPrivacyChecksSeeATokenOrAListWordWhereverItShows(t *testing.T) {
+	dir := t.TempDir()
+	w := &world{t: t, gitLog: filepath.Join(dir, "git-args.log"), gitEnv: filepath.Join(dir, "git-env.log")}
+	tok := "ghs_r3madeuptokenvalue0123456789"
+	if got := r3WordsIn([]byte(`{"notes":"thanks @QuillFeather"}`)); len(got) != 1 {
+		t.Errorf("r3WordsIn found %q in output naming a word of the list in another case; want it", got)
+	}
+	if got := r3WordsIn([]byte(`{"ok":true}`)); len(got) != 0 {
+		t.Errorf("r3WordsIn found %q in clean output", got)
+	}
+	if got := r3SecretSeen(w, result{stdout: []byte(`{"t":"` + tok + `"}`)}, tok); len(got) != 1 {
+		t.Errorf("the token on stdout: seen %q; want stdout", got)
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
+	if got := r3SecretSeen(w, result{stderr: []byte("Authorization: Basic " + basic)}, tok); len(got) != 1 {
+		t.Errorf("the token base64-encoded on stderr: seen %q; want stderr", got)
+	}
+	if err := os.WriteFile(w.gitEnv, []byte("PATH=/usr/bin\nGIT_ASKPASS_TOKEN="+tok+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r3SecretSeen(w, result{}, tok); len(got) != 1 {
+		t.Errorf("the token in git's environment: seen %q; want the environment", got)
+	}
+	if err := os.WriteFile(w.gitEnv, []byte("PATH=/usr/bin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r3SecretSeen(w, result{stdout: []byte("{}")}, tok); len(got) != 0 {
+		t.Errorf("clean output and logs: seen %q; want nothing", got)
+	}
+}
+
+// r3SecretSeen is where tok shows — as it is or inside a base64 run
+// (r2HoldsSecret) — in the tool's stdout or stderr, or in an argument or
+// the environment of a git the tool started (the git shim's logs).
+func r3SecretSeen(w *world, r result, tok string) []string {
+	w.t.Helper()
+	var where []string
+	if r2HoldsSecret(string(r.stdout), tok) {
+		where = append(where, "printed on stdout")
+	}
+	if r2HoldsSecret(string(r.stderr), tok) {
+		where = append(where, "printed on stderr")
+	}
+	for _, log := range []struct{ path, what string }{{w.gitLog, "an argument of git"}, {w.gitEnv, "in the environment of git"}} {
+		data, err := os.ReadFile(log.path)
+		if err != nil && !os.IsNotExist(err) {
+			w.t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if r2HoldsSecret(line, tok) {
+				where = append(where, log.what)
+				break
 			}
 		}
 	}
+	return where
+}
+
+// r3Words are the words of fakeWords, the one fake list: the first field
+// of each line that is neither blank nor a comment (the marker after a
+// word is a second field). Read here without the list's parser, which is
+// under test elsewhere.
+func r3Words() []string {
+	var out []string
+	for _, line := range strings.Split(fakeWords, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		out = append(out, strings.ToLower(f[0]))
+	}
+	if len(out) == 0 {
+		panic("r3Words: fakeWords holds no word")
+	}
+	return out
 }
 
 // one is the single JSON object on stdout; stderr must be silent.

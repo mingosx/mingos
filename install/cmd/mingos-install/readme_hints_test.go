@@ -21,15 +21,14 @@ const fmReadme = "https://github.com/mingosx/mingos#readme"
 
 // fmPointsAtTheReadme checks text, a next step the installer gives, holds
 // the README's address and not the fixed release directory below this
-// world's cache base (absolute, or spelled from the home), and no /Users/ —
-// paths below the test's own temporary root, which may lie anywhere, left
-// out of that last look.
+// world's cache base, and no /Users/ — paths below the test's own
+// temporary root, which may lie anywhere, left out of that last look.
 func fmPointsAtTheReadme(t *testing.T, w *world, what, text string) {
 	t.Helper()
 	if !strings.Contains(text, fmReadme) {
 		t.Errorf("%s %q does not hold the README's address %s", what, text, fmReadme)
 	}
-	for _, fixed := range []string{w.fixedRelease(), "/.cache/mingos/release"} {
+	for _, fixed := range r3FixedReleaseSpellings(w) {
 		if strings.Contains(text, fixed) {
 			t.Errorf("%s %q names the fixed release directory (%s); a customer's machine has none", what, text, fixed)
 		}
@@ -39,6 +38,19 @@ func fmPointsAtTheReadme(t *testing.T, w *world, what, text string) {
 	if strings.Contains(rest, "/Users/") {
 		t.Errorf("%s %q holds /Users/, a path of the development machine", what, text)
 	}
+}
+
+// r3FixedReleaseSpellings are the ways a text can name the fixed release
+// directory of this world, worked out from the cache base the test gave
+// the installer (review r2 低6): the absolute path, the same with macOS's
+// /private in front, and from the home ("~/", "$HOME/", "${HOME}/" before
+// the path below the home); and its last two elements, mingos/release,
+// which any other spelling of a cache base (macOS's Library/Caches, say)
+// ends in.
+func r3FixedReleaseSpellings(w *world) []string {
+	abs := w.fixedRelease()
+	below := strings.TrimPrefix(abs, w.home+"/")
+	return []string{abs, "/private" + abs, "~/" + below, "$HOME/" + below, "${HOME}/" + below, "/mingos/release"}
 }
 
 // Guards: --help still telling a caller to install from the development
@@ -58,8 +70,10 @@ func TestHelpPointsTheFirstInstallAtTheReadmeNotTheFixedReleaseDirectory(t *test
 		t.Fatalf("--help exited %d\n%s", r.code, r.stdout)
 	}
 	fmPointsAtTheReadme(t, w, "help's first_install", str(t, doc, "first_install"))
-	if strings.Contains(string(r.stdout), w.fixedRelease()) {
-		t.Errorf("help names the fixed release directory %s: %s", w.fixedRelease(), r.stdout)
+	for _, fixed := range r3FixedReleaseSpellings(w) {
+		if strings.Contains(string(r.stdout), fixed) {
+			t.Errorf("help names the fixed release directory (%s): %s", fixed, r.stdout)
+		}
 	}
 }
 
@@ -94,8 +108,12 @@ func TestUninstallWithTheRecordedSourceGoneRestoresByTheReadme(t *testing.T) {
 			restore := str(t, obj, "restore")
 			if gone {
 				fmPointsAtTheReadme(t, w, "the uninstall's restore", restore)
-			} else if strings.Contains(restore, w.fixedRelease()) || strings.Contains(restore, "/.cache/mingos/release") {
-				t.Errorf("restore %q names the fixed release directory; the release came from %s", restore, src)
+			} else {
+				for _, fixed := range r3FixedReleaseSpellings(w) {
+					if strings.Contains(restore, fixed) {
+						t.Errorf("restore %q names the fixed release directory (%s); the release came from %s", restore, fixed, src)
+					}
+				}
 			}
 		})
 	}

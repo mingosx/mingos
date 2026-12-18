@@ -645,20 +645,21 @@ func bdAttestProblems(readme string) []string {
 	if strings.Contains(readme, "@refs/tags/") {
 		p = append(p, "README names a tag ref (@refs/tags/)")
 	}
-	// Review r1 中7: the files the verify blocks name, all of them
-	// together, are exactly the eight programs and FORMAT (测什么「每个文件（8 个
-	// 程序加 `FORMAT`）照 README 的核法…都过」) — a block checking only the roots,
-	// or leaving FORMAT out, is a gap; SHA256SUMS carries no attestation of
-	// its own.
+	// Review r1 中7, r2 低5: the files the verify blocks name, all of them
+	// together, include the eight programs and FORMAT (测什么「每个文件（8 个程序
+	// 加 `FORMAT`）照 README 的核法…都过」) — a block checking only the roots, or
+	// leaving FORMAT out, is a gap. Checking SHA256SUMS as well is no gap:
+	// whether the workflow attests it too is the workflow's business, and
+	// the intent names the nine.
 	var blocks []string
 	for _, f := range bdFences(readme) {
 		if strings.Contains(f.text, "gh attestation verify") {
 			blocks = append(blocks, f.text)
 		}
 	}
-	want := slices.DeleteFunc(slices.Clone(wantNames), func(n string) bool { return n == sumsName })
-	if got := r2VerifiedFiles(blocks); !slices.Equal(got, want) {
-		p = append(p, fmt.Sprintf("the verify blocks cover %q, not the eight programs and FORMAT", got))
+	got := r2VerifiedFiles(blocks)
+	if missing := slices.DeleteFunc(slices.Clone(wantNames), func(n string) bool { return n == sumsName || slices.Contains(got, n) }); len(missing) > 0 {
+		p = append(p, fmt.Sprintf("the verify blocks leave out %q of the eight programs and FORMAT", missing))
 	}
 	if !strings.Contains(readme, "gh auth login") {
 		p = append(p, "README does not say to log in to gh first (gh auth login)")
@@ -695,13 +696,19 @@ func r2VerifiedFiles(blocks []string) []string {
 // Oracle: the judge accepts a hand-written right sample and refuses each
 // mutation of it — no verify block, --repo dropped, --signer-workflow
 // dropped, a tag ref added, the login line dropped, FORMAT or the
-// installers left out of the files checked, SHA256SUMS taken in — with
-// exactly that problem; then README itself has no problem.
+// installers or one system's root left out of the files checked — with
+// exactly that problem, while checking SHA256SUMS as well passes; then
+// README itself has no problem.
 func TestReadmeSaysHowToCheckTheAttestationsAgainstTheReleaseWorkflow(t *testing.T) {
 	good := "## Check where the files come from\n\nLog in to gh first: `gh auth login`.\n\n```sh\n" +
 		"for f in mingos_* mingos-install_* FORMAT; do\n  gh attestation verify \"$f\" --repo mingosx/mingos --signer-workflow mingosx/mingos/.github/workflows/release.yml || break\ndone\n```\n"
-	if p := bdAttestProblems(good); len(p) != 0 {
-		t.Fatalf("the judge refuses the right sample: %q", p)
+	for name, right := range map[string]string{
+		"the sample":                 good,
+		"SHA256SUMS checked as well": strings.ReplaceAll(good, " FORMAT;", " FORMAT SHA256SUMS;"),
+	} {
+		if p := bdAttestProblems(right); len(p) != 0 {
+			t.Fatalf("the judge refuses the right sample (%s): %q", name, p)
+		}
 	}
 	for _, row := range []struct{ name, readme, want string }{
 		{"no verify block", strings.ReplaceAll(good, "gh attestation verify", "echo"), "no code block runs gh attestation verify"},
@@ -709,12 +716,10 @@ func TestReadmeSaysHowToCheckTheAttestationsAgainstTheReleaseWorkflow(t *testing
 		{"no --signer-workflow", strings.ReplaceAll(good, " --signer-workflow mingosx/mingos/.github/workflows/release.yml", ""), "gh attestation verify without --signer-workflow mingosx/mingos/.github/workflows/release.yml"},
 		{"a tag ref", strings.ReplaceAll(good, "release.yml", "release.yml@refs/tags/v0.1.0"), "README names a tag ref (@refs/tags/)"},
 		{"no login", strings.ReplaceAll(good, "`gh auth login`", "nothing"), "README does not say to log in to gh first (gh auth login)"},
-		{"FORMAT left out", strings.ReplaceAll(good, " FORMAT;", ";"), fmt.Sprintf("the verify blocks cover %q, not the eight programs and FORMAT", []string{
-			"mingos-install_darwin_arm64", "mingos-install_linux_amd64", "mingos-install_linux_arm64", "mingos-install_windows_amd64.exe",
-			"mingos_darwin_arm64", "mingos_linux_amd64", "mingos_linux_arm64", "mingos_windows_amd64.exe"})},
-		{"the installers left out", strings.ReplaceAll(good, " mingos-install_*", ""), fmt.Sprintf("the verify blocks cover %q, not the eight programs and FORMAT", []string{
-			"FORMAT", "mingos_darwin_arm64", "mingos_linux_amd64", "mingos_linux_arm64", "mingos_windows_amd64.exe"})},
-		{"SHA256SUMS taken in too", strings.ReplaceAll(good, " FORMAT;", " FORMAT SHA256SUMS;"), fmt.Sprintf("the verify blocks cover %q, not the eight programs and FORMAT", wantNames)},
+		{"FORMAT left out", strings.ReplaceAll(good, " FORMAT;", ";"), fmt.Sprintf("the verify blocks leave out %q of the eight programs and FORMAT", []string{"FORMAT"})},
+		{"the installers left out", strings.ReplaceAll(good, " mingos-install_*", ""), fmt.Sprintf("the verify blocks leave out %q of the eight programs and FORMAT", []string{
+			"mingos-install_darwin_arm64", "mingos-install_linux_amd64", "mingos-install_linux_arm64", "mingos-install_windows_amd64.exe"})},
+		{"one system's root left out", strings.ReplaceAll(good, "mingos_* ", "mingos_darwin_arm64 mingos_linux_amd64 mingos_linux_arm64 "), fmt.Sprintf("the verify blocks leave out %q of the eight programs and FORMAT", []string{"mingos_windows_amd64.exe"})},
 	} {
 		if p := bdAttestProblems(row.readme); !slices.Equal(p, []string{row.want}) {
 			t.Errorf("the judge on the sample %s says %q; want exactly %q", row.name, p, row.want)

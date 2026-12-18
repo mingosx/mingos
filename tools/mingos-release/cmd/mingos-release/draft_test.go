@@ -231,7 +231,7 @@ func TestDraftCreatesOneDraftOnTheFullCommitUploadsEveryFileAndHoldsTheServerFin
 	// it; the list is in no step but the build's, so only the fixed
 	// template keeps it out. And a prerelease is never the latest.
 	for what, text := range map[string]string{"name": r.Name, "notes": r.Body} {
-		for _, word := range r2Words {
+		for _, word := range r3Words() {
 			if strings.Contains(strings.ToLower(text), word) {
 				t.Errorf("the draft's %s holds a word of the list (%s…)", what, word[:2])
 			}

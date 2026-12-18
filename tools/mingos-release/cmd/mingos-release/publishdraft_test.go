@@ -20,6 +20,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -146,8 +148,8 @@ func TestPublishDraftMakesTheDraftHeSawPublicWithOneCallAndJudgesItByTheReleaseR
 // TestPublishWithoutDryRunOrYesRefuses….
 // Oracle: --dry-run exits 0 with outcome published and dry_run true, gh
 // received no write and release N is still a draft with no tag; neither
-// switch exits with confirmation_required before any gh call; both exit 2
-// with usage.
+// switch exits with confirmation_required before any gh call, its hint
+// naming --yes; both exit 2 with usage.
 //
 //mingos:tier 2
 func TestPublishDraftPreviewsWithDryRunAndWithoutYesPublishesNothing(t *testing.T) {
@@ -169,7 +171,12 @@ func TestPublishDraftPreviewsWithDryRunAndWithoutYesPublishesNothing(t *testing.
 	pdCleanCalls(w, res)
 
 	n := len(w.calls())
-	w.run(w.runnerEnv(w.mainHead()), p.args()...).errorObject(t, "confirmation_required")
+	refused := w.run(w.runnerEnv(w.mainHead()), p.args()...).errorObject(t, "confirmation_required")
+	// 开发标准「3.7」「破坏性操作在无人在场时必须显式 `--yes`，缺了就失败，并写明要加什么」
+	// (review r2 低7): the hint names --yes.
+	if hint := str(t, refused, "hint"); !strings.Contains(hint, "--yes") {
+		t.Errorf("confirmation_required's hint %q does not say to add --yes", hint)
+	}
 	if cs := w.calls()[n:]; len(cs) != 0 {
 		t.Errorf("without --yes or --dry-run gh was called: %v", cs)
 	}
@@ -191,6 +198,30 @@ func pdPushToMain(w *world, rel string) string {
 	w.write(filepath.Join(other, rel), "changed elsewhere: "+rel+"\n")
 	pin := pinned(env, other)
 	for _, args := range [][]string{{"add", "--", rel}, {"commit", "-q", "-m", "change " + rel}, {"push", "-q", "origin", "HEAD:refs/heads/main"}} {
+		if _, err := gitIn(other, pin, args...); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	c, err := gitIn(other, pin, "rev-parse", "HEAD")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return strings.TrimSpace(c)
+}
+
+// r3PushToMain moves the remote's main one commit ahead from another clone
+// named after name: edit changes that clone's working tree, and every
+// change (additions, removals, renames) is committed. Returns the commit.
+func r3PushToMain(w *world, name string, edit func(dir string)) string {
+	w.t.Helper()
+	other := filepath.Join(w.root, "r3-elsewhere-"+name)
+	env := goEnv(filepath.Join(w.root, "gitonly-home"))
+	if _, err := gitIn(w.root, env, "clone", "-q", w.remote, other); err != nil {
+		w.t.Fatal(err)
+	}
+	edit(other)
+	pin := pinned(env, other)
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "change on main: " + name}, {"push", "-q", "origin", "HEAD:refs/heads/main"}} {
 		if _, err := gitIn(other, pin, args...); err != nil {
 			w.t.Fatal(err)
 		}
@@ -336,6 +367,36 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 		{"a workflow file changed between the commit and main's head: workflows_changed", func(w *world, _ *pdReady) {
 			pdPushToMain(w, ".github/workflows/release.yml")
 		}, "workflows_changed"},
+		// Review r2 低2: what compare lists is not every change (the stand-in
+		// copies GitHub: a rename is one entry with previous_filename; at
+		// most 300 files, and only on the first page). A workflow file moved
+		// out of .github/workflows/ counts by its old name; one past the
+		// first 300 is not listed at all, so a comparison that may have left
+		// files out proves no "no change" — both refused before any write.
+		{"a workflow file of the commit renamed out of .github/workflows/ on main: workflows_changed", func(w *world, p *pdReady) {
+			s := w.gh()
+			s.Releases, s.Runs = nil, nil
+			w.saveGH(s)
+			c := r3PushToMain(w, "with-workflow", func(dir string) {
+				w.write(filepath.Join(dir, ".github", "workflows", "release.yml"), "name: release\n")
+			})
+			*p = pdMakeReady(w, c)
+			r3PushToMain(w, "workflow-renamed", func(dir string) {
+				if err := os.Rename(filepath.Join(dir, ".github", "workflows", "release.yml"), filepath.Join(dir, "docs", "release.yml")); err != nil {
+					w.t.Fatal(err)
+				}
+			})
+		}, "workflows_changed"},
+		{"a workflow file changed on main beyond the first 300 files compare lists: workflows_changed", func(w *world, _ *pdReady) {
+			r3PushToMain(w, "past-300", func(dir string) {
+				// "-bulk/…" sorts before ".github/…", so the workflow file
+				// is the 302nd change, past what compare lists.
+				for i := range 301 {
+					w.write(filepath.Join(dir, "-bulk", fmt.Sprintf("n%03d.txt", i)), "bulk\n")
+				}
+				w.write(filepath.Join(dir, ".github", "workflows", "release.yml"), "name: release\n")
+			})
+		}, "workflows_changed"},
 		{"the remote's tag names another commit: tag_taken", func(w *world, _ *pdReady) { w.tagRemote(pdTag, parent) }, "tag_taken"},
 		// Review r1 中1 (the old TestPublishOfAReleaseAlreadyPublic): the tag
 		// on this commit and the release public, but not as he saw it — not
@@ -405,7 +466,9 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 				if got := w.remoteRefs()["refs/tags/"+pdTag]; got != tagBefore {
 					t.Errorf("the remote's tag moved on a refusal: %q, was %q", got, tagBefore)
 				}
-				if row.want == "workflows_changed" && !strings.Contains(string(obj["details"]), ".github/workflows/release.yml") {
+				// A file compare never listed cannot be named (the row past
+				// 300); every other workflows_changed row names it.
+				if row.want == "workflows_changed" && !strings.Contains(row.name, "beyond the first 300") && !strings.Contains(string(obj["details"]), ".github/workflows/release.yml") {
 					t.Errorf("details %s; want the workflow files that differ listed", obj["details"])
 				}
 			}

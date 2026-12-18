@@ -200,9 +200,6 @@ func TestBuildRefusesProductsHoldingAListedWordOrAHomePath(t *testing.T) {
 	}
 }
 
-// r2Words are the words of fakeWords, written out by hand.
-var r2Words = []string{"quillfeather", "zorbwick"}
-
 // r2PrintsNothingPrivate: nothing the tool printed holds a word of the
 // fake list (case ignored), a tainted product's own path ("someone/src",
 // see taints) or this world's home.
@@ -210,7 +207,7 @@ func r2PrintsNothingPrivate(t *testing.T, w *world, r result) {
 	t.Helper()
 	for what, out := range map[string][]byte{"stdout": r.stdout, "stderr": r.stderr} {
 		low := strings.ToLower(string(out))
-		for _, word := range r2Words {
+		for _, word := range r3Words() {
 			if strings.Contains(low, word) {
 				t.Errorf("the tool's %s holds a word of the list (line of %q)", what, word[:2]+"…")
 			}
