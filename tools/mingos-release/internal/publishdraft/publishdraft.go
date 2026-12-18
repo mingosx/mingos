@@ -14,7 +14,8 @@
 //     handed over a draft id in its draft-id artifact: else no_green_draft;
 //  4. the id given is one so handed over, and its draft is the one draft
 //     of its tag, on the commit, holding exactly the release's files with
-//     the server fingerprints its SHA256SUMS names: else draft_mismatch;
+//     the server fingerprints its SHA256SUMS names, its title and notes the
+//     fixed page, not a prerelease: else draft_mismatch;
 //  5. that SHA256SUMS is the one he saw (its sha256 given): else
 //     sums_mismatch;
 //  6. nothing under .github/workflows/ changed between the commit and
@@ -23,7 +24,11 @@
 //     release on such a commit.
 //
 // A dry run stops there. Once the call is made nothing more is written: a
-// public release is never changed.
+// public release is never changed. The outcome stands on four facts read
+// back — no longer a draft, immutable, the tag on the commit, the files the
+// release's ten as SHA256SUMS names them — the same judgement that
+// recognises a release published already; the page (title, notes,
+// prerelease, latest) is read and reported, not judged.
 package publishdraft
 
 import (
@@ -36,6 +41,7 @@ import (
 	"strings"
 
 	"github.com/mingosx/mingos/install/contract"
+	"github.com/mingosx/mingos/tools/mingos-release/internal/draft"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/failure"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/github"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/guard"
@@ -66,16 +72,44 @@ type Request struct {
 	DryRun  bool
 }
 
-// Result is what publish-draft reports.
+// Result is what publish-draft reports. Its outcome stands on four facts
+// of the release as read (judge); the rest is what the release shows as
+// read, which stays editable on a published release and is not judged.
 type Result struct {
-	DryRun    bool           `json:"dry_run"`
-	Outcome   Outcome        `json:"outcome"` // a dry run's: what the run would report
-	ReleaseID int64          `json:"release_id"`
-	Tag       string         `json:"tag"`
-	Commit    string         `json:"commit"`
-	Immutable bool           `json:"immutable"` // as read: a dry run's is the draft's
-	URL       string         `json:"url"`
-	Files     []release.File `json:"files"` // as the server reports them
+	DryRun     bool           `json:"dry_run"`
+	Outcome    Outcome        `json:"outcome"` // a dry run's: what the run would report
+	ReleaseID  int64          `json:"release_id"`
+	Tag        string         `json:"tag"`
+	Commit     string         `json:"commit"`
+	Immutable  bool           `json:"immutable"` // as read: a dry run's is the draft's
+	URL        string         `json:"url"`
+	Files      []release.File `json:"files"` // as the server reports them
+	Title      string         `json:"title"`
+	Notes      string         `json:"notes"`
+	Prerelease bool           `json:"prerelease"`
+	Latest     *bool          `json:"latest"` // whether it is the repository's latest release; null when that could not be read
+}
+
+// resultOf is the result for release r as read; latest is what the
+// repository's latest release was read as (nil: it could not be read).
+func resultOf(req Request, outcome Outcome, r github.Release, latest *github.Release) Result {
+	res := Result{DryRun: req.DryRun, Outcome: outcome, ReleaseID: r.ID, Tag: r.Tag, Commit: req.Commit, Immutable: r.Immutable, URL: r.URL,
+		Files: release.Listed(r.Assets), Title: r.Name, Notes: r.Body, Prerelease: r.Prerelease}
+	if latest != nil {
+		is := latest.ID == r.ID
+		res.Latest = &is
+	}
+	return res
+}
+
+// latestOf reads the repository's latest release; nil when it cannot be
+// read (none yet, or the read failed): it is reported, not judged.
+func latestOf(ctx context.Context, gh github.GH) *github.Release {
+	l, err := gh.Latest(ctx)
+	if err != nil {
+		return nil
+	}
+	return &l
 }
 
 // Publish publishes the draft req names, or with req.DryRun checks
@@ -119,9 +153,8 @@ func Publish(ctx context.Context, gh github.GH, req Request, tmp string) (Result
 	if err := workflowsSame(ctx, gh, req.Commit); err != nil {
 		return Result{}, err
 	}
-	res := Result{DryRun: req.DryRun, Outcome: Published, ReleaseID: d.ID, Tag: d.Tag, Commit: req.Commit, Immutable: d.Immutable, URL: d.URL, Files: release.Listed(d.Assets)}
 	if req.DryRun {
-		return res, nil
+		return resultOf(req, Published, d, latestOf(ctx, gh)), nil
 	}
 	return publish(ctx, gh, req, d, sums)
 }
@@ -146,7 +179,7 @@ func taken(ctx context.Context, gh github.GH, req Request, rels []github.Release
 		if err != nil {
 			return nil, err
 		}
-		diff = publicDifferences(p, sums, req.Commit, on, found)
+		diff = judge(p, sums, req.Commit, on, found)
 		if p.ID != r.ID {
 			diff = append(diff, fmt.Sprintf("the public release of %s is %d, not %d", r.Tag, p.ID, r.ID))
 		}
@@ -154,7 +187,8 @@ func taken(ctx context.Context, gh github.GH, req Request, rels []github.Release
 			diff = append(diff, fmt.Sprintf("its %s has the sha256 %s, not %s", contract.SumsName, sums.Self, req.Sums))
 		}
 		if len(diff) == 0 {
-			return &Result{DryRun: req.DryRun, Outcome: AlreadyPublished, ReleaseID: p.ID, Tag: p.Tag, Commit: req.Commit, Immutable: p.Immutable, URL: p.URL, Files: release.Listed(p.Assets)}, nil
+			res := resultOf(req, AlreadyPublished, p, latestOf(ctx, gh))
+			return &res, nil
 		}
 	case found && on != req.Commit:
 		diff = []string{fmt.Sprintf("the remote's tag %s names %q, not %s", r.Tag, on, req.Commit)}
@@ -165,17 +199,16 @@ func taken(ctx context.Context, gh github.GH, req Request, rels []github.Release
 		"the tag %s is taken and it is not this release published on %s: %s", r.Tag, req.Commit, strings.Join(diff, "; "))
 }
 
-// publicDifferences says how a public release differs from what one
-// published from the draft must be: immutable, not a prerelease, its tag
-// on the commit, its files exactly the release's, each the one sums
-// names. The tag as read: on, found.
-func publicDifferences(r github.Release, sums release.Sums, commit, on string, found bool) []string {
+// judge says how a public release falls short of one published from the
+// draft, on the four facts that cannot be put right on it once it is
+// public: immutable, its tag on the commit, its files exactly the
+// release's, each the one sums names (no longer a draft is the caller's).
+// The one judgement for a release this run made public and for one found
+// public already. The tag as read: on, found.
+func judge(r github.Release, sums release.Sums, commit, on string, found bool) []string {
 	diff := release.Differences(r.Assets, sums)
 	if !r.Immutable {
 		diff = append(diff, "immutable is false: the release can still be changed")
-	}
-	if r.Prerelease {
-		diff = append(diff, "prerelease is true: GitHub never makes a prerelease the latest")
 	}
 	if !found || on != commit {
 		diff = append(diff, fmt.Sprintf("the remote's tag %s names %q, not %s", r.Tag, on, commit))
@@ -257,11 +290,20 @@ func handedOver(ctx context.Context, gh github.GH, r github.Run, tmp string) (in
 
 // draftSums reads the SHA256SUMS of draft d and holds the draft to it: the
 // one draft of its tag, on the commit, holding exactly the release's
-// files with the server fingerprints SHA256SUMS names.
+// files with the server fingerprints SHA256SUMS names; and to the page he
+// was shown — the fixed template's title and notes, not a prerelease
+// (GitHub never makes one the latest). The page is judged here, before the
+// call, since a published release's page is not judged after it.
 func draftSums(ctx context.Context, gh github.GH, req Request, rels []github.Release, d github.Release) (release.Sums, error) {
 	var diff []string
 	if !d.Draft {
 		diff = append(diff, fmt.Sprintf("release %d is not a draft", d.ID))
+	}
+	if page := draft.Page(d.Tag, req.Commit); d.Name != page.Title || d.Body != page.Notes {
+		diff = append(diff, "its title or notes are not the fixed page of the draft (draft's template for "+d.Tag+" on "+req.Commit+")")
+	}
+	if d.Prerelease {
+		diff = append(diff, "it is marked a prerelease, which GitHub never makes the latest")
 	}
 	if n := len(slices.DeleteFunc(slices.Clone(rels), func(r github.Release) bool { return r.Tag != d.Tag })); n != 1 {
 		diff = append(diff, fmt.Sprintf("%d releases carry the tag %s, not this draft alone", n, d.Tag))
@@ -329,10 +371,11 @@ func workflowsSame(ctx context.Context, gh github.GH, commit string) error {
 
 // publish makes draft d public with one call and judges the outcome by
 // the release read back: still a draft is publish_incomplete; not readable
-// is publish_indeterminate; public and as it must be — publicDifferences,
-// the draft's title and notes, the repository's latest release — is
-// published; public and otherwise published_mismatch. Nothing more is
-// written after it.
+// (the release or its tag) is publish_indeterminate; public and as judge
+// requires is published; public and otherwise published_mismatch. Its
+// title, notes, prerelease mark and whether it is the latest are read and
+// reported, not judged: they stay editable on the published release.
+// Nothing more is written after the call.
 func publish(ctx context.Context, gh github.GH, req Request, d github.Release, sums release.Sums) (Result, error) {
 	callErr := gh.Publish(ctx, d.ID, d.Tag)
 	details := map[string]any{"release": d.ID}
@@ -354,23 +397,10 @@ func publish(ctx context.Context, gh github.GH, req Request, d github.Release, s
 		return Result{}, failure.New(failure.PublishIndeterminate, details,
 			"release %d reads back public, and its tag %s could not be read: whether it is on the commit is not known", d.ID, got.Tag)
 	}
-	latest, err := gh.Latest(ctx)
-	if err != nil {
-		details["read_back"] = err.Error()
-		return Result{}, failure.New(failure.PublishIndeterminate, details,
-			"release %d reads back public, and the repository's latest release could not be read: whether it is the latest is not known", d.ID)
-	}
-	diff := publicDifferences(got, sums, req.Commit, on, found)
-	if got.Name != d.Name || got.Body != d.Body {
-		diff = append(diff, "its title or notes are not the draft's he was shown")
-	}
-	if latest.ID != got.ID {
-		diff = append(diff, fmt.Sprintf("the repository's latest release is %d, not this one", latest.ID))
-	}
-	if len(diff) > 0 {
+	if diff := judge(got, sums, req.Commit, on, found); len(diff) > 0 {
 		details["url"], details["differences"] = got.URL, diff
 		return Result{}, failure.New(failure.PublishedMismatch, details,
 			"read back after the call making it public, %s is public and differs: %s", got, strings.Join(diff, "; "))
 	}
-	return Result{Outcome: Published, ReleaseID: got.ID, Tag: got.Tag, Commit: req.Commit, Immutable: got.Immutable, URL: got.URL, Files: release.Listed(got.Assets)}, nil
+	return resultOf(req, Published, got, latestOf(ctx, gh)), nil
 }
