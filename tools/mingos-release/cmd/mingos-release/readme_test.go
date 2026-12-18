@@ -783,14 +783,28 @@ func TestReadmeMakesNoClaimAboutWhichSystemsWereRun(t *testing.T) {
 // here by running it.
 // Oracle: README's Windows block, its download prefix pointed at a local
 // release page whose "installer" is a shell script that records it ran and
-// exits with a given code (made executable here the one way a download
-// keeps: the file is put in the download directory, mode 0755, before the
-// block overwrites its content), run with pwsh -NoProfile -NonInteractive
+// exits with a given code, run with pwsh -NoProfile -NonInteractive
 // -File, a home of its own and no way out but the local page: the script
 // exiting 3 → pwsh exits non-zero; exiting 0 → pwsh exits 0 and the script
 // ran (the control); FORMAT a byte off on the page → pwsh exits non-zero
 // and the script never ran (the check before the installer). Without pwsh
 // on PATH the test is skipped, which the entry lists as not processed.
+//
+// The test's own premise, not README's (review r15 中1): a download cannot
+// make a file executable on macOS or Linux, so the "installer" is put in
+// the download directory beforehand, empty and mode 0755, and the block's
+// Invoke-WebRequest -OutFile overwrites its content and keeps its mode —
+// .NET's behaviour on Unix, measured with pwsh 7.7.0 on macOS (darwin/arm64)
+// on 2026-12-18; on the hosted Linux machines not measured. The download
+// directory's name, mingos-download under the home, is a second copy of
+// README's. After the run the test checks the premise held — the same file,
+// still executable — and says the premise broke, not that README is wrong,
+// when it did not (a README that removes the file first, downloads to
+// another name, or uses another directory). PATH holds pwsh's directory
+// alone, so a Unix-only step (chmod) in README cannot pass here.
+// Known blind spot (review r15 低1): were the premise to break, pwsh on
+// macOS hands a non-executable file to the desktop's open(1), outside the
+// test's home; nothing here opens .exe files today.
 //
 //mingos:tier 2
 func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
@@ -854,16 +868,29 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, pwsh, "-NoProfile", "-NonInteractive", "-File", script)
 			cmd.Dir = dir
-			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin:" + filepath.Dir(pwsh), "TMPDIR=" + dir, "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off", "DOTNET_CLI_TELEMETRY_OPTOUT=1"}
+			cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Dir(pwsh), "TMPDIR=" + dir, "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off", "DOTNET_CLI_TELEMETRY_OPTOUT=1"}
 			// No way out but the local page (review r13 低3): the proxies point
 			// at a closed port, as for the other README runs.
 			for _, k := range proxyVars {
 				cmd.Env = append(cmd.Env, k+"="+closedProxy)
 			}
 			cmd.Env = append(cmd.Env, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
+			pre := filepath.Join(download, "mingos-install_windows_amd64.exe")
+			before, err := os.Stat(pre)
+			if err != nil {
+				t.Fatal(err)
+			}
 			out, err := cmd.CombinedOutput()
 			if ctx.Err() != nil {
 				t.Fatalf("pwsh did not end within 90 seconds:\n%s", out)
+			}
+			// The premise (see above): when the run got as far as the
+			// download, the file is the one put there, still executable.
+			if !row.spoil {
+				after, serr := os.Stat(pre)
+				if serr != nil || !os.SameFile(before, after) || after.Mode().Perm()&0o111 == 0 {
+					t.Fatalf("the test's premise broke, not necessarily README: the installer in %s is no longer the executable file put there before the block ran (%v)\n%s", download, serr, out)
+				}
 			}
 			ok := err == nil
 			var exitErr *exec.ExitError
