@@ -26,7 +26,8 @@ package main
 //	    GITHUB_REF=refs/heads/main, GITHUB_SHA=sha, GITHUB_ACTOR and
 //	    GITHUB_TRIGGERING_ACTOR the machine account; extra as for w.env.
 //	    It also readies the working directory of the next run of the
-//	    tool: a checkout of sha holding that one commit and no history,
+//	    tool: a checkout of the run's commit (sha, or GITHUB_SHA in
+//	    extra when it sets one) holding that one commit and no history,
 //	    as actions/checkout leaves one by default (fetch-depth 1; review
 //	    r3 中2) — r4RunnerCheckout.
 //	func (w *world) mainHead() string
@@ -115,7 +116,16 @@ func (w *world) runnerEnv(sha string, extra ...string) []string {
 		"GITHUB_REF=refs/heads/main", "GITHUB_SHA=" + sha,
 		"GITHUB_ACTOR=" + machineLogin, "GITHUB_TRIGGERING_ACTOR=" + machineLogin,
 	}
-	w.cwd = w.r4RunnerCheckout(sha)
+	// The runner checks out the run's commit — GITHUB_SHA — not the commit
+	// a command names: in the publish stage, with main moved on, the two
+	// differ (review r4 中1). An extra GITHUB_SHA overrides sha here too.
+	at := sha
+	for _, kv := range extra {
+		if v, ok := strings.CutPrefix(kv, "GITHUB_SHA="); ok {
+			at = v
+		}
+	}
+	w.cwd = w.r4RunnerCheckout(at)
 	return w.env(append(base, extra...)...)
 }
 

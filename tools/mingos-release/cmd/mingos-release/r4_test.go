@@ -109,20 +109,31 @@ func TestTheRunnersCheckoutHoldsOneCommitSoOnlyGitHubCanTellWhatIsOnMain(t *test
 func TestDraftAndPublishDraftRefuseARunAnotherAccountTriggered(t *testing.T) {
 	base := newWorld(t, "plain")
 	head := base.seed.head
-	other := []string{"GITHUB_TRIGGERING_ACTOR=" + personalLogin}
+	// The actor another account, empty, or not set at all (review r4 低2;
+	// guard has the same three rows): none is the machine account.
+	actors := []struct {
+		name  string
+		extra []string
+	}{
+		{"another account", []string{"GITHUB_TRIGGERING_ACTOR=" + personalLogin}},
+		{"empty", []string{"GITHUB_TRIGGERING_ACTOR="}},
+		{"not set", []string{"GITHUB_TRIGGERING_ACTOR"}},
+	}
 	t.Run("draft", func(t *testing.T) {
 		w := actFresh(base, t)
 		dir := pdWriteDir(w, "release-actor", pdRelease(head))
-		n := len(w.calls())
-		res := w.run(w.runnerEnv(head, other...), pdDraftArgs(head, dir)...)
-		res.errorObject(t, "wrong_actor")
-		if ws := writes(w.calls()[n:]); len(ws) != 0 {
-			t.Errorf("draft, triggered by another account, wrote %v; want no write", ws)
+		for _, a := range actors {
+			n := len(w.calls())
+			res := w.run(w.runnerEnv(head, a.extra...), pdDraftArgs(head, dir)...)
+			res.errorObject(t, "wrong_actor")
+			if ws := writes(w.calls()[n:]); len(ws) != 0 {
+				t.Errorf("draft, triggering actor %s, wrote %v; want no write", a.name, ws)
+			}
+			if rs := w.gh().releasesFor(pdTag); len(rs) != 0 {
+				t.Errorf("draft, triggering actor %s, left %d releases of %s; want none", a.name, len(rs), pdTag)
+			}
+			w.noRunTokenIn(res)
 		}
-		if rs := w.gh().releasesFor(pdTag); len(rs) != 0 {
-			t.Errorf("draft, triggered by another account, left %d releases of %s; want none", len(rs), pdTag)
-		}
-		w.noRunTokenIn(res)
 		ok := w.run(w.runnerEnv(head), pdDraftArgs(head, dir)...)
 		ok.ok(t)
 		pdOneDraft(w)
@@ -130,14 +141,16 @@ func TestDraftAndPublishDraftRefuseARunAnotherAccountTriggered(t *testing.T) {
 	t.Run("publish-draft", func(t *testing.T) {
 		w := actFresh(base, t)
 		p := pdMakeReady(w, head)
-		for _, mode := range []string{"--dry-run", "--yes"} {
-			n := len(w.calls())
-			res := w.run(w.runnerEnv(w.mainHead(), other...), p.args(mode)...)
-			res.errorObject(t, "wrong_actor")
-			if ws := writes(w.calls()[n:]); len(ws) != 0 {
-				t.Errorf("publish-draft %s, triggered by another account, wrote %v; want no write", mode, ws)
+		for _, a := range actors {
+			for _, mode := range []string{"--dry-run", "--yes"} {
+				n := len(w.calls())
+				res := w.run(w.runnerEnv(w.mainHead(), a.extra...), p.args(mode)...)
+				res.errorObject(t, "wrong_actor")
+				if ws := writes(w.calls()[n:]); len(ws) != 0 {
+					t.Errorf("publish-draft %s, triggering actor %s, wrote %v; want no write", mode, a.name, ws)
+				}
+				w.noRunTokenIn(res)
 			}
-			w.noRunTokenIn(res)
 		}
 		if r := pdReleaseByID(w, p.id); r == nil || !r.Draft {
 			t.Fatalf("release %d is no longer a draft after the refusals", p.id)
@@ -163,32 +176,44 @@ func TestDraftAndPublishDraftRefuseARunAnotherAccountTriggered(t *testing.T) {
 func TestPublishDraftTakesNoDraftRunOneAttemptOfWhichAnotherAccountTriggered(t *testing.T) {
 	base := newWorld(t, "plain")
 	head := base.seed.head
-	ready := func(w *world, second string) pdReady {
+	ready := func(w *world, attempts []r4Attempt) pdReady {
 		files := pdRelease(head)
 		w.presetRelease(pdTag, head, true, files)
 		rs := w.gh().releasesFor(pdTag)
 		r := rs[len(rs)-1]
-		w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, DraftID: r.ID,
-			Attempts: []r4Attempt{{Actor: machineLogin, Conclusion: "failure"}, {Actor: second, Conclusion: "success"}}})
+		w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, DraftID: r.ID, Attempts: attempts})
 		w.setImmutableReleases(true)
 		return pdReady{commit: head, id: r.ID, files: files, sums: sha(files["SHA256SUMS"]), name: r.Name, body: r.Body}
 	}
-	t.Run("the rerun another account's", func(t *testing.T) {
-		w := actFresh(base, t)
-		p := ready(w, personalLogin)
-		for _, mode := range []string{"--dry-run", "--yes"} {
-			n := len(w.calls())
-			res := w.run(w.runnerEnv(w.mainHead()), p.args(mode)...)
-			res.errorObject(t, "no_green_draft")
-			if ws := writes(w.calls()[n:]); len(ws) != 0 {
-				t.Errorf("publish-draft %s from a run another account reran wrote %v; want no write", mode, ws)
+	m, o := machineLogin, personalLogin
+	for _, row := range []struct {
+		name     string
+		attempts []r4Attempt
+	}{
+		// Each row: the run's last attempt is green; one attempt before or
+		// at the end was another account's. An implementation that reads only
+		// the run's own triggering_actor (the last attempt's) passes the
+		// first row and not the second (review r4 中2).
+		{"the last rerun another account's", []r4Attempt{{Actor: m, Conclusion: "failure"}, {Actor: o, Conclusion: "success"}}},
+		{"a rerun in the middle another account's, the last the machine account's", []r4Attempt{{Actor: m, Conclusion: "failure"}, {Actor: o, Conclusion: "failure"}, {Actor: m, Conclusion: "success"}}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			w := actFresh(base, t)
+			p := ready(w, row.attempts)
+			for _, mode := range []string{"--dry-run", "--yes"} {
+				n := len(w.calls())
+				res := w.run(w.runnerEnv(w.mainHead()), p.args(mode)...)
+				res.errorObject(t, "no_green_draft")
+				if ws := writes(w.calls()[n:]); len(ws) != 0 {
+					t.Errorf("publish-draft %s from a run another account reran wrote %v; want no write", mode, ws)
+				}
+				pdCleanCalls(w, res)
 			}
-			pdCleanCalls(w, res)
-		}
-	})
-	t.Run("control: the rerun the machine account's", func(t *testing.T) {
+		})
+	}
+	t.Run("control: every rerun the machine account's", func(t *testing.T) {
 		w := actFresh(base, t)
-		p := ready(w, machineLogin)
+		p := ready(w, []r4Attempt{{Actor: m, Conclusion: "failure"}, {Actor: m, Conclusion: "failure"}, {Actor: m, Conclusion: "success"}})
 		n := len(w.calls())
 		res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
 		res.ok(t)

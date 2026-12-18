@@ -65,7 +65,7 @@ func r4NamesFixedRelease(w *world, text string) (string, bool) {
 				break
 			}
 			rest = rest[i+len(fixed):]
-			if rest == "" || !r4GoesOn(rest[0]) {
+			if !r4GoesOn(rest) {
 				return fixed, true
 			}
 		}
@@ -73,9 +73,20 @@ func r4NamesFixedRelease(w *world, text string) (string, bool) {
 	return "", false
 }
 
-// r4GoesOn: c continues a path element (a letter, a digit, . - _).
-func r4GoesOn(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_'
+// r4GoesOn: rest, what follows a spelling, continues its last path
+// element — a letter, a digit, - or _, or a . followed by one of those
+// (release.json); a . ending a sentence does not (review r4 低1).
+func r4GoesOn(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	part := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+	}
+	if rest[0] == '.' {
+		return len(rest) > 1 && part(rest[1])
+	}
+	return part(rest[0])
 }
 
 // Review r3 低2: the reason the hint checks give must be the true one.
@@ -94,6 +105,7 @@ func TestTheFixedReleaseDirectoryCheckKnowsItFromTheReleasePage(t *testing.T) {
 		fmReadme,
 		"https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS",
 		"see https://github.com/mingosx/mingos/releases for every release",
+		abs + ".json",
 	} {
 		if fixed, ok := r4NamesFixedRelease(w, legal); ok {
 			t.Errorf("%q taken for the fixed release directory (%s)", legal, fixed)
@@ -106,6 +118,8 @@ func TestTheFixedReleaseDirectoryCheckKnowsItFromTheReleasePage(t *testing.T) {
 		"build it again at " + abs + ", then run it",
 		`"` + abs + `"`,
 		"/elsewhere/Library/Caches/mingos/release/SHA256SUMS",
+		"build the release directory again at " + abs + ".",
+		"it was " + abs + ". Build it again.",
 	} {
 		if _, ok := r4NamesFixedRelease(w, named); !ok {
 			t.Errorf("%q not taken for the fixed release directory", named)
