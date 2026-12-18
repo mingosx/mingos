@@ -413,3 +413,53 @@ func TestPublishDraftRefusesADraftARedRunMadeAfterAnOlderGreenOne(t *testing.T) 
 		})
 	}
 }
+
+// Review r8 低3 and 拿不准1; intent 怎么做「有一趟该提交的 `draft` 全绿、它交出的草稿号等于
+// `draft_id` 且就是现在那份草稿」. Two green runs of the commit, the newer one
+// having made the current draft: that one is the run he saw, and its draft
+// is published (taking only the oldest green run would refuse it for
+// ever). A green run titled "draft <commit>" that ran on another branch
+// than main (with that branch's workflow file) is no draft run of main.
+// Oracle: publish-draft --yes publishes N in the first row with one write;
+// in the second, the only green run is on another branch → no_green_draft,
+// no write.
+//
+//mingos:tier 2
+func TestPublishDraftTakesTheGreenRunThatMadeTheCurrentDraftOnMainOnly(t *testing.T) {
+	base := newWorld(t, "plain")
+	head := base.seed.head
+	t.Run("two green runs, the newer one made the current draft", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := pdMakeReady(w, head)
+		s := w.gh()
+		for _, run := range s.Runs {
+			for _, a := range run.Artifacts {
+				a.Files = map[string]string{actDraftIDFile: fmt.Sprintf("%d\n", p.id+1000)} // the older run's draft, gone
+			}
+		}
+		w.saveGH(s)
+		w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, Conclusion: "success", DraftID: p.id})
+		n := len(w.calls())
+		res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+		res.ok(t)
+		pdOnePublishingWrite(w, n)
+		pdPublicAsReady(w, p)
+	})
+	t.Run("the only green run ran on another branch: no_green_draft", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := pdMakeReady(w, head)
+		s := w.gh()
+		for _, run := range s.Runs {
+			run.HeadBranch = "side"
+		}
+		w.saveGH(s)
+		for _, mode := range []string{"--dry-run", "--yes"} {
+			n := len(w.calls())
+			res := w.run(w.runnerEnv(w.mainHead()), p.args(mode)...)
+			res.errorObject(t, "no_green_draft")
+			if ws := writes(w.calls()[n:]); len(ws) != 0 {
+				t.Errorf("publish-draft %s with the green run on another branch wrote %v; want no write", mode, ws)
+			}
+		}
+	})
+}

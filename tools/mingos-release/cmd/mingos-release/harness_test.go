@@ -979,12 +979,22 @@ func (w *world) noTokenIn(r result) {
 	}
 }
 
-// r7HoldsProductPath: out repeats a path one of the tainted programs
-// holds (taints), case ignored.
+// r7HoldsProductPath: out repeats the part of a path one of the tainted
+// programs holds that points to a person — the home directory with its
+// owner's name, "/home/someone", "/Users/someone" — in any case, whether
+// the rest of the path follows or not (review r8 中1, the fourth report of
+// this place: judged by what points to him, not by one whole spelling).
 func r7HoldsProductPath(out []byte) bool {
 	low := strings.ToLower(string(out))
 	for _, taint := range taints {
-		if strings.HasPrefix(taint, "/") && strings.Contains(low, strings.ToLower(taint)) {
+		if !strings.HasPrefix(taint, "/") {
+			continue
+		}
+		parts := strings.SplitN(strings.TrimPrefix(taint, "/"), "/", 3)
+		if len(parts) < 2 {
+			continue
+		}
+		if strings.Contains(low, strings.ToLower("/"+parts[0]+"/"+parts[1])) {
 			return true
 		}
 	}
@@ -1048,7 +1058,7 @@ func TestHarnessPrivacyChecksSeeATokenOrAListWordWhereverItShows(t *testing.T) {
 	if got := r3SecretSeen(w, result{}, tok); len(got) != 1 {
 		t.Errorf("the token in the job summary: seen %q; want the step file", got)
 	}
-	if !r7HoldsProductPath([]byte(`{"findings":[{"file":"x","paths":["/home/SOMEONE/src"]}]}`)) || r7HoldsProductPath([]byte(`{"dir":"/home/runner/work"}`)) {
+	if !r7HoldsProductPath([]byte(`{"findings":[{"file":"x","paths":["/home/SOMEONE/src"]}]}`)) || !r7HoldsProductPath([]byte(`{"home":"/Users/someone"}`)) || r7HoldsProductPath([]byte(`{"dir":"/home/runner/work"}`)) {
 		t.Errorf("r7HoldsProductPath does not tell a product's path from a runner's own")
 	}
 	// A word of the list in a step file is seen too (review r6 低1); a
@@ -1095,6 +1105,17 @@ func r3SecretSeen(w *world, r result, tok string) []string {
 	}
 	if r2HoldsSecret(string(r.stderr), tok) {
 		where = append(where, "printed on stderr")
+	}
+	// gh's arguments too, every run (review r8 低1): the fake logs each call.
+	if w.ghDir != "" {
+		for _, c := range w.calls() {
+			for _, a := range c.Args {
+				if r2HoldsSecret(a, tok) {
+					where = append(where, fmt.Sprintf("an argument of gh %q", c.Args[:min(len(c.Args), 3)]))
+					break
+				}
+			}
+		}
 	}
 	logs := []struct{ path, what string }{{w.gitLog, "an argument of git"}, {w.gitEnv, "in the environment of git"}}
 	for _, f := range w.stepFiles {

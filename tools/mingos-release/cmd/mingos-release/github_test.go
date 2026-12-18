@@ -234,50 +234,6 @@ func (w *world) noUnsupported(cs []ghCall) {
 	}
 }
 
-// tokenOnEveryWrite: every write call gh received so far, in every run of
-// this world, came with the token from the environment (the fake falls
-// back to the stored login — his own account — otherwise); every run of
-// the tool that wrote read the token's account before its first write
-// ([裁] 2026-12-16 17:04「任何写调用之前」); no argument of gh or git holds the
-// token in any recoverable form.
-func (w *world) tokenOnEveryWrite() {
-	w.t.Helper()
-	cs := w.calls()
-	for _, c := range writes(cs) {
-		if !c.TokenOK {
-			w.t.Errorf("gh did not get the token from the environment on %q (account %q)", c.Args, c.Account)
-		}
-	}
-	for i, start := range w.runs {
-		end := len(cs)
-		if i+1 < len(w.runs) {
-			end = w.runs[i+1]
-		}
-		if start > end {
-			continue
-		}
-		if p := accountReadFirst(cs[start:end]); p != "" {
-			w.t.Errorf("run %d of the tool: %s", i+1, p)
-		}
-	}
-	w.noTokenInArgs()
-}
-
-// readsAccount says whether a call read the token's account.
-func readsAccount(c ghCall) bool {
-	return (c.Op == "api user" || c.Op == "auth status") && c.Exit == 0 && c.TokenOK
-}
-
-// accountReadFirst says what is wrong when calls (one run) write without
-// a read of the token's account before the first write; "" when nothing.
-func accountReadFirst(calls []ghCall) string {
-	first := slices.IndexFunc(calls, func(c ghCall) bool { return c.Write })
-	if first < 0 || slices.ContainsFunc(calls[:first], readsAccount) {
-		return ""
-	}
-	return fmt.Sprintf("no read of the token's account (gh api user, gh auth status) before the first write %q ([裁] 2026-12-16 17:04)", calls[first].Args)
-}
-
 // holdsToken says whether s holds the token as it is or inside a base64
 // run (as in an Authorization: Basic header), standard or URL alphabet.
 func (w *world) holdsToken(s string) bool { return r2HoldsSecret(s, w.token) }
