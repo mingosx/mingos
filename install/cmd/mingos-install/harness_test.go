@@ -11,8 +11,10 @@ package main
 // pointing at the real repository — committed into a throw-away git
 // repository whose GIT_DIR and GIT_WORK_TREE are named outright. A release
 // directory holds the two bare programs, mingos_<goos>_<goarch> and
-// mingos-install_<goos>_<goarch>, and SHA256SUMS in the format of
-// `shasum -a 256` ("<hex>  <name>\n"). Each variant is built once per test
+// mingos-install_<goos>_<goarch>, FORMAT holding "1\n" (intent 2026-12-18
+// 「发布格式文件 `FORMAT` 只写一个数（最低读者版本，现为 1），列进 `SHA256SUMS`」: the
+// format every release now has), and SHA256SUMS in the format of
+// `shasum -a 256` ("<hex>  <name>\n"), FORMAT's line among them. Each variant is built once per test
 // binary, when a test first asks for it; tests work on copies.
 //
 //   - A: the module as it is; B: A plus one comment line in the root's
@@ -134,6 +136,7 @@ const (
 	rootProg      = "mingos"
 	installerProg = "mingos-install"
 	sumsName      = "SHA256SUMS"
+	fmFormatName  = "FORMAT" // the release format's version, written out here
 )
 
 func projectRoot(t testing.TB) string {
@@ -392,6 +395,9 @@ func releaseFromTree(name string, tr *tree) (release, error) {
 		return release{}, err
 	}
 	if err := tr.build(installerPkg, filepath.Join(dir, relName(installerProg)), true); err != nil {
+		return release{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, fmFormatName), []byte("1\n"), 0o644); err != nil {
 		return release{}, err
 	}
 	if err := writeSums(dir); err != nil {
