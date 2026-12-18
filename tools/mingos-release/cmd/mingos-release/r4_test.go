@@ -463,3 +463,98 @@ func TestPublishDraftTakesTheGreenRunThatMadeTheCurrentDraftOnMainOnly(t *testin
 		}
 	})
 }
+
+// Review r19 中1; intent 怎么做「一个作业用 Go 子命令建草稿…交出草稿号」「`publish` 一趟：…Go
+// 子命令发一次公开调用」: the draft one command writes is the draft the other
+// takes — written by draft, judged by publish-draft (its template, its
+// files), with nothing preset in between. A drift between the two (a
+// trailing newline the writer drops and the judge wants) would refuse
+// every real draft.
+// Oracle: on the fake GitHub, draft --commit … --from <the release> exits 0
+// with draft_id N; with a green draft run of the commit handing N over and
+// immutable releases on, publish-draft --sums <sha256 of the release's
+// SHA256SUMS> --draft-id N exits 0 with outcome published under --dry-run
+// (no write) and then --yes (one write).
+//
+//mingos:tier 2
+func TestPublishDraftPublishesTheDraftThatDraftWrote(t *testing.T) {
+	w := newWorld(t, "plain")
+	head := w.seed.head
+	files := pdRelease(head)
+	dir := pdWriteDir(w, "release-end-to-end", files)
+	made := w.run(w.runnerEnv(head), pdDraftArgs(head, dir)...).ok(t)
+	id := field[int64](t, made, "draft_id")
+	w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, Conclusion: "success", DraftID: id})
+	w.setImmutableReleases(true)
+	p := pdReady{commit: head, id: id, files: files, sums: sha(files["SHA256SUMS"])}
+	n := len(w.calls())
+	dry := w.run(w.runnerEnv(w.mainHead()), p.args("--dry-run")...)
+	if str(t, dry.ok(t), "outcome") != "published" {
+		t.Errorf("publish-draft --dry-run of the draft draft wrote: outcome %s; want published", dry.one(t)["outcome"])
+	}
+	if ws := writes(w.calls()[n:]); len(ws) != 0 {
+		t.Errorf("--dry-run wrote %v", ws)
+	}
+	n = len(w.calls())
+	res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+	if str(t, res.ok(t), "outcome") != "published" {
+		t.Errorf("publish-draft --yes of the draft draft wrote: outcome %s; want published", res.one(t)["outcome"])
+	}
+	pdOnePublishingWrite(w, n)
+}
+
+// Review r19 中2; the tester's ruling on review r2 of the code (中, 低1, 低2):
+// the outcome of publishing is the four facts an immutable release can no
+// longer put right — no longer a draft, immutable, the tag on the commit,
+// the files the contract's ten as SHA256SUMS says (怎么做「结局只凭读回定（不再
+// 是草稿、immutable=true、标签指向那个提交、文件等于 `SHA256SUMS`）」); the title, the
+// notes, prerelease and latest stay editable and are reported, not judged.
+// Oracle: (1) with an older public release there, the call takes effect
+// and right after it someone renames the release and makes the older one
+// the latest again (the fake's after_publish_edit):
+// outcome published, the output's title the new one and latest false; (2)
+// a release already published that was then renamed, re-noted and marked
+// prerelease: the same command again is already_published with no write.
+//
+//mingos:tier 2
+func TestPublishDraftJudgesPublishingByTheFourFactsAloneAndReportsTheRest(t *testing.T) {
+	base := newWorld(t, "plain")
+	head := base.seed.head
+	t.Run("renamed and not the latest right after the call: published, reported", func(t *testing.T) {
+		w := actFresh(base, t)
+		w.presetRelease("v0.0.9", base.seed.base, false, map[string][]byte{"a.txt": []byte("an older release")})
+		p := pdMakeReady(w, head)
+		s := w.gh()
+		s.Faults.AfterPublishEdit = "v0.1.0 renamed by hand"
+		w.saveGH(s)
+		n := len(w.calls())
+		res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+		obj := res.ok(t)
+		if str(t, obj, "outcome") != "published" {
+			t.Errorf("outcome %s; want published", obj["outcome"])
+		}
+		if got := str(t, obj, "title"); got != "v0.1.0 renamed by hand" {
+			t.Errorf("the output's title %q; want the one read back, %q", got, "v0.1.0 renamed by hand")
+		}
+		if got := string(obj["latest"]); got != "false" {
+			t.Errorf("the output's latest %s; want false, as read back", got)
+		}
+		pdOnePublishingWrite(w, n)
+	})
+	t.Run("published, then renamed, re-noted and marked prerelease: already_published", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := pdMakeReady(w, head)
+		w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...).ok(t)
+		pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) {
+			r.Name, r.Body, r.Prerelease, r.Latest = "v0.1.0 (renamed)", "notes changed after", true, false
+		})
+		n := len(w.calls())
+		again := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+		if str(t, again.ok(t), "outcome") != "already_published" {
+			t.Errorf("outcome %s; want already_published", again.one(t)["outcome"])
+		}
+		if ws := writes(w.calls()[n:]); len(ws) != 0 {
+			t.Errorf("the second run wrote %v; want only reads", ws)
+		}
+	})
+}

@@ -232,6 +232,12 @@ type Faults struct {
 	// it (PublishTried records that the call was made).
 	ReadsFailAfterPublish string `json:"reads_fail_after_publish,omitempty"`
 	PublishTried          bool   `json:"publish_tried,omitempty"`
+	// AfterPublishEdit: right after the call that makes a release public
+	// takes effect, someone (another session, a hand on the release page)
+	// renames it to this title and another release is the latest — what an
+	// immutable release still allows ("Only the assets and tag are
+	// locked", GitHub's documentation on immutable releases).
+	AfterPublishEdit string `json:"after_publish_edit,omitempty"`
 }
 
 type State struct {
@@ -713,6 +719,17 @@ func publish(r *Release, latest bool) {
 	r.Published = now()
 	r.Immutable = st.ImmutableReleases
 	markLatest(r, latest)
+	if t := st.Faults.AfterPublishEdit; t != "" {
+		st.Faults.AfterPublishEdit = ""
+		r.Name = t
+		for _, o := range st.Releases { // another public release is made the latest
+			if o != r && !o.Draft && !o.Prerelease {
+				markLatest(o, true)
+				break
+			}
+		}
+		save()
+	}
 	if mode := st.Faults.LosePublishReply; mode != "" {
 		// The release is public; the reply is lost on the way back.
 		st.Faults.LosePublishReply = ""
@@ -1017,6 +1034,9 @@ func edit(f flags) int {
 	}
 	if p, set := f.boolOpt("prerelease"); set {
 		r.Prerelease = p
+		if p {
+			r.Latest = false // a prerelease is never the latest
+		}
 	}
 	l, lset := f.boolOpt("latest")
 	if d, set := f.boolOpt("draft"); set {
@@ -1676,6 +1696,9 @@ func apiUpdate(r *Release, params map[string]any) int {
 	}
 	if p, ok := boolParam(params, "prerelease"); ok {
 		r.Prerelease = p
+		if p {
+			r.Latest = false // a prerelease is never the latest
+		}
 	}
 	if d, ok := boolParam(params, "draft"); ok {
 		if !d && r.Draft {

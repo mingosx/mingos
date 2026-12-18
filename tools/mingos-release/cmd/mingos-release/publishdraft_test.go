@@ -468,12 +468,12 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 			pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) { r.Prerelease = true })
 		}, "draft_mismatch"},
 		{"the draft's notes are not the fixed template: draft_mismatch", func(w *world, p *pdReady) {
-			pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) { r.Body = "notes edited by hand after he saw them" })
-			p.body = "notes edited by hand after he saw them"
+			// One character off the template, tag and commit still in it
+			// (review r19 低1): a judge that only looks for them passes it.
+			pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) { r.Body = strings.Replace(r.Body, "workflow", "workfl0w", 1) })
 		}, "draft_mismatch"},
 		{"the draft's name is not the fixed template: draft_mismatch", func(w *world, p *pdReady) {
 			pdEditDraft(w, p.id, func(_ *ghState, r *ghRelease) { r.Name = "v0.1.0 (edited)" })
-			p.name = "v0.1.0 (edited)"
 		}, "draft_mismatch"},
 		{"the tag on the commit, the release public but not immutable: tag_taken", func(w *world, p *pdReady) {
 			r2PublicButNot(w, p, func(_ *ghState, r *ghRelease) { r.Immutable = false })

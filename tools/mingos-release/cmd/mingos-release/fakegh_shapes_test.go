@@ -469,6 +469,32 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 		}
 	})
 
+	// Review r19 低2: an immutable release may still be marked prerelease
+	// ("Only the assets and tag are locked"), and a prerelease is never the
+	// latest.
+	t.Run("an immutable release can be marked prerelease, and is then not the latest", func(t *testing.T) {
+		w.setImmutableReleases(true)
+		w.presetRelease("v0.0.7", head, true, map[string][]byte{"a.txt": []byte("a")})
+		var id int64
+		for _, r := range w.gh().Releases {
+			if r.Tag == "v0.0.7" {
+				id = r.ID
+			}
+		}
+		if out, code := actAPI(t, w, tok, R+"releases/"+actItoa(id), "-X", "PATCH", "-F", "draft=false", "-f", "tag_name=v0.0.7", "-f", "make_latest=true"); code != 0 {
+			t.Fatalf("publishing: exit %d, %s", code, out)
+		}
+		out, code := actAPI(t, w, tok, R+"releases/"+actItoa(id), "-X", "PATCH", "-F", "prerelease=true")
+		if code != 0 || !strings.Contains(string(out), `"prerelease":true`) {
+			t.Errorf("marking the immutable release prerelease: exit %d, %s; want it done", code, out)
+		}
+		for _, r := range w.gh().Releases {
+			if r.ID == id && r.Latest {
+				t.Errorf("release %d is a prerelease and still the latest", id)
+			}
+		}
+	})
+
 	t.Run("attempts: each its own triggering actor and conclusion", func(t *testing.T) {
 		rerun := w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, DraftID: 77,
 			Attempts: []r4Attempt{{Actor: machineLogin, Conclusion: "failure"}, {Actor: personalLogin, Conclusion: "success"}}})

@@ -59,6 +59,7 @@ type ghFaults struct {
 	LosePublishReply      string   `json:"lose_publish_reply,omitempty"`
 	ReadsFailAfterPublish string   `json:"reads_fail_after_publish,omitempty"`
 	PublishTried          bool     `json:"publish_tried,omitempty"`
+	AfterPublishEdit      string   `json:"after_publish_edit,omitempty"`
 }
 
 type ghState struct {
