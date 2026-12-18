@@ -1,6 +1,8 @@
-// Command mingos-release builds a release of mingos into the development
-// machine's fixed release directory and publishes main's head on GitHub.
-// It is started as `go tool mingos-release` in the module.
+// Command mingos-release builds a release of mingos into a release
+// directory — the development machine's fixed one, or the release
+// workflow's — and carries out the release workflow's steps that talk to
+// GitHub: the gate, the draft, its publishing. It is started as `go tool
+// mingos-release` in the module.
 //
 // This file only reads the outside world — arguments, environment, the
 // working directory, where git, go and gh are, the build's own record of
@@ -18,6 +20,7 @@ import (
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/command"
+	"github.com/mingosx/mingos/tools/mingos-release/internal/guard"
 )
 
 // version is the tool's program version, carried by every output.
@@ -45,6 +48,12 @@ func main() {
 			Env:        os.Environ(),
 			WordsFile:  os.Getenv(command.VarWords),
 			TokenGiven: os.Getenv(command.VarToken) != "",
+			Run: guard.Run{
+				Actor: os.Getenv(command.VarActor),
+				Ref:   os.Getenv(command.VarRef),
+				SHA:   os.Getenv(command.VarSHA),
+			},
+			OutputFile: os.Getenv(command.VarOutput),
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
 				XDGCacheHome: os.Getenv(basedir.VarXDGCacheHome),

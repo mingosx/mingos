@@ -6,18 +6,22 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	release "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/shared/words"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/build"
+	"github.com/mingosx/mingos/tools/mingos-release/internal/draft"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/failure"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/github"
-	"github.com/mingosx/mingos/tools/mingos-release/internal/publish"
+	"github.com/mingosx/mingos/tools/mingos-release/internal/guard"
+	"github.com/mingosx/mingos/tools/mingos-release/internal/publishdraft"
 	"github.com/mingosx/mingos/tools/mingos-release/internal/repo"
-	"github.com/mingosx/mingos/tools/mingos-release/internal/words"
 )
 
 // Identity is what --version prints.
@@ -35,6 +39,8 @@ type Input struct {
 	Env        []string    // the whole environment, for the programs the tool starts
 	WordsFile  string      // MINGOS_FORBIDDEN_WORDS_FILE; "" when unset
 	TokenGiven bool        // GH_TOKEN is set and not empty
+	Run        guard.Run   // what the hosted runner says about the run
+	OutputFile string      // GITHUB_OUTPUT; "" when unset
 	Base       basedir.Env // the variables the cache base is built on
 	Cwd        string      // the working directory: in the main checkout
 	TmpRoot    string      // the system's temporary directory
@@ -52,9 +58,6 @@ type Input struct {
 func Run(ctx context.Context, in Input) int {
 	o := output{id: in.Identity, w: in.Stdout, errw: in.Stderr}
 	req, err := Parse(in.Args)
-	if req.Command == CmdPublish {
-		o.run = publish.NewTrace() // an error before the publish proper has written nothing on GitHub
-	}
 	var usage *UsageError
 	switch {
 	case errors.As(err, &usage):
@@ -63,9 +66,13 @@ func Run(ctx context.Context, in Input) int {
 		return o.read(help(in.Identity.Version))
 	case req.Version:
 		return o.read(in.Identity)
-	case req.Command == CmdPublish && !req.DryRun && !req.Yes:
-		e := failure.New(failure.ConfirmationRequired, nil, "publish makes a release public, which cannot be taken back: it needs %s, or %s to see what it would do", optYes, optDryRun)
-		again := "go tool " + Name + " " + CmdPublish + " " + shellWord(req.Commit) + " "
+	}
+	if req.Command == CmdDraft || req.Command == CmdPublishDraft {
+		o.run = github.NewTrace() // what an error of these carries: the write calls made on GitHub
+	}
+	if req.Command == CmdPublishDraft && !req.DryRun && !req.Yes {
+		e := failure.New(failure.ConfirmationRequired, nil, "publish-draft makes a release public, which cannot be taken back: it needs %s, or %s to see it checked", optYes, optDryRun)
+		again := "go tool " + Name + " " + CmdPublishDraft + " " + optCommit + " " + req.Commit + " " + optDraftID + " " + strconv.FormatInt(req.DraftID, 10) + " " + optSums + " " + req.Sums + " "
 		e.Hint = again + optDryRun + ", then " + again + optYes
 		return o.fail(ctx, e)
 	}
@@ -74,34 +81,59 @@ func Run(ctx context.Context, in Input) int {
 		return o.fail(ctx, failure.IO("making a temporary directory in", in.TmpRoot, err))
 	}
 	defer os.RemoveAll(tmp)
-	env, err := prepare(in, req, tmp)
+	res, err := carryOut(ctx, in, req, tmp, o.run)
 	if err != nil {
 		return o.fail(ctx, err)
 	}
+	return o.result(ctx, req.Command == CmdGuard || req.DryRun, res)
+}
+
+// carryOut runs the command req names and returns its result, with the
+// heading every output carries.
+func carryOut(ctx context.Context, in Input, req Request, tmp string, trace *github.Trace) (any, error) {
+	h := head{Name, in.Identity.Version}
 	if req.Command == CmdBuild {
-		out, err := buildCmd(ctx, env, in, req.Commit)
+		r, from, err := buildCmd(ctx, in, req, tmp)
 		if err != nil {
-			return o.fail(ctx, err)
+			return nil, err
 		}
-		return o.result(ctx, false, out)
+		return struct {
+			head
+			build.Release
+			BaseFrom string `json:"dir_base_from"`
+		}{h, r, from}, stepOutput(in.OutputFile, "tag", r.Tag)
 	}
-	res, err := publish.Publish(ctx, env, req.Commit, req.DryRun)
+	gh, err := ghOf(in, tmp, trace)
 	if err != nil {
-		return o.fail(ctx, err)
+		return nil, err
 	}
-	return o.result(ctx, req.DryRun, publishOut{o.heading(), res})
-}
-
-// buildOut is what build reports.
-type buildOut struct {
-	head
-	publish.Built
-	BaseFrom string `json:"dir_base_from"`
-}
-
-type publishOut struct {
-	head
-	publish.Result
+	if req.Command != CmdGuard {
+		if err := guard.Actor(in.Run.Actor); err != nil {
+			return nil, err
+		}
+	}
+	switch req.Command {
+	case CmdGuard:
+		r, err := guard.Check(ctx, gh, in.Run, req.Stage, req.Commit)
+		return struct {
+			head
+			guard.Result
+		}{h, r}, err
+	case CmdDraft:
+		r, err := draft.Make(ctx, gh, req.Commit, req.Tag, absolute(in.Cwd, req.From))
+		if err == nil {
+			err = stepOutput(in.OutputFile, "draft_id", strconv.FormatInt(r.DraftID, 10))
+		}
+		return struct {
+			head
+			draft.Result
+		}{h, r}, err
+	}
+	r, err := publishdraft.Publish(ctx, gh, publishdraft.Request{Commit: req.Commit, DraftID: req.DraftID, Sums: req.Sums, DryRun: req.DryRun}, tmp)
+	return struct {
+		head
+		publishdraft.Result
+	}{h, r}, err
 }
 
 // head is what every output carries.
@@ -110,52 +142,92 @@ type head struct {
 	Version string `json:"version"`
 }
 
-func buildCmd(ctx context.Context, env publish.Env, in Input, commit string) (any, error) {
-	base, err := basedir.Cache(in.Base)
-	if err != nil {
-		return nil, failure.New(failure.NoCacheBase, map[string]string{"error": err.Error()}, "no cache base directory: %v", err)
-	}
-	b, err := publish.Build(ctx, env, commit, release.FixedReleaseDir(base.Path))
-	if err != nil {
-		return nil, err
-	}
-	return buildOut{head{Name, in.Identity.Version}, b, base.Source}, nil
-}
-
-// prepare checks what the command needs from the environment — the tools,
-// the word list, for publish the token — and hands each child its own
-// environment: gh alone gets the token; git and go in the clone get no
-// variable that would point them at another repository.
-func prepare(in Input, req Request, tmp string) (publish.Env, error) {
-	need := map[string]string{"git": in.Git, "go": in.Go}
-	if req.Command == CmdPublish {
-		need["gh"] = in.GH
-	}
-	for _, tool := range []string{"git", "go", "gh"} {
-		if p, ok := need[tool]; ok && p == "" {
-			return publish.Env{}, failure.New(failure.MissingTool, map[string]string{"tool": tool}, "%s is not on PATH", tool)
+// buildCmd builds into --out, else into the fixed release directory; it
+// returns where the release directory's base came from.
+func buildCmd(ctx context.Context, in Input, req Request, tmp string) (build.Release, string, error) {
+	for _, t := range [][2]string{{"git", in.Git}, {"go", in.Go}} {
+		if t[1] == "" {
+			return build.Release{}, "", failure.New(failure.MissingTool, map[string]string{"tool": t[0]}, "%s is not on PATH", t[0])
 		}
 	}
-	if in.WordsFile == "" {
-		return publish.Env{}, failure.New(failure.NoWordList, nil, "%s is not set: the products cannot be scanned for the private list's words", VarWords)
-	}
-	list, err := words.Load(in.WordsFile)
+	list, err := wordList(in.WordsFile)
 	if err != nil {
-		return publish.Env{}, failure.New(failure.NoWordList, map[string]string{"error": err.Error()}, "the word list named by %s cannot be used: %v", VarWords, err)
+		return build.Release{}, "", err
 	}
-	if req.Command == CmdPublish && !in.TokenGiven {
-		return publish.Env{}, failure.New(failure.NoToken, nil, "%s is not set or empty: a release is published only with the machine account's token, given there", VarToken)
+	dest, from, replace := absolute(in.Cwd, req.Out), "option", false
+	if req.Out == "" {
+		base, err := basedir.Cache(in.Base)
+		if err != nil {
+			return build.Release{}, "", failure.New(failure.NoCacheBase, map[string]string{"error": err.Error()}, "no cache base directory: %v", err)
+		}
+		dest, from, replace = release.FixedReleaseDir(base.Path), base.Source, true
 	}
 	tokenless := without(in.Env, VarToken, varOtherToken)
 	clean := without(tokenless, gitLocation...)
-	return publish.Env{
-		Git:      repo.Git{Path: in.Git, Env: tokenless, Dir: in.Cwd},
-		Build:    build.Tools{Go: in.Go, Env: clean},
-		GH:       github.GH{Path: in.GH, Env: append(slices.Clip(in.Env), varPromptsOff+"=1", varNoUpdateNote+"=1"), Dir: tmp},
-		Input:    build.Input{Words: list, Home: in.Base.Home, GOOS: in.GOOS, GOARCH: in.GOARCH},
-		CloneEnv: clean,
-		Tmp:      tmp,
-	}, nil
+	e := build.Env{
+		Git: repo.Git{Path: in.Git, Env: tokenless, Dir: in.Cwd}, CloneEnv: clean,
+		Go: in.Go, GoEnv: build.GoEnviron(clean),
+		Words: list, Home: in.Base.Home, GOOS: in.GOOS, GOARCH: in.GOARCH, Tmp: tmp,
+	}
+	r, err := build.Into(ctx, e, req.Commit, dest, replace)
+	return r, from, err
+}
+
+// wordList reads the private list the products are scanned for.
+func wordList(path string) ([]words.Word, error) {
+	if path == "" {
+		return nil, failure.New(failure.NoWordList, nil, "%s is not set: the products cannot be scanned for the private list's words", VarWords)
+	}
+	list, err := words.Load(path)
+	if err != nil {
+		return nil, failure.New(failure.NoWordList, map[string]string{"error": err.Error()}, "the word list named by %s cannot be used: %v", VarWords, err)
+	}
+	return list, nil
+}
+
+// ghOf is gh for the commands that talk to GitHub: found on PATH, given
+// the token of GH_TOKEN and nothing else.
+func ghOf(in Input, tmp string, trace *github.Trace) (github.GH, error) {
+	if in.GH == "" {
+		return github.GH{}, failure.New(failure.MissingTool, map[string]string{"tool": "gh"}, "gh is not on PATH")
+	}
+	if !in.TokenGiven {
+		return github.GH{}, failure.New(failure.NoToken, nil, "%s is not set or empty: the tool talks to GitHub only with the token given there", VarToken)
+	}
+	if trace == nil {
+		trace = github.NewTrace() // guard writes nothing; its trace is never shown
+	}
+	env := append(without(in.Env, varOtherToken), varPromptsOff+"=1", varNoUpdateNote+"=1")
+	return github.GH{Path: in.GH, Env: env, Dir: tmp, Trace: trace}, nil
+}
+
+// stepOutput appends name=value to the step's output file, when there is
+// one (GITHUB_OUTPUT): the later steps of the job read it.
+func stepOutput(file, name, value string) error {
+	if file == "" {
+		return nil
+	}
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		return failure.IO("opening the step's output file", file, err)
+	}
+	_, err = fmt.Fprintf(f, "%s=%s\n", name, value)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return failure.IO("writing the step's output file", file, err)
+	}
+	return nil
+}
+
+// absolute is p relative to the working directory cwd, when it is not
+// absolute already; "" stays "".
+func absolute(cwd, p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(cwd, p)
 }
 
 // gitLocation are the variables that point git at a repository other than
@@ -173,19 +245,17 @@ func without(env []string, names ...string) []string {
 // output writes the tool's one JSON object.
 type output struct {
 	id   Identity
-	w    io.Writer      // stdout
-	errw io.Writer      // stderr, only for a result that could not be written
-	run  *publish.Trace // for publish: what an error carries when the publish proper did not attach its own
+	w    io.Writer     // stdout
+	errw io.Writer     // stderr, only for a result that could not be written
+	run  *github.Trace // for draft and publish-draft: what an error carries
 }
-
-func (o output) heading() head { return head{Name, o.id.Version} }
 
 // read writes the result of a read-only call: a reader gone away ends the
 // process at once with 0.
 func (o output) read(v any) int { return o.emit(true, cli.ExitOK, v) }
 
-// result writes a result; a read-only one (a dry run) ends at once with 0
-// when the reader has gone away, a writing one exits by its result.
+// result writes a result; a read-only one ends at once with 0 when the
+// reader has gone away, a writing one exits by its result.
 func (o output) result(ctx context.Context, readOnly bool, v any) int {
 	if ctx.Err() != nil {
 		return ExitFailed // aborted: the entry ends the process by the signal
@@ -194,11 +264,11 @@ func (o output) result(ctx context.Context, readOnly bool, v any) int {
 }
 
 // errorOut is an error object carrying the tool's program and version,
-// and for publish what the run did on GitHub.
+// and for draft and publish-draft what the run wrote on GitHub.
 type errorOut struct {
 	*cli.Error
 	head
-	Run any `json:"run,omitempty"`
+	Run *github.Trace `json:"run,omitempty"`
 }
 
 func (o output) fail(ctx context.Context, err error) int {
@@ -210,14 +280,11 @@ func (o output) fail(ctx context.Context, err error) int {
 		panic(fmt.Sprintf("command: an error without a code: %v", err)) // every failure is built with one
 	}
 	exit := ExitFailed
+	run := o.run
 	if e.Code == failure.Usage {
-		exit = cli.ExitUsage
+		exit, run = cli.ExitUsage, nil
 	}
-	run := e.Run
-	if run == nil && o.run != nil {
-		run = o.run
-	}
-	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, failure.HintFor(e), e.Details), o.heading(), run})
+	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, failure.HintFor(e), e.Details), head{Name, o.id.Version}, run})
 }
 
 func (o output) emit(readOnly bool, exit int, v any) int {
@@ -234,15 +301,4 @@ func (o output) emit(readOnly bool, exit int, v any) int {
 func Crash(id Identity, w io.Writer, v any) int {
 	_ = cli.NewLines(w, false).Emit(errorOut{cli.NewError(string(failure.Internal), fmt.Sprintf("%s crashed: %v", Name, v), failure.CrashHint, nil), head{Name, id.Version}, nil})
 	return ExitInternal
-}
-
-// shellWord is s as one word of a POSIX shell: as it is when it holds
-// nothing the shell reads, else in single quotes.
-func shellWord(s string) string {
-	if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._/-^~@:", r))
-	}) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

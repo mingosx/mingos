@@ -239,23 +239,30 @@ func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommitAndRecordsIt(t 
 	}
 }
 
-// Intent 测什么「提交一行根的改动…」:「没记录又没给 `--from` 时报运行期错、提示里是固定发布目录里那条首装命
-// 令」; 怎么做「首装就是直接起发布目录里的安装程序：`<发布目录>/mingos-install_darwin_arm64 install
-// --from <发布目录>`」.
-// Oracle: the code no_source; the hint holds that command for this world's
-// fixed release directory (the cache base's mingos/release), spelled out
-// here; nothing is written but the lock.
+// Intent 测什么「提交一行根的改动…」:「没记录又没给 `--from` 时报运行期错」; this intent
+// (2026-12-18) 他要什么「安装程序里写死的开发机路径（首装、卸载后的提示指向开发机缓存里的固定发布目
+// 录）在 v0.1.0 公开前改成指向 README 那条路」, 测什么「首装失败、卸载后的提示与 `--help` 里只出现
+// README 的地址，不出现缓存下的固定发布目录、不出现 `/Users/`」.
+// 改判定 (the requirement changed): this test used to want the hint to hold
+// the first install command from the fixed release directory; a customer's
+// machine has no such directory, so the hint now points at the README.
+// Oracle: the code no_source; the hint holds the README's address, spelled
+// out here, and neither this world's fixed release directory (the cache
+// base's mingos/release), nor the home, nor /Users/; nothing is written but
+// the lock.
 //
 //mingos:tier 2
-func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheFirstInstall(t *testing.T) {
+func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheReadme(t *testing.T) {
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
 	src := copyRelease(t, rel)
 	before := w.snapStrict()
 	obj := w.run(installerIn(src), w.env(), "install").errorObject(t, "no_source")
-	if h := str(t, obj, "hint"); !holdsCommand(h, filepath.Join(w.fixedRelease(), relName(installerProg)), "install", "--from", w.fixedRelease()) {
-		t.Errorf("hint %q; want the first install command %s install --from %s", h, filepath.Join(w.fixedRelease(), relName(installerProg)), w.fixedRelease())
+	h := str(t, obj, "hint")
+	fmPointsAtTheReadme(t, w, "the no_source hint", h)
+	if strings.Contains(h, w.home) {
+		t.Errorf("hint %q names a path in the home %s; want only the README's address", h, w.home)
 	}
 	w.sameButLock(before, w.snapStrict(), "an install refused for want of a source wrote")
 }
@@ -310,6 +317,9 @@ func TestInstallFromAReleaseDirectoryThatIsNotThereNamesItInTheHint(t *testing.T
 			if !strings.Contains(h, src) {
 				t.Errorf("hint %q does not name %s, the release directory to build again", h, src)
 			}
+			// This intent (2026-12-18) 他要什么「…改成指向 README 那条路」: the other way
+			// back is the README, not the fixed release directory.
+			fmPointsAtTheReadme(t, w, "the no_source hint for a release directory that is not there", h)
 		})
 	}
 }

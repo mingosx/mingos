@@ -6,10 +6,12 @@
 // sides use this one definition; neither spells any of it out again.
 //
 // A release directory holds, for each system of Platforms, the programs
-// of Programs as bare files named FileName(program, goos, goarch), and
-// SHA256SUMS in the format of `shasum -a 256` naming each by its bare file
-// name. A reader may meet more files than these; it takes the ones it
-// needs and their lines.
+// of Programs as bare files named FileName(program, goos, goarch); FORMAT,
+// the release format's version (FormatName); and SHA256SUMS in the format
+// of `shasum -a 256` naming each of the others by its bare file name. A
+// reader reads FORMAT first and refuses a release whose version it does
+// not know; it may meet more files than these, and takes the ones it needs
+// and their lines.
 package contract
 
 import (
@@ -21,7 +23,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -74,9 +78,9 @@ func FileName(program, goos, goarch string) string {
 const SumsName = "SHA256SUMS"
 
 // Files are the names of every file of a release: each program for each
-// platform, and SHA256SUMS; sorted.
+// platform, FORMAT and SHA256SUMS; sorted.
 func Files() []string {
-	names := []string{SumsName}
+	names := []string{FormatName, SumsName}
 	for _, pl := range Platforms {
 		for _, p := range Programs {
 			names = append(names, FileName(p.Name, pl.GOOS, pl.GOARCH))
@@ -144,9 +148,24 @@ func FormatSums(sums map[string]string) []byte {
 // Tag is the tag of the release of version: v<version>.
 func Tag(version string) string { return "v" + version }
 
+// releaseVersion is the version a release carries: three numbers, no
+// leading zero, no suffix (no -beta: the version stays below 1.0.0
+// instead).
+var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// IsReleaseVersion says whether version may be a release's.
+func IsReleaseVersion(version string) bool { return releaseVersion.MatchString(version) }
+
+// IsReleaseTag says whether tag is the tag of a release's version.
+func IsReleaseTag(tag string) bool {
+	v, ok := strings.CutPrefix(tag, "v")
+	return ok && IsReleaseVersion(v)
+}
+
 // FixedDir is where the development machine keeps its release directory,
 // as path elements below the cache base directory (shared/basedir.Cache):
-// the release tool's build writes it, the installer's hints name it.
+// the release tool's build writes it when given no other directory, and
+// the install records of the development machine name it as their source.
 func FixedDir() []string { return []string{"mingos", "release"} }
 
 // FixedReleaseDir is the fixed release directory below the cache base
@@ -176,4 +195,30 @@ func DecodeIdentity(data []byte) (Identity, error) {
 		return Identity{}, errors.New("contract: the identity is null, not a JSON object")
 	}
 	return *id, nil
+}
+
+// FormatName is the file that carries the release format's version: one
+// number, the lowest reader version that can read the release, and a
+// newline. It is listed in SHA256SUMS like every other file of a release.
+const FormatName = "FORMAT"
+
+// FormatVersion is the release format this code writes and reads.
+const FormatVersion = 1
+
+// FormatFile is the content of FORMAT for this code's release format.
+func FormatFile() []byte { return []byte(strconv.Itoa(FormatVersion) + "\n") }
+
+// ParseFormat reads the content of FORMAT: one decimal number, at least 1,
+// without a leading zero, then at most one newline. Anything else — no
+// number, spaces, a carriage return, a second line — is no format at all.
+func ParseFormat(data []byte) (int, error) {
+	text := strings.TrimSuffix(string(data), "\n")
+	if text == "" || text[0] == '0' || strings.ContainsFunc(text, func(r rune) bool { return r < '0' || r > '9' }) {
+		return 0, fmt.Errorf("%s is not one number of at least 1 followed by a newline: %q", FormatName, data)
+	}
+	n, err := strconv.Atoi(text)
+	if err != nil {
+		return 0, fmt.Errorf("%s holds %q: %v", FormatName, text, err)
+	}
+	return n, nil
 }

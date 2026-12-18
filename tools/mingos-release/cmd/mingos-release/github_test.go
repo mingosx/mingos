@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/mingosx/mingos/tools/mingos-release/internal/draft"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mingosx/mingos/tools/mingos-release/internal/github"
 )
 
 type ghAsset struct {
@@ -44,6 +47,8 @@ type ghRelease struct {
 	Published  string     `json:"published"`
 	Untagged   string     `json:"untagged"`
 	Assets     []*ghAsset `json:"assets"`
+	Author     string     `json:"author,omitempty"`
+	Immutable  bool       `json:"immutable,omitempty"`
 }
 
 type ghFaults struct {
@@ -54,6 +59,9 @@ type ghFaults struct {
 	LosePublishReply      string   `json:"lose_publish_reply,omitempty"`
 	ReadsFailAfterPublish string   `json:"reads_fail_after_publish,omitempty"`
 	PublishTried          bool     `json:"publish_tried,omitempty"`
+	AfterPublishEdit      string   `json:"after_publish_edit,omitempty"`
+	TagLag                bool     `json:"tag_lag,omitempty"`
+	StoreBodyTrimmed      bool     `json:"store_body_trimmed,omitempty"`
 }
 
 type ghState struct {
@@ -68,15 +76,81 @@ type ghState struct {
 	Uploaded    int               `json:"uploaded"`
 	Releases    []*ghRelease      `json:"releases"`
 	Faults      ghFaults          `json:"faults"`
+	// The rest mirrors testdata/fakegh's State field for field: the harness
+	// reads the whole state and writes it back, so a field missing here
+	// would be dropped (see actions_test.go for what each one stands for).
+	RunTokenSHA       string            `json:"run_token_sha256,omitempty"`
+	ImmutableReleases bool              `json:"immutable_releases,omitempty"`
+	UsedImmutableTags []string          `json:"used_immutable_tags,omitempty"`
+	Runs              []*ghRun          `json:"workflow_runs,omitempty"`
+	CheckRuns         []*ghCheckRun     `json:"check_runs,omitempty"`
+	Statuses          []*ghCommitStatus `json:"statuses,omitempty"`
+}
+
+type ghRun struct {
+	ID           int64         `json:"id"`
+	Path         string        `json:"path"`
+	Name         string        `json:"name"`
+	DisplayTitle string        `json:"display_title"`
+	Event        string        `json:"event"`
+	HeadSHA      string        `json:"head_sha"`
+	HeadBranch   string        `json:"head_branch"`
+	Actor        string        `json:"actor"`
+	CheckSuiteID int64         `json:"check_suite_id"`
+	Created      string        `json:"created"`
+	Attempts     []*ghAttempt  `json:"attempts"`
+	Artifacts    []*ghArtifact `json:"artifacts,omitempty"`
+}
+
+type ghAttempt struct {
+	TriggeringActor string   `json:"triggering_actor"`
+	Status          string   `json:"status"`
+	Conclusion      string   `json:"conclusion"`
+	Jobs            []*ghJob `json:"jobs"`
+}
+
+type ghJob struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+type ghArtifact struct {
+	ID      int64             `json:"id"`
+	Name    string            `json:"name"`
+	Expired bool              `json:"expired"`
+	Files   map[string]string `json:"files"`
+}
+
+type ghCheckRun struct {
+	ID         int64  `json:"id"`
+	SHA        string `json:"sha"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	App        string `json:"app"`
+	SuiteID    int64  `json:"suite_id"`
+}
+
+type ghCommitStatus struct {
+	SHA     string `json:"sha"`
+	Context string `json:"context"`
+	State   string `json:"state"`
 }
 
 type ghCall struct {
-	Args    []string `json:"args"`
-	Op      string   `json:"op"`
-	Write   bool     `json:"write"`
-	TokenOK bool     `json:"token_ok"`
-	Account string   `json:"account,omitempty"`
-	Exit    int      `json:"exit"`
+	Args     []string `json:"args"`
+	Op       string   `json:"op"`
+	Write    bool     `json:"write"`
+	TokenOK  bool     `json:"token_ok"`
+	Account  string   `json:"account,omitempty"`
+	Exit     int      `json:"exit"`
+	RunToken bool     `json:"run_token,omitempty"`
+	// Params is the body of a gh api call that is not a GET as GitHub
+	// gets it, from -f/-F or --input (the fake logs it): what was asked,
+	// whichever way gh was told.
+	Params map[string]any `json:"params,omitempty"`
 }
 
 func (w *world) ghStatePath() string { return filepath.Join(w.ghDir, "state.json") }
@@ -94,12 +168,12 @@ func (w *world) initGitHub() {
 		OtherTokens: map[string]string{sha([]byte(w.otherToken)): personalLogin}, NextID: 1000})
 }
 
-// machineLogin is the studio's machine account, the only one that may
-// publish ([裁] 2026-12-16 17:04「核令牌所属的登录名等于工作室机器号」); written out here
-// from the project's record of it. personalLogin stands for any other
-// account a token may belong to (made up).
+// machineLogin is the studio's machine account ([裁] 2026-12-16 17:04
+// 「核令牌所属的登录名等于工作室机器号」): the constant of the tool's own record,
+// since the login lives in one place only (intent 2026-12-18「登录名只住一处」).
+// personalLogin stands for any other account a token may belong to (made up).
 const (
-	machineLogin  = "mupenzibosco-glitch"
+	machineLogin  = github.MachineLogin
 	personalLogin = "someone-personal"
 )
 
@@ -164,62 +238,22 @@ func (w *world) noUnsupported(cs []ghCall) {
 	}
 }
 
-// tokenOnEveryWrite: every write call gh received so far, in every run of
-// this world, came with the token from the environment (the fake falls
-// back to the stored login — his own account — otherwise); every run of
-// the tool that wrote read the token's account before its first write
-// ([裁] 2026-12-16 17:04「任何写调用之前」); no argument of gh or git holds the
-// token in any recoverable form.
-func (w *world) tokenOnEveryWrite() {
-	w.t.Helper()
-	cs := w.calls()
-	for _, c := range writes(cs) {
-		if !c.TokenOK {
-			w.t.Errorf("gh did not get the token from the environment on %q (account %q)", c.Args, c.Account)
-		}
-	}
-	for i, start := range w.runs {
-		end := len(cs)
-		if i+1 < len(w.runs) {
-			end = w.runs[i+1]
-		}
-		if start > end {
-			continue
-		}
-		if p := accountReadFirst(cs[start:end]); p != "" {
-			w.t.Errorf("run %d of the tool: %s", i+1, p)
-		}
-	}
-	w.noTokenInArgs()
-}
-
-// readsAccount says whether a call read the token's account.
-func readsAccount(c ghCall) bool {
-	return (c.Op == "api user" || c.Op == "auth status") && c.Exit == 0 && c.TokenOK
-}
-
-// accountReadFirst says what is wrong when calls (one run) write without
-// a read of the token's account before the first write; "" when nothing.
-func accountReadFirst(calls []ghCall) string {
-	first := slices.IndexFunc(calls, func(c ghCall) bool { return c.Write })
-	if first < 0 || slices.ContainsFunc(calls[:first], readsAccount) {
-		return ""
-	}
-	return fmt.Sprintf("no read of the token's account (gh api user, gh auth status) before the first write %q ([裁] 2026-12-16 17:04)", calls[first].Args)
-}
-
 // holdsToken says whether s holds the token as it is or inside a base64
 // run (as in an Authorization: Basic header), standard or URL alphabet.
-func (w *world) holdsToken(s string) bool {
-	if strings.Contains(s, w.token) {
+func (w *world) holdsToken(s string) bool { return r2HoldsSecret(s, w.token) }
+
+// r2HoldsSecret says whether s holds tok as it is or inside a base64 run,
+// standard or URL alphabet — for the world's token and the run's alike.
+func r2HoldsSecret(s, tok string) bool {
+	if strings.Contains(s, tok) {
 		return true
 	}
 	for _, run := range base64Runs.FindAllString(s, -1) {
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-			if d, err := enc.DecodeString(strings.TrimRight(run, "=")); err == nil && strings.Contains(string(d), w.token) {
+			if d, err := enc.DecodeString(strings.TrimRight(run, "=")); err == nil && strings.Contains(string(d), tok) {
 				return true
 			}
-			if d, err := enc.DecodeString(run); err == nil && strings.Contains(string(d), w.token) {
+			if d, err := enc.DecodeString(run); err == nil && strings.Contains(string(d), tok) {
 				return true
 			}
 		}
@@ -320,14 +354,18 @@ func (w *world) storedBytes(a *ghAsset) []byte {
 
 // presetRelease puts a release on the fake GitHub as if an earlier run had
 // made it: the files given (name → bytes) as its assets, and, when it is
-// published, its tag in the remote at commit.
-func (w *world) presetRelease(tag, commit string, draft bool, assets map[string][]byte) {
+// published, its tag in the remote at commit. Its name and notes are the
+// fixed template a draft run writes (draft.Page — the input of these
+// worlds, not what a test judges by: a release a test wants other than
+// that, it edits; the developer's report on 7cfc964, 2026-12-18).
+func (w *world) presetRelease(tag, commit string, isDraft bool, assets map[string][]byte) {
 	w.t.Helper()
 	s := w.gh()
 	s.NextID++
-	r := &ghRelease{ID: s.NextID, Tag: tag, Target: commit, Name: tag, Body: "an earlier run's notes\n", Draft: draft,
+	page := draft.Page(tag, commit)
+	r := &ghRelease{ID: s.NextID, Tag: tag, Target: commit, Name: page.Title, Body: page.Notes, Draft: isDraft,
 		Created: time.Now().UTC().Format(time.RFC3339), Untagged: fmt.Sprintf("untagged-%d", s.NextID)}
-	if !draft {
+	if !isDraft {
 		r.Published, r.Latest = r.Created, true
 	}
 	for _, name := range names(assets) {
@@ -339,7 +377,7 @@ func (w *world) presetRelease(tag, commit string, draft bool, assets map[string]
 	}
 	s.Releases = append(s.Releases, r)
 	w.saveGH(s)
-	if !draft {
+	if !isDraft {
 		w.tagRemote(tag, commit)
 	}
 }

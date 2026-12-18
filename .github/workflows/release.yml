@@ -1,0 +1,249 @@
+# The release of mingos, started by hand only, as the studio's machine
+# account (AGENTS.md, 已知依赖与缺口: the release). Two stages of one run each:
+#   draft   — the gate, the build and its scan, the draft, the proof, the
+#             README's steps on four machines from the run's own files, and
+#             the draft's id handed over (artifact draft-id) once all four
+#             passed; nothing is made public;
+#   publish — the gate, then the draft he was shown made public with one
+#             call (its outcome is read off the release itself), then the
+#             README's steps on four machines from the release page.
+# Every job of a stage runs only when every job it needs succeeded (no
+# status function anywhere); the key steps are one line each, the command
+# first, in the runner's default shell, and print their result into the log.
+name: release
+run-name: ${{ inputs.stage }} ${{ inputs.commit }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: draft, or publish the draft he was shown
+        required: true
+        type: choice
+        options: [draft, publish]
+      commit:
+        description: the commit, 40 hex digits (for draft, main's head)
+        required: true
+        type: string
+      sums:
+        description: publish only, the sha256 of the SHA256SUMS he was shown
+        required: false
+        type: string
+      draft_id:
+        description: publish only, the id of the draft he was shown
+        required: false
+        type: string
+
+permissions: {}
+
+# One group for both stages: a run pressed while another goes waits for
+# it; none is cancelled.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      checks: read
+      actions: read
+    steps:
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+          COMMIT: ${{ inputs.commit }}
+        run: go tool mingos-release guard --stage "$STAGE" --commit "$COMMIT"
+
+  build:
+    needs: [guard]
+    if: inputs.stage == 'draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # The word list reaches this step only, on standard input; an empty
+      # list (no secret) is refused.
+      - name: build
+        id: build
+        env:
+          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}
+          MINGOS_FORBIDDEN_WORDS_FILE: /dev/stdin
+          COMMIT: ${{ inputs.commit }}
+        run: go tool mingos-release build "$COMMIT" --out "$RUNNER_TEMP/release" <<< "$FORBIDDEN_WORDS"
+      # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 1
+
+  draft:
+    needs: [build]
+    if: inputs.stage == 'draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      draft_id: ${{ steps.draft.outputs.draft_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: release
+      - name: draft
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: go tool mingos-release draft --commit "$COMMIT" --tag "$TAG" --from release
+
+  # After the draft: a run that found the tag taken leaves nothing in the
+  # public transparency log.
+  attest:
+    needs: [draft]
+    if: inputs.stage == 'draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: release
+      # v4.2.2; with no predicate it makes the build provenance
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: 'release/*'
+
+  smoke:
+    needs: [attest]
+    if: inputs.stage == 'draft'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release
+          path: ${{ runner.temp }}/page
+      - name: README's steps for this system, from the run's files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: bash .github/smoke.sh page "$RUNNER_TEMP/page"
+
+  summary:
+    needs: [draft, smoke]
+    if: inputs.stage == 'draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: the draft's id
+        env:
+          DRAFT_ID: ${{ needs.draft.outputs.draft_id }}
+        run: |
+          [ -n "$DRAFT_ID" ]
+          printf '%s\n' "$DRAFT_ID" > draft_id
+          echo "draft $DRAFT_ID passed on every machine"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: draft-id
+          path: draft_id
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [guard]
+    if: inputs.stage == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          SUMS: ${{ inputs.sums }}
+        run: go tool mingos-release publish-draft --commit "$COMMIT" --draft-id "$DRAFT_ID" --sums "$SUMS" --yes
+
+  # Red here, the release is public all the same: fix it in the next
+  # version.
+  installed:
+    needs: [publish]
+    if: inputs.stage == 'publish'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: README's steps for this system, from the release page
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: bash .github/smoke.sh latest

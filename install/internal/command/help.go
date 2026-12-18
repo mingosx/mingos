@@ -1,6 +1,7 @@
 package command
 
 import (
+	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -26,7 +27,7 @@ type HelpDoc struct {
 	Release      string             `json:"release"`
 	Limits       limitsOut          `json:"limits"`
 	Places       placesOut          `json:"places"`
-	FirstInstall string             `json:"first_install"` // the command that installs from the fixed release directory; "" when the places are unknown
+	FirstInstall string             `json:"first_install"` // how a machine with no release directory gets one and installs from it
 }
 
 type formatOut struct {
@@ -48,7 +49,6 @@ type placesOut struct {
 	Manifest  string       `json:"manifest,omitempty"`
 	Receipt   string       `json:"receipt,omitempty"`
 	Lock      string       `json:"lock,omitempty"`
-	Release   string       `json:"release,omitempty"`
 	Bases     layout.Bases `json:"bases"`
 	Error     string       `json:"error,omitempty"`
 }
@@ -64,17 +64,21 @@ func help(in Input) HelpDoc {
 		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), dry_run, source {path, from: option | receipt}, installed_commit, writes, on_path, path_hint, shadowed_by, still_running_old, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept, kept_dirs, source, source_present, restore. An error: type error, code, message, hint, details",
 		ExitCodes:   Codes,
 		ErrorCodes:  program.CodeTable(),
-		Formats: []formatOut{{Name: "receipt", Version: receipt.FormatVersion,
-			Description: "the install record (places.receipt): source, commit, files {role, path, sha256}, dirs it made, and the install in flight (pending); read and written by this installer only"}},
-		Release: "a release directory holds the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
+		Formats: []formatOut{
+			{Name: "release", Version: format.FormatVersion,
+				Description: "the release directory it installs from, read only: " + format.FormatName + " first — one number, the lowest reader version; a release whose number is higher than this version is refused (release_too_new), one without it is damaged — then " + release.SumsName + ", which must vouch for " + format.FormatName + " and this system's two programs (install/contract)"},
+			{Name: "receipt", Version: receipt.FormatVersion,
+				Description: "the install record (places.receipt): source, commit, files {role, path, sha256}, dirs it made, and the install in flight (pending); read and written by this installer only"}},
+		Release: "a release directory holds " + format.FormatName + ", the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
 		Limits:  limitsOut{LockWait: install.LockWait.String(), VersionLimit: install.VersionLimit.String()},
 	}
+	c := install.Config{Want: install.Want(in.Module, in.GOOS, in.GOARCH)}
+	h.FirstInstall = install.GetRelease(c)
 	p, err := layout.Resolve(in.Base)
 	if err != nil {
 		h.Places = placesOut{Error: err.Error()}
 		return h
 	}
-	h.Places = placesOut{Root: p.Root, Installer: p.Installer, Manifest: p.Manifest, Receipt: p.Receipt, Lock: p.Lock, Release: p.Release, Bases: p.Bases}
-	h.FirstInstall = install.FirstInstall(install.Config{Want: install.Want(in.Module, in.GOOS, in.GOARCH)}, p.Release)
+	h.Places = placesOut{Root: p.Root, Installer: p.Installer, Manifest: p.Manifest, Receipt: p.Receipt, Lock: p.Lock, Bases: p.Bases}
 	return h
 }
