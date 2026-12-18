@@ -951,7 +951,7 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 // and continuations are the parser's): no exit statement and no
 // [Environment]::Exit — both close the window he pasted into, fail with
 // throw; and the progress bar off ($ProgressPreference assigned
-// 'SilentlyContinue', any quoting or case) before the first
+// the constant 'SilentlyContinue' in either quote, any case) before the first
 // Invoke-WebRequest (or its alias iwr, curl, wget) — 5.1 redraws the bar
 // per chunk and the program downloads slow down many times over (the
 // tester's choice the [裁] left to the tree). Whether a block runs on 5.1
@@ -959,8 +959,9 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 // scope — is judged where 5.1 is: the Windows smoke runs README's text
 // with powershell.exe (TestSmokeRunsReadmesWindowsBlockWithWindowsPowerShell);
 // the first real run of release.yml reads it. Known limits of this judge:
-// an assignment in a child scope, a variable reached by a scope prefix,
-// splatting — read by text order, not by evaluation. Without pwsh the test
+// an assignment in a child scope or through a scope prefix counts by text
+// order, not by evaluation; ('SilentlyContinue') in brackets or
+// Set-Variable is not read as an assignment (a false red, not a pass). Without pwsh the test
 // is skipped: the entry lists it as not processed.
 // Oracle: the judge refuses hand-written blocks, each breaking one of the
 // two rules, and accepts right ones written several ways; then every
@@ -999,6 +1000,7 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 		{"exit on failure", head + off + dl + "  .\\x.exe install --from \"$PWD\"\n  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n}\n", "exit"},
 		{"exit hard against a brace", head + off + dl + "  if ($LASTEXITCODE -ne 0) {exit}\n}\n", "exit"},
 		{"[Environment]::Exit", head + off + dl + "  [Environment]::Exit(1)\n}\n", "Exit"},
+		{"[Environment]::'Exit', the member quoted", head + off + dl + "  [Environment]::'Exit'(1)\n}\n", "Exit"},
 		{"exit inside a string's subexpression", head + off + dl + "  \"$(exit 1)\"\n}\n", "exit"},
 		{"the progress bar left on", head + dl + tail, "ProgressPreference"},
 		{"the progress bar off only after the first download", head + dl + off + tail, "ProgressPreference"},
@@ -1011,14 +1013,17 @@ func TestReadmeWindowsBlockIsWindowsPowerShell51AndFailsWithThrow(t *testing.T) 
 			t.Errorf("the judge on %s says %q; want a problem naming %q", row.name, p, row.want)
 		}
 	}
+	// A fence labelled with attributes after the language is one of them
+	// (review r26 中1), and so is each label spelling; another language's is not.
+	sample := "```powershell title=\"install\"\nA\n```\n```PS1\nB\n```\n```sh\nC\n```\n"
+	if got := r26PSBlocks(sample); !slices.Equal(got, []string{"A\n", "B\n"}) {
+		t.Errorf("r26PSBlocks(sample) = %q; want the powershell and PS1 blocks", got)
+	}
 	n := 0
-	for _, f := range bdFences(bdReadme(t)) {
-		switch strings.ToLower(strings.TrimSpace(f.info)) {
-		case "powershell", "ps1", "pwsh", "ps":
-			n++
-			for _, p := range judge(f.text) {
-				t.Errorf("README's PowerShell block %d: %s", n, p)
-			}
+	for _, b := range r26PSBlocks(bdReadme(t)) {
+		n++
+		for _, p := range judge(b) {
+			t.Errorf("README's PowerShell block %d: %s", n, p)
 		}
 	}
 	if n == 0 {
@@ -1036,7 +1041,7 @@ $tokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$tokens, [ref]$errs)
 $all = $ast.FindAll({ $true }, $true)
 $exits = @($all | Where-Object { $_.GetType().Name -eq 'ExitStatementAst' } | ForEach-Object { $_.Extent.Text })
-$envExit = @($all | Where-Object { $_.GetType().Name -eq 'InvokeMemberExpressionAst' -and $_.Static -and "$($_.Member)" -eq 'Exit' } | ForEach-Object { $_.Extent.Text })
+$envExit = @($all | Where-Object { $_.GetType().Name -eq 'InvokeMemberExpressionAst' -and $_.Static -and ("$($_.Member)".Trim([char]39, [char]34)) -eq 'Exit' } | ForEach-Object { $_.Extent.Text })
 $cmds = @($all | Where-Object { $_.GetType().Name -eq 'CommandAst' } | ForEach-Object { @{ name = "$($_.GetCommandName())"; offset = $_.Extent.StartOffset } })
 $assigns = @($all | Where-Object { $_.GetType().Name -eq 'AssignmentStatementAst' -and $_.Left.GetType().Name -eq 'VariableExpressionAst' } | ForEach-Object {
   $v = $null
@@ -1118,4 +1123,18 @@ func r24PS51Problems(pwsh, dir, block string) ([]string, error) {
 		}
 	}
 	return p, nil
+}
+
+// r26PSBlocks are README's PowerShell blocks: fences whose label's first
+// word is powershell, ps1, pwsh or ps, in any case.
+func r26PSBlocks(readme string) []string {
+	var out []string
+	for _, f := range bdFences(readme) {
+		label, _, _ := strings.Cut(strings.TrimSpace(f.info), " ")
+		switch strings.ToLower(label) {
+		case "powershell", "ps1", "pwsh", "ps":
+			out = append(out, f.text)
+		}
+	}
+	return out
 }
