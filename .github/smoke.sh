@@ -107,11 +107,12 @@ home=$RUNNER_TEMP/smoke-home
 case "$mode" in
 page)
 	dir=$2
+	trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 	# serve serves directory $1 on port $2 in the background.
 	serve() {
 		"$py" -m http.server "$2" --bind 127.0.0.1 --directory "$1" >"$RUNNER_TEMP/server-$2.log" 2>&1 &
 		for _ in $(seq 50); do
-			if curl -fsS -o /dev/null "http://127.0.0.1:$2/SHA256SUMS"; then
+			if curl -fs -o /dev/null "http://127.0.0.1:$2/SHA256SUMS"; then
 				return 0
 			fi
 			sleep 0.2
