@@ -238,6 +238,16 @@ type Faults struct {
 	// immutable release still allows ("Only the assets and tag are
 	// locked", GitHub's documentation on immutable releases).
 	AfterPublishEdit string `json:"after_publish_edit,omitempty"`
+	// TagLag: the call that makes a release public takes effect, but its
+	// tag is not in the repository yet when it is read back — GitHub's
+	// documentation does not say the tag is there by the time the call
+	// answers (review r3 of the code, 中1; inferred, not seen). The test
+	// puts the tag in later itself.
+	TagLag bool `json:"tag_lag,omitempty"`
+	// StoreBodyTrimmed: the notes a release is created with are stored
+	// without their trailing newline — whether GitHub keeps them byte for
+	// byte is not documented (review r3 of the code, 低1; inferred).
+	StoreBodyTrimmed bool `json:"store_body_trimmed,omitempty"`
 }
 
 type State struct {
@@ -697,7 +707,7 @@ func tagObject(tag string) (sha, typ string) {
 func publish(r *Release, latest bool) {
 	publishTried()
 	advanceMain()
-	if tagCommit(r.Tag) == "" {
+	if tagCommit(r.Tag) == "" && !st.Faults.TagLag {
 		target := r.Target
 		if target == "" {
 			target = "main"
@@ -820,6 +830,9 @@ func create(f flags) int {
 	}
 	refuseUsedTag(tag)
 	refuseWorkflowTarget(f.get("target"))
+	if st.Faults.StoreBodyTrimmed {
+		body = strings.TrimRight(body, "\n")
+	}
 	r := &Release{ID: newID(), Tag: tag, Target: f.get("target"), Name: f.get("title"), Body: body, Draft: true, Created: now(), Author: call.Account}
 	r.Prerelease, _ = f.boolOpt("prerelease")
 	r.Untagged = fmt.Sprintf("untagged-%x", sha256.Sum256([]byte(fmt.Sprint(r.ID))))[:29]
@@ -1639,6 +1652,9 @@ func apiCreate(params map[string]any) int {
 	refuseWorkflowTarget(r.Target)
 	r.Name, _ = strParam(params, "name")
 	r.Body, _ = strParam(params, "body")
+	if st.Faults.StoreBodyTrimmed {
+		r.Body = strings.TrimRight(r.Body, "\n")
+	}
 	if g, _ := boolParam(params, "generate_release_notes"); g {
 		r.Body += "\n## What's Changed\n* first release by @" + "octo-contributor in https://github.com/" + st.Repo + "/pull/1\n"
 	}

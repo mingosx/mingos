@@ -60,6 +60,8 @@ type ghFaults struct {
 	ReadsFailAfterPublish string   `json:"reads_fail_after_publish,omitempty"`
 	PublishTried          bool     `json:"publish_tried,omitempty"`
 	AfterPublishEdit      string   `json:"after_publish_edit,omitempty"`
+	TagLag                bool     `json:"tag_lag,omitempty"`
+	StoreBodyTrimmed      bool     `json:"store_body_trimmed,omitempty"`
 }
 
 type ghState struct {

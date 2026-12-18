@@ -572,3 +572,66 @@ func TestPublishDraftJudgesPublishingByTheFourFactsAloneAndReportsTheRest(t *tes
 		}
 	})
 }
+
+// Review r3 of the code, 中1; intent 怎么做「结局只凭读回定（…标签指向那个提交…）」,
+// 回不了头「发出去的程序坏了只能修好发 v0.1.1」: a tag not read back right after
+// the call is no proof the release is wrong — GitHub's documentation does
+// not say the tag is there by the time the call answers. Reported as a
+// mismatch, it sends the main session to ship v0.1.1 over a good v0.1.0.
+// Oracle: the fake's tag_lag — the call takes effect, the tag is not in
+// the repository when read back: outcome publish_indeterminate (the run
+// cannot tell), exactly the one write; then, the tag there (put by the
+// test), the same command again: already_published, no write.
+//
+//mingos:tier 2
+func TestPublishDraftWhoseTagIsNotThereYetIsIndeterminateAndARerunSettlesIt(t *testing.T) {
+	w := newWorld(t, "plain")
+	head := w.seed.head
+	p := pdMakeReady(w, head)
+	s := w.gh()
+	s.Faults.TagLag = true
+	w.saveGH(s)
+	n := len(w.calls())
+	res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+	res.errorObject(t, "publish_indeterminate")
+	pdOnePublishingWrite(w, n)
+	s = w.gh()
+	s.Faults.TagLag = false
+	w.saveGH(s)
+	w.tagRemote(pdTag, head)
+	n = len(w.calls())
+	again := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+	if str(t, again.ok(t), "outcome") != "already_published" {
+		t.Errorf("the rerun's outcome %s; want already_published", again.one(t)["outcome"])
+	}
+	if ws := writes(w.calls()[n:]); len(ws) != 0 {
+		t.Errorf("the rerun wrote %v; want only reads", ws)
+	}
+}
+
+// Review r3 of the code, 低1; intent 怎么做「建草稿…说明用固定模板，交出草稿号」, 不许弄坏
+// 「没有三系统全过的那份草稿，公开那一步一个写调用都不做」: the draft its run hands over
+// is one the publishing step will take. A draft whose notes GitHub stored
+// otherwise than the template (a trailing newline dropped) would pass all
+// four machines and then be refused after he says 发 — every draft run
+// again the same; so draft reads its name and notes back and refuses then.
+// Oracle: the fake's store_body_trimmed — draft exits with
+// draft_unverified and nothing is made public; the control (no fault) is
+// TestDraftCreatesOneDraft….
+//
+//mingos:tier 2
+func TestDraftWhoseNotesGitHubStoredOtherwiseIsRefusedAsUnverified(t *testing.T) {
+	w := newWorld(t, "plain")
+	head := w.seed.head
+	dir := pdWriteDir(w, "release-trimmed", pdRelease(head))
+	s := w.gh()
+	s.Faults.StoreBodyTrimmed = true
+	w.saveGH(s)
+	res := w.run(w.runnerEnv(head), pdDraftArgs(head, dir)...)
+	res.errorObject(t, "draft_unverified")
+	for _, c := range w.calls() {
+		if pdPublishes(c) {
+			t.Errorf("a call made the draft public: %q", c.Args)
+		}
+	}
+}
