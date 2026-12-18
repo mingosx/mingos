@@ -434,6 +434,13 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 		{"the tag on the commit, the release public but not immutable: tag_taken", func(w *world, p *pdReady) {
 			r2PublicButNot(w, p, func(_ *ghState, r *ghRelease) { r.Immutable = false })
 		}, "tag_taken"},
+		// Review r6 拿不准 (the tester's ruling): a release public, immutable,
+		// whole and true to its own SHA256SUMS — but not the SHA256SUMS he
+		// saw (--sums): another build went out, not already_published.
+		{"the tag on the commit, the release public and whole but not the SHA256SUMS he saw: tag_taken", func(w *world, p *pdReady) {
+			r2PublicButNot(w, p, func(*ghState, *ghRelease) {})
+			p.sums = sha([]byte("the SHA256SUMS of another build"))
+		}, "tag_taken"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			w := actFresh(base, t)

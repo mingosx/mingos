@@ -820,6 +820,23 @@ func (w *world) env(extra ...string) []string {
 		tokenVar + "=" + w.token,
 		"GH_CONFIG_DIR=" + filepath.Join(w.home, ".config", "gh"),
 	}
+	// The files a hosted runner hands every step to write into: the job
+	// summary is shown on the public run page like the log, so every run
+	// of the tool gets them — build on the hosted machine as much as the
+	// commands that talk to GitHub — and every run's privacy checks read
+	// them (noTokenIn, noRunTokenIn; review r5 低3, r6 中1: the second
+	// report of this place, so here and not in one caller).
+	if w.stepFiles == nil {
+		for _, v := range []string{"GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT"} {
+			f, err := os.CreateTemp(w.root, strings.ToLower(v)+"-*")
+			if err != nil {
+				w.t.Fatal(err)
+			}
+			f.Close()
+			w.stepFiles = append(w.stepFiles, f.Name())
+		}
+	}
+	env = append(env, "GITHUB_STEP_SUMMARY="+w.stepFiles[0], "GITHUB_OUTPUT="+w.stepFiles[1])
 	for _, k := range proxyVars {
 		env = append(env, k+"="+closedProxy)
 	}
@@ -934,18 +951,13 @@ func (w *world) noTokenIn(r result) {
 			w.t.Errorf("a token the world gave the tool was %s", where)
 		}
 	}
-	outs := map[string][]byte{"stdout": r.stdout, "stderr": r.stderr}
-	for _, f := range w.stepFiles {
-		data, err := os.ReadFile(f)
-		if err != nil && !os.IsNotExist(err) {
-			w.t.Fatal(err)
-		}
-		outs["step file "+filepath.Base(f)] = data
-	}
-	for what, out := range outs {
+	for what, out := range map[string][]byte{"stdout": r.stdout, "stderr": r.stderr} {
 		for _, word := range r3WordsIn(out) {
 			w.t.Errorf("the tool's %s holds a word of the fake list (%s…)", what, word[:2])
 		}
+	}
+	for _, f := range r3StepFileWords(w) {
+		w.t.Errorf("a step file the tool can write into holds a word of the fake list (%s)", f)
 	}
 }
 
@@ -1006,6 +1018,37 @@ func TestHarnessPrivacyChecksSeeATokenOrAListWordWhereverItShows(t *testing.T) {
 	if got := r3SecretSeen(w, result{}, tok); len(got) != 1 {
 		t.Errorf("the token in the job summary: seen %q; want the step file", got)
 	}
+	// A word of the list in a step file is seen too (review r6 低1); a
+	// clean one is not.
+	cw := &world{t: t, stepFiles: []string{summary}}
+	if err := os.WriteFile(summary, []byte("## draft\nthanks @QuillFeather\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r3StepFileWords(cw); len(got) != 1 {
+		t.Errorf("a list word in the job summary: seen %q; want it", got)
+	}
+	if err := os.WriteFile(summary, []byte("## draft\nall clean\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := r3StepFileWords(cw); len(got) != 0 {
+		t.Errorf("a clean job summary: seen %q; want nothing", got)
+	}
+}
+
+// r3StepFileWords are the step files of w that hold a word of the fake
+// list, as "<file>: <word's first two letters>…".
+func r3StepFileWords(w *world) []string {
+	var found []string
+	for _, f := range w.stepFiles {
+		data, err := os.ReadFile(f)
+		if err != nil && !os.IsNotExist(err) {
+			w.t.Fatal(err)
+		}
+		for _, word := range r3WordsIn(data) {
+			found = append(found, filepath.Base(f)+": "+word[:2]+"…")
+		}
+	}
+	return found
 }
 
 // r3SecretSeen is where tok shows — as it is or inside a base64 run

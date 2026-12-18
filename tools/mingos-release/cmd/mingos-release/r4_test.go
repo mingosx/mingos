@@ -10,6 +10,7 @@ package main
 // the working directory).
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,7 +270,25 @@ func TestBuildReadsTheWordListFromStandardInputWhenItsVariableNamesDevStdin(t *t
 			out := filepath.Join(w.root, "runner-temp", "release")
 			res := w.runWith(runOpts{stdin: r}, w.env(wordsVar+"=/dev/stdin"), "build", w.seed.head, "--out", out)
 			if row.want != "" {
-				res.errorObject(t, row.want)
+				obj := res.errorObject(t, row.want)
+				// The list was read: a finding names a line of the list, not
+				// only a path (most tainted programs hold a home path alone;
+				// review r6 低2).
+				var d struct {
+					Findings []struct {
+						Lines []int `json:"list_lines"`
+					} `json:"findings"`
+				}
+				if err := json.Unmarshal(obj["details"], &d); err != nil {
+					t.Fatalf("details %s: %v", obj["details"], err)
+				}
+				lines := 0
+				for _, f := range d.Findings {
+					lines += len(f.Lines)
+				}
+				if lines == 0 {
+					t.Errorf("with the list on standard input no finding names a line of the list (details %s); the list was not read", obj["details"])
+				}
 				return
 			}
 			res.ok(t)
@@ -301,4 +320,44 @@ func TestDraftTakesItsReleaseDirectoryRelativeToTheWorkingDirectory(t *testing.T
 	pdDraftHolds(w, pdOneDraft(w), files)
 	pdNeverPublished(w)
 	pdCleanCalls(w, res)
+}
+
+// Review r6 低3; intent 怎么做「有一趟该提交的 `draft` 全绿、它交出的草稿号等于 `draft_id` 且就是现在
+// 那份草稿」: one green run is enough, not the latest one. A later draft
+// run of the same commit that went red before it reached the draft (at the
+// guard, say) leaves his draft as it was; publishing it is right.
+// Oracle: the fake's state of pdMakeReady (a green draft run handing over
+// N, the draft N) plus a newer red draft run of the same commit with no
+// artifact — publish-draft --yes publishes N with one write; a red newer
+// run that is the only one (control) is no_green_draft.
+//
+//mingos:tier 2
+func TestPublishDraftTakesAnOlderGreenDraftRunWhenANewerOneWentRed(t *testing.T) {
+	base := newWorld(t, "plain")
+	head := base.seed.head
+	t.Run("an older green run, a newer red one", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := pdMakeReady(w, head)
+		w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, Conclusion: "failure"})
+		n := len(w.calls())
+		res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+		res.ok(t)
+		pdOnePublishingWrite(w, n)
+		pdPublicAsReady(w, p)
+		pdCleanCalls(w, res)
+	})
+	t.Run("control: only the red run", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := pdMakeReady(w, head)
+		s := w.gh()
+		s.Runs = nil
+		w.saveGH(s)
+		w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, Conclusion: "failure", DraftID: p.id})
+		n := len(w.calls())
+		res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+		res.errorObject(t, "no_green_draft")
+		if ws := writes(w.calls()[n:]); len(ws) != 0 {
+			t.Errorf("publish-draft with only a red draft run wrote %v; want no write", ws)
+		}
+	})
 }

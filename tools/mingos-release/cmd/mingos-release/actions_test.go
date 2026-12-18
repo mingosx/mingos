@@ -79,7 +79,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -127,19 +126,8 @@ func (w *world) runnerEnv(sha string, extra ...string) []string {
 		}
 	}
 	w.cwd = w.r4RunnerCheckout(at)
-	// The files a runner gives every step to write into; what lands there
-	// is as public as the log (review r5 低3), so every run's privacy
-	// checks read them too (noTokenIn, noRunTokenIn).
-	w.stepFiles = nil
-	for _, v := range []string{"GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT"} {
-		f, err := os.CreateTemp(w.root, strings.ToLower(v)+"-*")
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		f.Close()
-		w.stepFiles = append(w.stepFiles, f.Name())
-		base = append(base, v+"="+f.Name())
-	}
+	// GITHUB_STEP_SUMMARY and GITHUB_OUTPUT come from w.env, on every run
+	// of the tool (review r6 中1).
 	return w.env(append(base, extra...)...)
 }
 
