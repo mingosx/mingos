@@ -728,6 +728,12 @@ type world struct {
 	otherToken string
 	// runs is where each run of the tool began in gh's call log.
 	runs []int
+	// cwd, when set, is the working directory of the next run of the
+	// tool instead of the main checkout when that run is one of
+	// r4ShallowCommands, and is cleared by the next run whatever it is:
+	// runnerEnv sets it to a checkout shaped like a hosted runner's (one
+	// commit of history, r4RunnerCheckout; review r3 中2).
+	cwd string
 }
 
 func newWorld(t *testing.T, variant string) *world {
@@ -856,6 +862,10 @@ func (w *world) runWith(o runOpts, env []string, args ...string) result {
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = w.local
+	if w.cwd != "" && len(args) > 0 && slices.Contains(r4ShallowCommands, args[0]) {
+		cmd.Dir = w.cwd
+	}
+	w.cwd = ""
 	if o.dir != "" {
 		cmd.Dir = o.dir
 	}

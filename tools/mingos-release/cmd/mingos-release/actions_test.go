@@ -25,6 +25,10 @@ package main
 //	    GITHUB_TOKEN removed, GITHUB_ACTIONS=true, GITHUB_REPOSITORY,
 //	    GITHUB_REF=refs/heads/main, GITHUB_SHA=sha, GITHUB_ACTOR and
 //	    GITHUB_TRIGGERING_ACTOR the machine account; extra as for w.env.
+//	    It also readies the working directory of the next run of the
+//	    tool: a checkout of sha holding that one commit and no history,
+//	    as actions/checkout leaves one by default (fetch-depth 1; review
+//	    r3 中2) — r4RunnerCheckout.
 //	func (w *world) mainHead() string
 //	    the remote's main, full sha.
 //	func (w *world) sideCommit(file string) string
@@ -49,7 +53,9 @@ package main
 //	    completed with r.Conclusion; with r.DraftID > 0 it carries the
 //	    artifact "draft-id" holding one file "draft_id" = "<id>\n",
 //	    expired when r.Expired. r.File other than "" puts it under
-//	    another workflow file. Returns the run's id.
+//	    another workflow file. r.Attempts, when given, are its attempts
+//	    (who triggered each, how it ended; the last the current). Returns
+//	    the run's id.
 //	func (w *world) setImmutableReleases(on bool)
 //	    the repository's "immutable releases" setting: a release made
 //	    public while it is on comes back with immutable true; its assets
@@ -109,6 +115,7 @@ func (w *world) runnerEnv(sha string, extra ...string) []string {
 		"GITHUB_REF=refs/heads/main", "GITHUB_SHA=" + sha,
 		"GITHUB_ACTOR=" + machineLogin, "GITHUB_TRIGGERING_ACTOR=" + machineLogin,
 	}
+	w.cwd = w.r4RunnerCheckout(sha)
 	return w.env(append(base, extra...)...)
 }
 
@@ -206,6 +213,19 @@ type actReleaseRun struct {
 	Title      string // "": "<stage> <sha>"
 	Event      string // "": workflow_dispatch
 	File       string // "": release.yml
+	// Attempts, when given, are the run's attempts in order (the last the
+	// current, whose conclusion is the run's; Conclusion is then unused):
+	// who triggered each and how it ended. A rerun of failed jobs on
+	// GitHub runs only those and the jobs needing them; the jobs that had
+	// succeeded (the guard among them) are carried into the new attempt
+	// as they were (review r3 中1).
+	Attempts []r4Attempt
+}
+
+// r4Attempt is one attempt of a release.yml run for releaseRun.
+type r4Attempt struct {
+	Actor      string // its triggering actor
+	Conclusion string
 }
 
 func (w *world) releaseRun(r actReleaseRun) int64 {
@@ -222,9 +242,16 @@ func (w *world) releaseRun(r actReleaseRun) int64 {
 	if file == "" {
 		file = actReleaseFile
 	}
-	run := &ghRun{Path: ".github/workflows/" + file, Name: "release", DisplayTitle: title, Event: event, HeadSHA: r.SHA, HeadBranch: "main", Actor: machineLogin,
-		Attempts: []*ghAttempt{{TriggeringActor: machineLogin, Status: "completed", Conclusion: r.Conclusion,
-			Jobs: []*ghJob{{Name: "guard", Status: "completed", Conclusion: "success"}, {Name: "summary", Status: "completed", Conclusion: r.Conclusion}}}}}
+	attempts := r.Attempts
+	if len(attempts) == 0 {
+		attempts = []r4Attempt{{Actor: machineLogin, Conclusion: r.Conclusion}}
+	}
+	run := &ghRun{Path: ".github/workflows/" + file, Name: "release", DisplayTitle: title, Event: event, HeadSHA: r.SHA, HeadBranch: "main", Actor: attempts[0].Actor}
+	for _, a := range attempts {
+		run.Attempts = append(run.Attempts, &ghAttempt{TriggeringActor: a.Actor, Status: "completed", Conclusion: a.Conclusion,
+			Jobs: []*ghJob{{Name: "guard", Status: "completed", Conclusion: "success"}, {Name: "smoke (macos-15)", Status: "completed", Conclusion: a.Conclusion},
+				{Name: "summary", Status: "completed", Conclusion: a.Conclusion}}})
+	}
 	if r.DraftID > 0 {
 		run.Artifacts = []*ghArtifact{{Name: actDraftIDName, Expired: r.Expired, Files: map[string]string{actDraftIDFile: fmt.Sprintf("%d\n", r.DraftID)}}}
 	}

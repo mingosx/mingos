@@ -28,10 +28,8 @@ func fmPointsAtTheReadme(t *testing.T, w *world, what, text string) {
 	if !strings.Contains(text, fmReadme) {
 		t.Errorf("%s %q does not hold the README's address %s", what, text, fmReadme)
 	}
-	for _, fixed := range r3FixedReleaseSpellings(w) {
-		if strings.Contains(text, fixed) {
-			t.Errorf("%s %q names the fixed release directory (%s); a customer's machine has none", what, text, fixed)
-		}
+	if fixed, ok := r4NamesFixedRelease(w, text); ok {
+		t.Errorf("%s %q names the fixed release directory (%s); a customer's machine has none", what, text, fixed)
 	}
 	rest := strings.ReplaceAll(text, w.root, "")
 	rest = strings.ReplaceAll(rest, strings.TrimPrefix(w.root, "/private"), "")
@@ -53,6 +51,68 @@ func r3FixedReleaseSpellings(w *world) []string {
 	return []string{abs, "/private" + abs, "~/" + below, "$HOME/" + below, "${HOME}/" + below, "/mingos/release"}
 }
 
+// r4NamesFixedRelease says whether text names the fixed release directory
+// in one of r3FixedReleaseSpellings: the spelling followed by the end of
+// the text or by a character no path element goes on with (a separator,
+// a space, a quote) — so the release page's address,
+// github.com/mingosx/mingos/releases/…, which holds "/mingos/release"
+// inside a longer element, is not taken for it (review r3 低2).
+func r4NamesFixedRelease(w *world, text string) (string, bool) {
+	for _, fixed := range r3FixedReleaseSpellings(w) {
+		for rest := text; ; {
+			i := strings.Index(rest, fixed)
+			if i < 0 {
+				break
+			}
+			rest = rest[i+len(fixed):]
+			if rest == "" || !r4GoesOn(rest[0]) {
+				return fixed, true
+			}
+		}
+	}
+	return "", false
+}
+
+// r4GoesOn: c continues a path element (a letter, a digit, . - _).
+func r4GoesOn(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_'
+}
+
+// Review r3 低2: the reason the hint checks give must be the true one.
+// Oracle: texts written out by hand — the README's address and the release
+// page's download addresses are not taken for the fixed release directory;
+// the directory itself (absolute, from the home, with a file below it,
+// before a comma, in quotes) and another cache base's spelling
+// ending in mingos/release are.
+//
+//mingos:tier 2
+func TestTheFixedReleaseDirectoryCheckKnowsItFromTheReleasePage(t *testing.T) {
+	w := newWorld(t)
+	abs := w.fixedRelease()
+	below := strings.TrimPrefix(abs, w.home+"/")
+	for _, legal := range []string{
+		fmReadme,
+		"https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS",
+		"see https://github.com/mingosx/mingos/releases for every release",
+	} {
+		if fixed, ok := r4NamesFixedRelease(w, legal); ok {
+			t.Errorf("%q taken for the fixed release directory (%s)", legal, fixed)
+		}
+	}
+	for _, named := range []string{
+		abs,
+		abs + "/mingos-install_darwin_arm64 install --from " + abs,
+		"~/" + below + "/mingos-install_linux_amd64",
+		"build it again at " + abs + ", then run it",
+		`"` + abs + `"`,
+		"/elsewhere/Library/Caches/mingos/release/SHA256SUMS",
+	} {
+		if _, ok := r4NamesFixedRelease(w, named); !ok {
+			t.Errorf("%q not taken for the fixed release directory", named)
+		}
+	}
+}
+
 // Guards: --help still telling a caller to install from the development
 // machine's fixed release directory, in first_install or anywhere else.
 // Oracle: in a fresh world, the help document's first_install holds the
@@ -70,10 +130,8 @@ func TestHelpPointsTheFirstInstallAtTheReadmeNotTheFixedReleaseDirectory(t *test
 		t.Fatalf("--help exited %d\n%s", r.code, r.stdout)
 	}
 	fmPointsAtTheReadme(t, w, "help's first_install", str(t, doc, "first_install"))
-	for _, fixed := range r3FixedReleaseSpellings(w) {
-		if strings.Contains(string(r.stdout), fixed) {
-			t.Errorf("help names the fixed release directory (%s): %s", fixed, r.stdout)
-		}
+	if fixed, ok := r4NamesFixedRelease(w, string(r.stdout)); ok {
+		t.Errorf("help names the fixed release directory (%s): %s", fixed, r.stdout)
 	}
 }
 
@@ -109,10 +167,8 @@ func TestUninstallWithTheRecordedSourceGoneRestoresByTheReadme(t *testing.T) {
 			if gone {
 				fmPointsAtTheReadme(t, w, "the uninstall's restore", restore)
 			} else {
-				for _, fixed := range r3FixedReleaseSpellings(w) {
-					if strings.Contains(restore, fixed) {
-						t.Errorf("restore %q names the fixed release directory (%s); the release came from %s", restore, fixed, src)
-					}
+				if fixed, ok := r4NamesFixedRelease(w, restore); ok {
+					t.Errorf("restore %q names the fixed release directory (%s); the release came from %s", restore, fixed, src)
 				}
 			}
 		})

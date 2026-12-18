@@ -40,6 +40,9 @@ type pdReady struct {
 	id     int64
 	files  map[string][]byte
 	sums   string
+	// name and body are the draft's as he saw it (review r3 低1): the
+	// release made public keeps them.
+	name, body string
 }
 
 func pdMakeReady(w *world, commit string) pdReady {
@@ -50,7 +53,7 @@ func pdMakeReady(w *world, commit string) pdReady {
 	id := rs[len(rs)-1].ID
 	w.releaseRun(actReleaseRun{Stage: "draft", SHA: commit, Conclusion: "success", DraftID: id})
 	w.setImmutableReleases(true)
-	return pdReady{commit: commit, id: id, files: files, sums: sha(files["SHA256SUMS"])}
+	return pdReady{commit: commit, id: id, files: files, sums: sha(files["SHA256SUMS"]), name: rs[len(rs)-1].Name, body: rs[len(rs)-1].Body}
 }
 
 func (p pdReady) args(mode ...string) []string {
@@ -70,7 +73,9 @@ func pdReleaseByID(w *world, id int64) *ghRelease {
 
 // pdPublicAsReady: the release p.id is public, immutable and the latest,
 // the remote's tag names p.commit, its assets are p.files with the
-// server's fingerprints theirs.
+// server's fingerprints theirs, and its name and notes are the draft's
+// (review r3 低1; intent 怎么做「说明用固定模板」, 他要什么「公开仓里不留能指到他本人…的
+// 字样」: the call that makes it public rewrites neither).
 func pdPublicAsReady(w *world, p pdReady) {
 	w.t.Helper()
 	r := pdReleaseByID(w, p.id)
@@ -82,6 +87,9 @@ func pdPublicAsReady(w *world, p pdReady) {
 	}
 	if got := w.remoteRefs()["refs/tags/"+pdTag]; got != p.commit {
 		w.t.Errorf("the remote's tag %s names %q; want %s", pdTag, got, p.commit)
+	}
+	if r.Name != p.name || r.Body != p.body {
+		w.t.Errorf("release %d public with name %q and notes %q; want the draft's, %q and %q", r.ID, r.Name, r.Body, p.name, p.body)
 	}
 	pdDraftHolds(w, r, p.files)
 }

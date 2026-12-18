@@ -439,6 +439,55 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 			t.Errorf("%d of 4 calls logged as unsupported", got)
 		}
 	})
+
+	// Review r3 中1: a run's attempts one by one, as read on 2026-12-18
+	// from a run of this repository with two attempts — GET actions/runs/
+	// {id}/attempts/{n} has the run's keys, run_attempt n, that attempt's
+	// triggering_actor and conclusion, previous_attempt_url the attempt
+	// before (null for the first); …/attempts/{n}/jobs that attempt's
+	// jobs; an attempt past the last is 404.
+	t.Run("attempts: each its own triggering actor and conclusion", func(t *testing.T) {
+		rerun := w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, DraftID: 77,
+			Attempts: []r4Attempt{{Actor: machineLogin, Conclusion: "failure"}, {Actor: personalLogin, Conclusion: "success"}}})
+		type attempt struct {
+			Attempt    int     `json:"run_attempt"`
+			Conclusion string  `json:"conclusion"`
+			Previous   *string `json:"previous_attempt_url"`
+			Trig       struct {
+				Login string `json:"login"`
+			} `json:"triggering_actor"`
+		}
+		for n, want := range []struct {
+			actor, conclusion string
+		}{{machineLogin, "failure"}, {personalLogin, "success"}} {
+			out, code := actAPI(t, w, tok, R+"actions/runs/"+actItoa(rerun)+"/attempts/"+strconv.Itoa(n+1))
+			var a attempt
+			if code != 0 || json.Unmarshal(out, &a) != nil {
+				t.Fatalf("attempt %d: exit %d: %s", n+1, code, out)
+			}
+			actHasKeys(t, "an attempt", out, actRealRunKeys)
+			if a.Attempt != n+1 || a.Conclusion != want.conclusion || a.Trig.Login != want.actor || (a.Previous == nil) != (n == 0) {
+				t.Errorf("attempt %d reads %+v; want run_attempt %d, conclusion %s, triggered by %s, previous_attempt_url set past the first", n+1, a, n+1, want.conclusion, want.actor)
+			}
+			out, _ = actAPI(t, w, tok, R+"actions/runs/"+actItoa(rerun)+"/attempts/"+strconv.Itoa(n+1)+"/jobs")
+			var jobs struct {
+				Jobs []struct {
+					Attempt int `json:"run_attempt"`
+				} `json:"jobs"`
+			}
+			if json.Unmarshal(out, &jobs) != nil || len(jobs.Jobs) == 0 || jobs.Jobs[0].Attempt != n+1 {
+				t.Errorf("jobs of attempt %d: %s", n+1, out)
+			}
+		}
+		var run attempt
+		out, _ := actAPI(t, w, tok, R+"actions/runs/"+actItoa(rerun))
+		if json.Unmarshal(out, &run) != nil || run.Attempt != 2 || run.Trig.Login != personalLogin || run.Conclusion != "success" {
+			t.Errorf("the run reads %s; want its last attempt: 2, the rerunner, success", out)
+		}
+		if _, code := actAPI(t, w, tok, R+"actions/runs/"+actItoa(rerun)+"/attempts/3"); code == 0 {
+			t.Errorf("an attempt past the last answered; GitHub says 404")
+		}
+	})
 }
 
 func actItoa(n int64) string { return strconv.FormatInt(n, 10) }

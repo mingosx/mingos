@@ -140,7 +140,9 @@
 //     triggering_actor — and their jobs, and artifacts), check_runs of other
 //     apps, statuses; answered by GET actions/workflows, actions/workflows/
 //     {file|id}/runs and actions/runs (filters event, status, head_sha,
-//     branch, actor), actions/runs/{id}, …/jobs (filter latest | all),
+//     branch, actor), actions/runs/{id}, …/attempts/{n} and
+//     …/attempts/{n}/jobs (each attempt with its own triggering_actor;
+//     previous_attempt_url set past the first), …/jobs (filter latest | all),
 //     …/artifacts, actions/artifacts/{id}/zip (410 once expired),
 //     commits/{ref}/check-runs (one per job of every attempt, in the run's
 //     suite, plus the other apps'; check_name; filter latest keeps the
@@ -1805,12 +1807,28 @@ func nullable(s string) any {
 	return s
 }
 
-func restRun(r *Run) map[string]any {
+func restRun(r *Run) map[string]any { return restRunAttempt(r, len(r.Attempts)) }
+
+// restRunAttempt is the run as GitHub shows its attempt n (from 1): what
+// GET actions/runs/{id} shows for the last, and GET actions/runs/{id}/
+// attempts/{n} for any (review r3 中1). Read on 2026-12-18 from a run of
+// this repository with two attempts: the same keys as the run; run_attempt
+// n; triggering_actor, status and conclusion that attempt's;
+// previous_attempt_url ".../actions/runs/{id}/attempts/{n-1}", null for
+// the first; actor stays who started the first attempt.
+func restRunAttempt(r *Run, n int) map[string]any {
 	a := current(r)
+	if n >= 1 && n <= len(r.Attempts) {
+		a = r.Attempts[n-1]
+	}
 	base := "https://api.github.com/repos/" + st.Repo + "/actions/runs/" + fmt.Sprint(r.ID)
 	actor := r.Actor
 	if actor == "" {
 		actor = a.TriggeringActor
+	}
+	var previous any
+	if n > 1 {
+		previous = base + "/attempts/" + fmt.Sprint(n-1)
 	}
 	return map[string]any{
 		"id": r.ID, "name": r.Name, "node_id": fmt.Sprintf("WFR_kw%d", r.ID), "head_branch": r.HeadBranch, "head_sha": r.HeadSHA,
@@ -1818,9 +1836,9 @@ func restRun(r *Run) map[string]any {
 		"conclusion": nullable(a.Conclusion), "workflow_id": workflowID(r.Path), "check_suite_id": r.CheckSuiteID,
 		"check_suite_node_id": fmt.Sprintf("CS_kw%d", r.CheckSuiteID), "url": base, "html_url": "https://github.com/" + st.Repo + "/actions/runs/" + fmt.Sprint(r.ID),
 		"pull_requests": []any{}, "created_at": r.Created, "updated_at": r.Created, "run_started_at": r.Created,
-		"actor": restUser(actor), "triggering_actor": restUser(a.TriggeringActor), "run_attempt": len(r.Attempts),
+		"actor": restUser(actor), "triggering_actor": restUser(a.TriggeringActor), "run_attempt": max(n, 1),
 		"referenced_workflows": []any{}, "jobs_url": base + "/jobs", "logs_url": base + "/logs", "check_suite_url": "https://api.github.com/repos/" + st.Repo + "/check-suites/" + fmt.Sprint(r.CheckSuiteID),
-		"artifacts_url": base + "/artifacts", "cancel_url": base + "/cancel", "rerun_url": base + "/rerun", "previous_attempt_url": nil,
+		"artifacts_url": base + "/artifacts", "cancel_url": base + "/cancel", "rerun_url": base + "/rerun", "previous_attempt_url": previous,
 		"workflow_url": "https://api.github.com/repos/" + st.Repo + "/actions/workflows/" + fmt.Sprint(workflowID(r.Path)),
 		"head_commit":  map[string]any{"id": r.HeadSHA, "tree_id": r.HeadSHA, "message": "", "timestamp": r.Created},
 		"repository":   map[string]any{"full_name": st.Repo}, "head_repository": map[string]any{"full_name": st.Repo},
@@ -1968,6 +1986,25 @@ func apiRead(parts []string, query url.Values, paginate bool) int {
 			for _, j := range r.Attempts[i].Jobs {
 				jobs = append(jobs, restJob(r, i+1, j))
 			}
+		}
+		printBody(map[string]any{"total_count": len(jobs), "jobs": page(jobs, query, paginate)})
+	case len(parts) == 5 && parts[0] == "actions" && parts[1] == "runs" && parts[3] == "attempts",
+		len(parts) == 6 && parts[0] == "actions" && parts[1] == "runs" && parts[3] == "attempts" && parts[5] == "jobs":
+		// GET actions/runs/{id}/attempts/{n} and …/attempts/{n}/jobs: one
+		// attempt, as read on 2026-12-18 (an attempt past the last: 404
+		// "Not Found", documentation get-a-workflow-run-attempt).
+		r := runByID(parts[2])
+		n, err := strconv.Atoi(parts[4])
+		if r == nil || err != nil || n < 1 || n > len(r.Attempts) {
+			nf("actions/workflow-runs#get-a-workflow-run-attempt")
+		}
+		if len(parts) == 5 {
+			printBody(restRunAttempt(r, n))
+			break
+		}
+		jobs := []any{}
+		for _, j := range r.Attempts[n-1].Jobs {
+			jobs = append(jobs, restJob(r, n, j))
 		}
 		printBody(map[string]any{"total_count": len(jobs), "jobs": page(jobs, query, paginate)})
 	case len(parts) == 4 && parts[0] == "actions" && parts[1] == "runs" && parts[3] == "artifacts":

@@ -1,0 +1,267 @@
+//go:build unix
+
+package main
+
+// What review r3 found the stand-in world tidier than a hosted runner
+// (intent 2026-12-18「发 v0.1.0」): a rerun of failed jobs that another
+// account started, the one-commit checkout actions/checkout leaves by
+// default, and the two ways the gate forces the real release.yml to hand
+// the tool its inputs (the word list on standard input, --from relative to
+// the working directory).
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// r4ShallowCommands run, on a hosted runner, in a checkout of one commit:
+// their jobs check out with actions/checkout's default fetch-depth, 1
+// ("default: 1", action.yml of the checkout pinned in ci.yml). The build's
+// job checks out the whole history (intent 怎么做「只读权限地检出（完整历史）」),
+// so build keeps the main checkout.
+var r4ShallowCommands = []string{"guard", "draft", "publish-draft"}
+
+// r4RunnerCheckout is a checkout of sha shaped like actions/checkout's
+// default: that one commit, no history, branch main on it, origin the
+// remote. A sha the remote does not hold (a row naming a commit nobody
+// has) gives a checkout of the remote's main instead.
+func (w *world) r4RunnerCheckout(sha string) string {
+	w.t.Helper()
+	dir, err := os.MkdirTemp(w.root, "runner-")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	env := goEnv(filepath.Join(w.root, "gitonly-home"))
+	// file:// so that --depth is honoured for a local remote (git ignores
+	// it for a plain path).
+	if _, err := gitIn(w.root, env, "clone", "-q", "--depth", "1", "file://"+w.remote, dir); err != nil {
+		w.t.Fatal(err)
+	}
+	remote := append(env[:len(env):len(env)], "GIT_DIR="+w.remote)
+	if held, _ := gitIn(w.root, remote, "rev-parse", "-q", "--verify", sha+"^{commit}"); held == "" || held == w.mainHead() {
+		return dir
+	}
+	in := pinned(env, dir)
+	if _, err := gitIn(dir, in, "fetch", "-q", "--depth", "1", "origin", "+"+sha+":refs/remotes/origin/main"); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := gitIn(dir, in, "checkout", "-q", "-B", "main", "refs/remotes/origin/main"); err != nil {
+		w.t.Fatal(err)
+	}
+	return dir
+}
+
+// Review r3 中2; intent 怎么做「`commit` 在主干上」「这个提交与现在的主干头之间
+// `.github/workflows/` 没有差别」「（期间主干可以动，只要没改工作流文件）」: on a hosted
+// runner the guard's and the publish job's checkout holds the run's one
+// commit, so whether the commit he saw is on main, and what changed since,
+// can only be read from GitHub. The world the guard, draft and
+// publish-draft tests run the tool in is that shallow, and this test is
+// the proof.
+// Oracle: git's own readings — in the runner's checkout of main's head
+// after main moved one commit on, is-shallow-repository says true, HEAD has
+// one commit of history, and asking git whether the commit before is an
+// ancestor of HEAD fails (git does not have that commit); the control: in
+// the full main checkout, fetched, the same question answers yes.
+//
+//mingos:tier 2
+func TestTheRunnersCheckoutHoldsOneCommitSoOnlyGitHubCanTellWhatIsOnMain(t *testing.T) {
+	w := newWorld(t, "plain")
+	before := w.mainHead()
+	after := w.pushFromElsewhere("moved-on.md")
+	dir := w.r4RunnerCheckout(after)
+	env := pinned(goEnv(filepath.Join(w.root, "gitonly-home")), dir)
+	if got, err := gitIn(dir, env, "rev-parse", "--is-shallow-repository"); err != nil || got != "true" {
+		t.Errorf("the runner's checkout: is-shallow-repository %q, %v; want true", got, err)
+	}
+	if got, err := gitIn(dir, env, "rev-parse", "HEAD"); err != nil || got != after {
+		t.Errorf("the runner's checkout is at %q, %v; want main's head %s", got, err, after)
+	}
+	if got, err := gitIn(dir, env, "rev-list", "--count", "HEAD"); err != nil || got != "1" {
+		t.Errorf("the runner's checkout holds %q commits of history, %v; want 1", got, err)
+	}
+	if _, err := gitIn(dir, env, "merge-base", "--is-ancestor", before, "HEAD"); err == nil {
+		t.Errorf("in the runner's checkout git could tell %s is an ancestor of main's head; a shallow checkout cannot", before)
+	}
+	full := pinned(goEnv(filepath.Join(w.root, "gitonly-home")), w.local)
+	if _, err := gitIn(w.local, full, "fetch", "-q", "origin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitIn(w.local, full, "merge-base", "--is-ancestor", before, "origin/main"); err != nil {
+		t.Errorf("control: in the full checkout git cannot tell %s is an ancestor of main: %v", before, err)
+	}
+}
+
+// Review r3 中1; intent 怎么做「这次运行的发起人（`github.triggering_actor`，重跑算按重跑的
+// 人）是工作室机器号」「托管 macOS 排不上：只重跑那个作业」; 测什么「两趟运行与全部重跑的发起
+// 人，没有一个是他本人的号」. A rerun of failed jobs runs those and the jobs
+// needing them only: the guard, which had succeeded, does not run again,
+// so draft and publish-draft hold the triggering actor to the machine
+// account themselves (the tester's contract).
+// Oracle: with GITHUB_TRIGGERING_ACTOR another account (GITHUB_ACTOR still
+// the machine account, as in a rerun), draft and publish-draft exit with
+// wrong_actor and make no write call; the controls — the same command
+// lines with the machine account — succeed.
+//
+//mingos:tier 2
+func TestDraftAndPublishDraftRefuseARunAnotherAccountTriggered(t *testing.T) {
+	base := newWorld(t, "plain")
+	head := base.seed.head
+	other := []string{"GITHUB_TRIGGERING_ACTOR=" + personalLogin}
+	t.Run("draft", func(t *testing.T) {
+		w := actFresh(base, t)
+		dir := pdWriteDir(w, "release-actor", pdRelease(head))
+		n := len(w.calls())
+		res := w.run(w.runnerEnv(head, other...), pdDraftArgs(head, dir)...)
+		res.errorObject(t, "wrong_actor")
+		if ws := writes(w.calls()[n:]); len(ws) != 0 {
+			t.Errorf("draft, triggered by another account, wrote %v; want no write", ws)
+		}
+		if rs := w.gh().releasesFor(pdTag); len(rs) != 0 {
+			t.Errorf("draft, triggered by another account, left %d releases of %s; want none", len(rs), pdTag)
+		}
+		w.noRunTokenIn(res)
+		ok := w.run(w.runnerEnv(head), pdDraftArgs(head, dir)...)
+		ok.ok(t)
+		pdOneDraft(w)
+	})
+	t.Run("publish-draft", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := pdMakeReady(w, head)
+		for _, mode := range []string{"--dry-run", "--yes"} {
+			n := len(w.calls())
+			res := w.run(w.runnerEnv(w.mainHead(), other...), p.args(mode)...)
+			res.errorObject(t, "wrong_actor")
+			if ws := writes(w.calls()[n:]); len(ws) != 0 {
+				t.Errorf("publish-draft %s, triggered by another account, wrote %v; want no write", mode, ws)
+			}
+			w.noRunTokenIn(res)
+		}
+		if r := pdReleaseByID(w, p.id); r == nil || !r.Draft {
+			t.Fatalf("release %d is no longer a draft after the refusals", p.id)
+		}
+		n := len(w.calls())
+		w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...).ok(t)
+		pdOnePublishingWrite(w, n)
+		pdPublicAsReady(w, p)
+	})
+}
+
+// Review r3 中1; intent 测什么「没有该提交 `draft` 全绿的那一趟…→ 拒，零写调用」「两趟运行与
+// 全部重跑的发起人，没有一个是他本人的号」. The draft run that ends green
+// after another account reran its failed smoke is not the run he may
+// publish from: one attempt of it was not the machine account's.
+// Oracle: the fake's run of release.yml titled "draft <commit>", whose
+// first attempt (the machine account's) failed and whose second (another
+// account's) succeeded and handed over the draft's id — publish-draft
+// --dry-run and --yes both exit with no_green_draft and no write; the
+// control, the second attempt the machine account's, publishes.
+//
+//mingos:tier 2
+func TestPublishDraftTakesNoDraftRunOneAttemptOfWhichAnotherAccountTriggered(t *testing.T) {
+	base := newWorld(t, "plain")
+	head := base.seed.head
+	ready := func(w *world, second string) pdReady {
+		files := pdRelease(head)
+		w.presetRelease(pdTag, head, true, files)
+		rs := w.gh().releasesFor(pdTag)
+		r := rs[len(rs)-1]
+		w.releaseRun(actReleaseRun{Stage: "draft", SHA: head, DraftID: r.ID,
+			Attempts: []r4Attempt{{Actor: machineLogin, Conclusion: "failure"}, {Actor: second, Conclusion: "success"}}})
+		w.setImmutableReleases(true)
+		return pdReady{commit: head, id: r.ID, files: files, sums: sha(files["SHA256SUMS"]), name: r.Name, body: r.Body}
+	}
+	t.Run("the rerun another account's", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := ready(w, personalLogin)
+		for _, mode := range []string{"--dry-run", "--yes"} {
+			n := len(w.calls())
+			res := w.run(w.runnerEnv(w.mainHead()), p.args(mode)...)
+			res.errorObject(t, "no_green_draft")
+			if ws := writes(w.calls()[n:]); len(ws) != 0 {
+				t.Errorf("publish-draft %s from a run another account reran wrote %v; want no write", mode, ws)
+			}
+			pdCleanCalls(w, res)
+		}
+	})
+	t.Run("control: the rerun the machine account's", func(t *testing.T) {
+		w := actFresh(base, t)
+		p := ready(w, machineLogin)
+		n := len(w.calls())
+		res := w.run(w.runnerEnv(w.mainHead()), p.args("--yes")...)
+		res.ok(t)
+		pdOnePublishingWrite(w, n)
+		pdPublicAsReady(w, p)
+		pdCleanCalls(w, res)
+	})
+}
+
+// Review r3 中3; the gate (release_workflow_test.go) lets the real
+// release.yml give the build its word list only one way: the secret in the
+// build step's env, MINGOS_FORBIDDEN_WORDS_FILE=/dev/stdin and the list on
+// standard input (bash's here-string). Intent 测什么「词表 secret 空着 → 拒；有
+// 程序含词表里的词或家目录路径 → 停在出证明、建草稿之前，日志里不出现那个词」.
+// This row and TestReleaseToolBrokenPipeAndAnUnattendedStdinDoNotChangeTheResult
+// (a stdin left open and never written: build does not wait) both hold:
+// the tool reads standard input only when the list's variable names it.
+// Oracle: with the list written into a pipe and closed, and the variable
+// /dev/stdin, build --out of the clean commit exits 0 with the release in
+// the directory; of the tainted commit it exits with forbidden_content —
+// the list was read, its words found; no word of the list in the output
+// (every run's check).
+//
+//mingos:tier 2
+func TestBuildReadsTheWordListFromStandardInputWhenItsVariableNamesDevStdin(t *testing.T) {
+	for _, row := range []struct {
+		variant string
+		want    string // "": builds
+	}{{"plain", ""}, {"tainted", "forbidden_content"}} {
+		t.Run(row.variant, func(t *testing.T) {
+			w := newWorld(t, row.variant)
+			r, wr, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = r.Close() })
+			if _, err := wr.WriteString(fakeWords); err != nil {
+				t.Fatal(err)
+			}
+			_ = wr.Close()
+			out := filepath.Join(w.root, "runner-temp", "release")
+			res := w.runWith(runOpts{stdin: r}, w.env(wordsVar+"=/dev/stdin"), "build", w.seed.head, "--out", out)
+			if row.want != "" {
+				res.errorObject(t, row.want)
+				return
+			}
+			res.ok(t)
+			if n := names(dirFiles(t, out)); !strings.Contains(strings.Join(n, " "), "FORMAT") || len(n) != len(wantNames) {
+				t.Errorf("build with the list on standard input left %q in --out; want %q", n, wantNames)
+			}
+		})
+	}
+}
+
+// Review r3 中3; the gate's sample release.yml downloads the run's artifact
+// into the workspace and hands draft --from release, relative to the
+// working directory (intent 怎么做「作业之间传文件用运行内部的产物」).
+// Oracle: in the runner's checkout, with the release written to ./release,
+// draft --from release exits 0 and the one draft holds the ten files with
+// the server's fingerprints those of the bytes given.
+//
+//mingos:tier 2
+func TestDraftTakesItsReleaseDirectoryRelativeToTheWorkingDirectory(t *testing.T) {
+	w := newWorld(t, "plain")
+	head := w.seed.head
+	files := pdRelease(head)
+	env := w.runnerEnv(head)
+	for n, d := range files {
+		w.write(filepath.Join(w.cwd, "release", n), string(d))
+	}
+	res := w.run(env, "draft", "--commit", head, "--tag", pdTag, "--from", "release")
+	res.ok(t)
+	pdDraftHolds(w, pdOneDraft(w), files)
+	pdNeverPublished(w)
+	pdCleanCalls(w, res)
+}
