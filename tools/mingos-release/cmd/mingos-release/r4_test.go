@@ -539,6 +539,9 @@ func TestPublishDraftJudgesPublishingByTheFourFactsAloneAndReportsTheRest(t *tes
 		if got := string(obj["latest"]); got != "false" {
 			t.Errorf("the output's latest %s; want false, as read back", got)
 		}
+		if got, want := str(t, obj, "notes"), "notes changed after publishing: v0.1.0 renamed by hand\n"; got != want {
+			t.Errorf("the output's notes %q; want the ones read back, %q", got, want)
+		}
 		pdOnePublishingWrite(w, n)
 	})
 	t.Run("published, then renamed, re-noted and marked prerelease: already_published", func(t *testing.T) {

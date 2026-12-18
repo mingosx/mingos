@@ -850,13 +850,17 @@ func create(f flags) int {
 // r public has had its whole effect (make_latest included): GitHub applies
 // one update as a whole, so another hand's edit can only land after it
 // (review r20 中1).
-func afterPublishEdit(r *Release) {
+// It fires only on the update that made r public (wasDraft: r was a draft
+// when the call began); a call whose reply was lost (lose_publish_reply)
+// ends before it, so the fault then waits for the next publishing call.
+func afterPublishEdit(r *Release, wasDraft bool) {
 	t := st.Faults.AfterPublishEdit
-	if t == "" || r.Draft {
+	if t == "" || r.Draft || !wasDraft {
 		return
 	}
 	st.Faults.AfterPublishEdit = ""
 	r.Name = t
+	r.Body = "notes changed after publishing: " + t + "\n"
 	for _, o := range st.Releases { // another public release is made the latest
 		if o != r && !o.Draft && !o.Prerelease {
 			markLatest(o, true)
@@ -1008,6 +1012,7 @@ func edit(f flags) int {
 	if len(f.opts) == 0 || (len(f.opts) == 1 && f.has("repo")) {
 		fail(1, "use flags to specify properties to edit")
 	}
+	wasDraft := r.Draft
 	// An immutable release keeps its tag, target and assets; its title,
 	// notes, prerelease mark and latest stay editable (GitHub's
 	// documentation on immutable releases; review r2 of the code, 低3).
@@ -1060,7 +1065,7 @@ func edit(f flags) int {
 		}
 		markLatest(r, l)
 	}
-	afterPublishEdit(r)
+	afterPublishEdit(r, wasDraft)
 	save()
 	fmt.Fprintln(&stdout, htmlURL(r))
 	return 0
@@ -1665,6 +1670,7 @@ func refusedBeforeEffect() {
 }
 
 func apiUpdate(r *Release, params map[string]any) int {
+	wasDraft := r.Draft
 	ml, mlSet := latestParam(params) // a 422 before anything is changed
 	target := r.Target
 	if v, ok := strParam(params, "target_commitish"); ok {
@@ -1723,7 +1729,7 @@ func apiUpdate(r *Release, params map[string]any) int {
 		markLatest(r, l == "true")
 	}
 	reply := restRelease(r) // the reply is of this update; the edit lands after it
-	afterPublishEdit(r)
+	afterPublishEdit(r, wasDraft)
 	save()
 	printBody(reply)
 	return 0

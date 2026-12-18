@@ -379,13 +379,13 @@ func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) 
 			t.Errorf("control: the machine account's token on the same commit: exit %d, %s", code, out)
 		}
 		var onWF int64
-		for _, r := range w.gh().releasesFor("v0.0.71") {
+		for _, r := range w.gh().releasesFor("v0.0.8") {
 			onWF = r.ID
 		}
 		if out, code := actAPI(t, w, tok, R+"releases/"+actItoa(onWF), "-X", "PATCH", "-F", "draft=false", "-f", "tag_name=v0.0.8", "-f", "make_latest=true"); code == 0 || !strings.Contains(string(out), `"Not Found"`) {
 			t.Errorf("publishing with the run's token a draft whose target adds a workflow file: exit %d, %s; want 404", code, out)
 		}
-		for _, r := range w.gh().releasesFor("v0.0.71") {
+		for _, r := range w.gh().releasesFor("v0.0.8") {
 			if !r.Draft {
 				t.Errorf("the refused publish made v0.0.8 public")
 			}
