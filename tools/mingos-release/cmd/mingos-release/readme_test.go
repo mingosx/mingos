@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -797,11 +798,20 @@ func TestReadmeMakesNoClaimAboutWhichSystemsWereRun(t *testing.T) {
 // .NET's behaviour on Unix, measured with pwsh 7.7.0 on macOS (darwin/arm64)
 // on 2026-12-18; on the hosted Linux machines not measured. The download
 // directory's name, mingos-download under the home, is a second copy of
-// README's. After the run the test checks the premise held — the same file,
-// still executable — and says the premise broke, not that README is wrong,
-// when it did not (a README that removes the file first, downloads to
-// another name, or uses another directory). PATH holds pwsh's directory
-// alone, so a Unix-only step (chmod) in README cannot pass here.
+// README's. After the run the test checks the premise held: the file put
+// there (held by a second hard link, so a file deleted and made again is
+// told apart even when the system hands out its old number) is still that
+// file, still executable, and holds the bytes the page served — so a
+// README that removes it first, downloads to another name, or uses another
+// directory is reported as the premise broken, not as README wrong; adding
+// chmod to README is no fix for that (Windows has none).
+// What this test promises, and what not (reviews r15, r16 — the third
+// report on this test, so its promise is drawn here instead of chasing
+// each README a Unix machine runs differently): it judges that the block
+// passes a failed install on, and stops before the installer when a check
+// fails. Whether each step of the block works on Windows — a step only
+// Unix has (an absolute /bin/chmod, .NET's SetUnixFileMode) passes here —
+// is judged where it can be, by the Windows smoke of release.yml.
 // Known blind spot (review r15 低1): were the premise to break, pwsh on
 // macOS hands a non-executable file to the desktop's open(1), outside the
 // test's home; nothing here opens .exe files today.
@@ -857,7 +867,20 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 			if err := os.MkdirAll(download, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(download, "mingos-install_windows_amd64.exe"), nil, 0o755); err != nil {
+			pre := filepath.Join(download, "mingos-install_windows_amd64.exe")
+			if err := os.WriteFile(pre, nil, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			keep := filepath.Join(dir, "installer-kept")
+			if err := os.Link(pre, keep); err != nil {
+				t.Fatal(err)
+			}
+			// PATH holds a directory with pwsh alone in it.
+			bin := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(bin, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(pwsh, filepath.Join(bin, "pwsh")); err != nil {
 				t.Fatal(err)
 			}
 			script := filepath.Join(dir, "windows.ps1")
@@ -868,29 +891,24 @@ func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, pwsh, "-NoProfile", "-NonInteractive", "-File", script)
 			cmd.Dir = dir
-			cmd.Env = []string{"HOME=" + home, "PATH=" + filepath.Dir(pwsh), "TMPDIR=" + dir, "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off", "DOTNET_CLI_TELEMETRY_OPTOUT=1"}
+			cmd.Env = []string{"HOME=" + home, "PATH=" + bin, "TMPDIR=" + dir, "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off", "DOTNET_CLI_TELEMETRY_OPTOUT=1"}
 			// No way out but the local page (review r13 低3): the proxies point
 			// at a closed port, as for the other README runs.
 			for _, k := range proxyVars {
 				cmd.Env = append(cmd.Env, k+"="+closedProxy)
 			}
 			cmd.Env = append(cmd.Env, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
-			pre := filepath.Join(download, "mingos-install_windows_amd64.exe")
-			before, err := os.Stat(pre)
-			if err != nil {
-				t.Fatal(err)
-			}
 			out, err := cmd.CombinedOutput()
 			if ctx.Err() != nil {
 				t.Fatalf("pwsh did not end within 90 seconds:\n%s", out)
 			}
-			// The premise (see above): when the run got as far as the
-			// download, the file is the one put there, still executable.
-			if !row.spoil {
-				after, serr := os.Stat(pre)
-				if serr != nil || !os.SameFile(before, after) || after.Mode().Perm()&0o111 == 0 {
-					t.Fatalf("the test's premise broke, not necessarily README: the installer in %s is no longer the executable file put there before the block ran (%v)\n%s", download, serr, out)
-				}
+			// The premise (see above), on every row — each downloads the
+			// installer before it checks anything.
+			kept, kerr := os.Stat(keep)
+			now, serr := os.Stat(pre)
+			got, _ := os.ReadFile(keep)
+			if kerr != nil || serr != nil || !os.SameFile(kept, now) || now.Mode().Perm()&0o111 == 0 || !bytes.Equal(got, files["mingos-install_windows_amd64.exe"]) {
+				t.Fatalf("the test's premise broke, not necessarily README: %s is not the executable file put there before the block ran, holding what the page served (stat %v, %v); README removing it, downloading elsewhere or into another directory breaks it — chmod in README is no fix, Windows has none\n%s", pre, kerr, serr, out)
 			}
 			ok := err == nil
 			var exitErr *exec.ExitError
