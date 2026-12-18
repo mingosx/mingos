@@ -56,10 +56,13 @@ type Env struct {
 }
 
 // passed are the caller's variables go is given: where it finds itself,
-// its caches and the temporary directory, and which toolchain and module
-// proxy to use — none of them changes the bytes it writes. Everything
-// else that would (GOFLAGS, GOEXPERIMENT, GOAMD64, a go env file …) is
-// left out or set below.
+// its caches and the temporary directory, the module proxy, and the
+// toolchain — GOROOT and GOTOOLCHAIN do choose the compiler, and with it
+// the bytes written: the caller picks it in its environment, as setup-go
+// does on a hosted runner (go env -w settings do not reach this go, see
+// GoEnviron). Everything else that changes the bytes for one toolchain
+// (GOFLAGS, GOEXPERIMENT, GOAMD64, the go env file …) is left out or set
+// below.
 var passed = []string{
 	"PATH", basedir.VarHome, "TMPDIR", "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOPROXY",
 	"SystemRoot", basedir.VarLocalAppData, "USERPROFILE", "TEMP", "TMP", "PATHEXT", "ComSpec",
@@ -67,7 +70,9 @@ var passed = []string{
 
 // GoEnviron is the environment go builds in, taken from the caller's
 // environment env: the variables of passed as they are, no go env file
-// (GOENV=off) and no GOFLAGS.
+// (GOENV=off) and no GOFLAGS. With no go env file, a GOTOOLCHAIN or GOPROXY
+// a person set with go env -w holds for the go that started this tool, not
+// for the go it starts: on the development machine the two can differ.
 func GoEnviron(env []string) []string {
 	out := []string{"GOENV=off", "GOFLAGS="}
 	for _, kv := range env {

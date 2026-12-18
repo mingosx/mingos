@@ -223,6 +223,13 @@ func (g GH) Release(ctx context.Context, id int64) (Release, error) {
 	return r, err
 }
 
+// Latest reads the repository's latest release.
+func (g GH) Latest(ctx context.Context) (Release, error) {
+	var r Release
+	err := g.get(ctx, &r, "releases/latest")
+	return r, err
+}
+
 // AssetBytes is the content of one asset, by its id (a draft's too).
 func (g GH) AssetBytes(ctx context.Context, id int64) ([]byte, error) {
 	return g.call(ctx, downloadLimit, "api", "--method", "GET", "-H", "Accept: application/octet-stream", "repos/"+Repo+"/releases/assets/"+strconv.FormatInt(id, 10))

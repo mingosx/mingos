@@ -83,6 +83,7 @@ Windows (x86-64), in PowerShell:
     if ((Get-FileHash -Algorithm SHA256 $name).Hash -ne $sums[$name]) { throw "$name does not match SHA256SUMS" }
   }
   .\mingos-install_windows_amd64.exe install --from "$PWD"
+  if ($LASTEXITCODE -ne 0) { throw "the installer exited $LASTEXITCODE" }
 }
 ```
 

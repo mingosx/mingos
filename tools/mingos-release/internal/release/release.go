@@ -35,14 +35,43 @@ type Dir struct {
 
 // Sums is SHA256SUMS: its lines, and the fingerprint of its own bytes.
 type Sums struct {
-	Lines map[string]string // name → lower-case hex
-	Self  string
+	Lines  map[string]string // name → lower-case hex; nil when it could not be read
+	Self   string
+	Broken string // why it could not be read as SHA256SUMS; "" when it could
 }
 
-// ParseSums reads the bytes of a release's SHA256SUMS.
-func ParseSums(data []byte) (Sums, error) {
+// ParseSums reads the bytes of a release's SHA256SUMS. Bytes that are not
+// of its format give no lines and say why (Broken): a SHA256SUMS that
+// cannot be read vouches for nothing.
+func ParseSums(data []byte) Sums {
 	lines, err := contract.ParseSums(data)
-	return Sums{Lines: lines, Self: Fingerprint(data)}, err
+	s := Sums{Lines: lines, Self: Fingerprint(data)}
+	if err != nil {
+		s.Lines, s.Broken = nil, err.Error()
+	}
+	return s
+}
+
+// Problems says how sums falls short of vouching for a release: read as
+// SHA256SUMS, one line for each file of the release but itself — the
+// contract's files, whatever else it names or leaves out — and no other.
+func (s Sums) Problems() []string {
+	if s.Broken != "" {
+		return []string{s.Broken}
+	}
+	var problems []string
+	for _, n := range contract.Files() {
+		if _, ok := s.Lines[n]; !ok && n != contract.SumsName {
+			problems = append(problems, contract.SumsName+" has no line for "+n)
+		}
+	}
+	for n := range s.Lines {
+		if n == contract.SumsName || !slices.Contains(contract.Files(), n) {
+			problems = append(problems, contract.SumsName+" names "+n+", not another file of a release")
+		}
+	}
+	slices.Sort(problems)
+	return problems
 }
 
 // Fingerprint is the lower-case hex SHA-256 of data.
@@ -87,18 +116,10 @@ func Read(path string) (Dir, error) {
 		d.Files = append(d.Files, File{Name: n, Size: int64(len(b)), SHA256: Fingerprint(b)})
 	}
 	if b, ok := data[contract.SumsName]; ok {
-		if d.Sums, err = ParseSums(b); err != nil {
-			problems = append(problems, err.Error())
-		}
-		for n := range d.Sums.Lines {
-			if n == contract.SumsName || !slices.Contains(contract.Files(), n) {
-				problems = append(problems, contract.SumsName+" names "+n+", not another file of a release")
-			}
-		}
+		d.Sums = ParseSums(b)
+		problems = append(problems, d.Sums.Problems()...)
 		for _, f := range d.Files {
-			if want, ok := d.Sums.want(f.Name); !ok {
-				problems = append(problems, contract.SumsName+" has no line for "+f.Name)
-			} else if want != f.SHA256 {
+			if want, ok := d.Sums.want(f.Name); ok && want != f.SHA256 {
 				problems = append(problems, fmt.Sprintf("%s has the SHA-256 %s; %s says %s", f.Name, f.SHA256, contract.SumsName, want))
 			}
 		}
@@ -148,7 +169,8 @@ func damaged(path string, problems []string) error {
 }
 
 // Differences says how the assets of a release on GitHub differ from the
-// release sums names: exactly the release's files, each uploaded whole,
+// release sums vouches for: sums one line for each file of the release
+// (Problems), the assets exactly the release's files, each uploaded whole,
 // its server fingerprint the one sums gives it. None when they hold
 // exactly the release.
 func Differences(assets []github.Asset, sums Sums) []string {
@@ -156,7 +178,7 @@ func Differences(assets []github.Asset, sums Sums) []string {
 	for _, a := range assets {
 		names = append(names, a.Name)
 	}
-	diff := nameProblems(names)
+	diff := append(sums.Problems(), nameProblems(names)...)
 	for _, a := range assets {
 		want, ok := sums.want(a.Name)
 		switch {

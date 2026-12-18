@@ -82,7 +82,10 @@ root() {
 }
 
 # installed checks the root of home $1 answers --version with COMMIT, and
-# uninstalls it.
+# uninstalls it: through the root on macOS and Linux; on Windows with the
+# installer of the download directory — the root and the installed
+# installer would both be running there, and Windows deletes no program
+# that runs (the uninstall gap AGENTS.md records).
 installed() {
 	local r
 	r=$(root "$1")
@@ -93,7 +96,10 @@ installed() {
 		exit 1
 	}
 	if [ "$RUNNER_OS" = Windows ]; then
-		LOCALAPPDATA=$(cygpath -w "$1") "$r" uninstall
+		local download
+		# shellcheck disable=SC2016 # $HOME is PowerShell's, read by pwsh
+		download=$(cygpath -u "$(pwsh -NoProfile -NonInteractive -Command '[Console]::Write($HOME)')")/mingos-download
+		LOCALAPPDATA=$(cygpath -w "$1") "$download/mingos-install_$plat$exe" uninstall
 	else
 		HOME=$1 "$r" uninstall
 	fi

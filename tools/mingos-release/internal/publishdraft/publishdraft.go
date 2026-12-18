@@ -166,12 +166,16 @@ func taken(ctx context.Context, gh github.GH, req Request, rels []github.Release
 }
 
 // publicDifferences says how a public release differs from what one
-// published from the draft must be: immutable, its tag on the commit, its
-// files exactly those sums names. The tag as read: on, found.
+// published from the draft must be: immutable, not a prerelease, its tag
+// on the commit, its files exactly the release's, each the one sums
+// names. The tag as read: on, found.
 func publicDifferences(r github.Release, sums release.Sums, commit, on string, found bool) []string {
 	diff := release.Differences(r.Assets, sums)
 	if !r.Immutable {
 		diff = append(diff, "immutable is false: the release can still be changed")
+	}
+	if r.Prerelease {
+		diff = append(diff, "prerelease is true: GitHub never makes a prerelease the latest")
 	}
 	if !found || on != commit {
 		diff = append(diff, fmt.Sprintf("the remote's tag %s names %q, not %s", r.Tag, on, commit))
@@ -276,22 +280,19 @@ func draftSums(ctx context.Context, gh github.GH, req Request, rels []github.Rel
 	return sums, nil
 }
 
-// sumsOf reads release r's SHA256SUMS from GitHub; none, or one that is not
-// of its format, reads as empty (every file then differs from it).
+// sumsOf reads release r's SHA256SUMS from GitHub. None, or one that is
+// not of its format, vouches for nothing: release.Differences then names
+// every file it does not vouch for.
 func sumsOf(ctx context.Context, gh github.GH, r github.Release) (release.Sums, error) {
 	a := release.Asset(r.Assets, contract.SumsName)
 	if a == nil {
-		return release.Sums{}, nil
+		return release.Sums{Broken: "the release holds no " + contract.SumsName}, nil
 	}
 	data, err := gh.AssetBytes(ctx, a.ID)
 	if err != nil {
 		return release.Sums{}, err
 	}
-	sums, err := release.ParseSums(data)
-	if err != nil {
-		return release.Sums{Self: sums.Self}, nil
-	}
-	return sums, nil
+	return release.ParseSums(data), nil
 }
 
 func mismatch(req Request, diff []string) error {
@@ -328,8 +329,10 @@ func workflowsSame(ctx context.Context, gh github.GH, commit string) error {
 
 // publish makes draft d public with one call and judges the outcome by
 // the release read back: still a draft is publish_incomplete; not readable
-// is publish_indeterminate; public and as it must be is published; public
-// and otherwise published_mismatch. Nothing more is written after it.
+// is publish_indeterminate; public and as it must be — publicDifferences,
+// the draft's title and notes, the repository's latest release — is
+// published; public and otherwise published_mismatch. Nothing more is
+// written after it.
 func publish(ctx context.Context, gh github.GH, req Request, d github.Release, sums release.Sums) (Result, error) {
 	callErr := gh.Publish(ctx, d.ID, d.Tag)
 	details := map[string]any{"release": d.ID}
@@ -351,7 +354,20 @@ func publish(ctx context.Context, gh github.GH, req Request, d github.Release, s
 		return Result{}, failure.New(failure.PublishIndeterminate, details,
 			"release %d reads back public, and its tag %s could not be read: whether it is on the commit is not known", d.ID, got.Tag)
 	}
-	if diff := publicDifferences(got, sums, req.Commit, on, found); len(diff) > 0 {
+	latest, err := gh.Latest(ctx)
+	if err != nil {
+		details["read_back"] = err.Error()
+		return Result{}, failure.New(failure.PublishIndeterminate, details,
+			"release %d reads back public, and the repository's latest release could not be read: whether it is the latest is not known", d.ID)
+	}
+	diff := publicDifferences(got, sums, req.Commit, on, found)
+	if got.Name != d.Name || got.Body != d.Body {
+		diff = append(diff, "its title or notes are not the draft's he was shown")
+	}
+	if latest.ID != got.ID {
+		diff = append(diff, fmt.Sprintf("the repository's latest release is %d, not this one", latest.ID))
+	}
+	if len(diff) > 0 {
 		details["url"], details["differences"] = got.URL, diff
 		return Result{}, failure.New(failure.PublishedMismatch, details,
 			"read back after the call making it public, %s is public and differs: %s", got, strings.Join(diff, "; "))
