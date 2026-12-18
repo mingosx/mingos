@@ -177,3 +177,19 @@ func DecodeIdentity(data []byte) (Identity, error) {
 	}
 	return *id, nil
 }
+
+// FormatName is the file that carries the release format's version: one
+// number, the lowest reader version that can read the release. It is
+// listed in SHA256SUMS like every other file of a release.
+//
+// Stub (intent 2026-12-18 ⑥「发布格式…加格式版本号」): the tests define it;
+// the implementation is still to be written.
+const FormatName = "FORMAT"
+
+// FormatVersion is the release format this code writes and reads.
+const FormatVersion = 1
+
+// ParseFormat reads the content of FORMAT and returns the number it holds.
+//
+// Stub: no logic yet.
+func ParseFormat(data []byte) (int, error) { return 0, nil }
