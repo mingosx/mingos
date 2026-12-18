@@ -5,10 +5,10 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -26,22 +26,23 @@ func (w *world) ghByHand(args ...string) {
 
 // The oracles' own controls (测试标准「1.6」: a check must be seen to accept the
 // right thing before its refusals mean anything; 「1.4」: the stand-in reacts
-// as the real gh does). The sequence starts by reading the token's
-// account (gh api user). Nothing of the tool runs here: the release is the
+// as the real gh does). Nothing of the tool runs here: the release is the
 // harness's own build of head, and the fake GitHub is driven by hand.
 // Oracle: the reference release passes every product check the build tests
-// apply (nine files, build information, no home path, SHA256SUMS that the
-// real shasum -c accepts in the directory); driving gh in the intent's
-// order — create a draft, upload the nine files, read the release, make it
-// public and latest — leaves sequenceProblems nothing to say and releaseIs
-// satisfied (publicStaysPublic finds nothing, then flags a --clobber upload
-// over the public release); the token check is clean, then sees a git call given the
-// token; creating the release with the files and without --draft (gh then
-// publishes right after its own uploads, with no read in between) is
-// flagged by sequenceProblems.
+// apply (the release's files, build information, no home path, SHA256SUMS
+// that the real shasum -c accepts in the directory); pdPublishes and
+// pdMarksLatest — the predicates by which draft must never publish
+// (draft_test.go) and publish-draft's one write must (publishdraft_test.go)
+// — say no to creating a draft (gh release create --draft, POST with
+// draft=true) and to uploading, yes to each way of making a release public
+// (PATCH draft=false, gh release edit --draft=false, gh release create
+// without --draft) and of marking it the latest; the token check is clean,
+// then sees a git call given the token.
+// (The old publish's sequence oracle — account read first, draft, upload,
+// read, publish — went with publish: intent ①「`publish` 退役」.)
 //
 //mingos:tier 2
-func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T) {
+func TestHarnessOraclesAcceptARightReleaseAndTellPublishingCallsApart(t *testing.T) {
 	w := newWorld(t, "plain")
 	files := referenceFiles(t, "plain", w.seed.head)
 	dir := filepath.Join(w.root, "reference-release")
@@ -52,7 +53,7 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 		t.Fatalf("the reference release holds %q; want %q", n, wantNames)
 	}
 	for _, n := range wantNames {
-		if n == sumsName {
+		if n == sumsName || n == "FORMAT" {
 			continue
 		}
 		checkProgram(t, n, files[n], w.seed.head)
@@ -68,23 +69,39 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 	for _, n := range wantNames {
 		paths = append(paths, filepath.Join(dir, n))
 	}
-	w.ghByHand("api", "user")
-	w.ghByHand("release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", w.seed.head, "--title", "v0.1.0", "--notes", "mingos v0.1.0, commit "+w.seed.head+"; see README")
-	w.ghByHand(append([]string{"release", "upload", "v0.1.0", "-R", repoName}, paths...)...)
-	w.ghByHand("release", "view", "v0.1.0", "-R", repoName, "--json", "assets")
-	w.ghByHand("release", "edit", "v0.1.0", "-R", repoName, "--draft=false", "--latest")
-	if p := sequenceProblems(w.calls()); len(p) != 0 {
-		t.Errorf("the right sequence is flagged: %q", p)
+	rel := "repos/" + repoName + "/releases"
+	for _, row := range []struct {
+		args              []string
+		publishes, latest bool
+	}{
+		{[]string{"release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", w.seed.head, "--title", "v0.1.0", "--notes", "notes"}, false, false},
+		{append([]string{"release", "upload", "v0.1.0", "-R", repoName}, paths...), false, false},
+		{[]string{"api", rel, "-X", "POST", "-f", "tag_name=v0.2.0", "-f", "target_commitish=" + w.seed.head, "-F", "draft=true"}, false, false},
+		{[]string{"release", "edit", "v0.1.0", "-R", repoName, "--draft=false", "--latest"}, true, true},
+		{[]string{"api", rel, "-X", "POST", "-f", "tag_name=v0.3.0", "-f", "target_commitish=" + w.seed.head, "-f", "make_latest=true"}, true, true},
+		{[]string{"release", "create", "v0.4.0", "-R", repoName, "--target", w.seed.head, "--notes", "notes"}, true, false},
+	} {
+		n := len(w.calls())
+		w.ghByHand(row.args...)
+		cs := w.calls()[n:]
+		if len(cs) != 1 {
+			t.Fatalf("gh %q logged %d calls", row.args, len(cs))
+		}
+		if pdPublishes(cs[0]) != row.publishes || pdMarksLatest(cs[0]) != row.latest {
+			t.Errorf("gh %q (op %q): pdPublishes %v, pdMarksLatest %v; want %v, %v", row.args, cs[0].Op, pdPublishes(cs[0]), pdMarksLatest(cs[0]), row.publishes, row.latest)
+		}
 	}
-	w.releaseIs("plain", "v0.1.0", w.seed.head)
-	if p := publicStaysPublic(w.calls(), false); len(p) != 0 {
-		t.Errorf("the right sequence is flagged as changing a public release: %q", p)
+	var draftID int64
+	for _, r := range w.gh().releasesFor("v0.2.0") {
+		draftID = r.ID
 	}
-	// Re-uploading over the public release (--clobber deletes the asset
-	// first) is what publicStaysPublic exists to catch.
-	w.ghByHand("release", "upload", "v0.1.0", "-R", repoName, "--clobber", paths[0])
-	if p := publicStaysPublic(w.calls(), false); len(p) == 0 {
-		t.Errorf("re-uploading an asset of the public release is not flagged by publicStaysPublic")
+	n := len(w.calls())
+	w.ghByHand("api", fmt.Sprintf("%s/%d", rel, draftID), "-X", "PATCH", "-F", "draft=false", "-f", "tag_name=v0.2.0", "-f", "make_latest=true")
+	if c := w.calls()[n]; !pdPublishes(c) || !pdMarksLatest(c) {
+		t.Errorf("PATCH draft=false make_latest=true (op %q) is not seen as publishing and marking the latest", c.Op)
+	}
+	if r := w.gh().releasesFor("v0.2.0"); len(r) != 1 || r[0].Draft {
+		t.Errorf("control of the stand-in: the PATCH did not make v0.2.0 public: %v", mustJSON(r))
 	}
 
 	// The argument check: clean when no argument holds the token, and it
@@ -103,22 +120,5 @@ func TestHarnessOraclesAcceptARightReleaseAndARightPublishSequence(t *testing.T)
 	}
 	if w.holdsToken("http.extraheader=AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:something-else-entirely"))) {
 		t.Errorf("the token check sees the token where there is none")
-	}
-
-	// The account condition alone: the right sequence but for the account
-	// read is flagged for that and nothing else.
-	v := newWorld(t, "plain")
-	v.ghByHand("release", "create", "v0.1.0", "-R", repoName, "--draft", "--target", v.seed.head, "--title", "v0.1.0", "--notes", "notes")
-	v.ghByHand(append([]string{"release", "upload", "v0.1.0", "-R", repoName}, paths...)...)
-	v.ghByHand("release", "view", "v0.1.0", "-R", repoName, "--json", "assets")
-	v.ghByHand("release", "edit", "v0.1.0", "-R", repoName, "--draft=false", "--latest")
-	if p := sequenceProblems(v.calls()); len(p) != 1 || !strings.Contains(p[0], "account") {
-		t.Errorf("without the account read, sequenceProblems says %q; want exactly the account problem", p)
-	}
-
-	u := newWorld(t, "plain")
-	u.ghByHand(append([]string{"release", "create", "v0.1.0", "-R", repoName, "--target", u.seed.head, "--latest", "--notes", "notes"}, paths...)...)
-	if p := sequenceProblems(u.calls()); len(p) == 0 {
-		t.Errorf("creating and publishing in one gh call, with no read before publishing, is not flagged")
 	}
 }
