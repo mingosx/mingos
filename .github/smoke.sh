@@ -1,16 +1,21 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # The release workflow's smoke test on one hosted machine (release.yml):
 # README's steps for this machine's system, run as written — the install
 # block, then the check of where the files come from — into a fresh home;
 # then the installed root answers --version with the commit, and is
 # uninstalled.
 #
-#   smoke.sh page <dir>  the draft stage: README's download address is
+# A plain file, not an executable one: started as bash .github/smoke.sh
+# (the verdict's copy on Windows loses a file's executable bit; AGENTS.md).
+#
+#   bash .github/smoke.sh page <dir>
+#                        the draft stage: README's download address is
 #                        replaced by a local server of <dir>, the run's own
 #                        files (the same bytes as the draft's); and once more
 #                        with one byte of the installer changed, which must
 #                        fail before installing, and fail its check
-#   smoke.sh latest      the publish stage: README's steps as they are,
+#   bash .github/smoke.sh latest
+#                        the publish stage: README's steps as they are,
 #                        from the release page; and gh release verify
 #
 # COMMIT is the commit the release is of; GH_TOKEN the run's token (the
@@ -159,7 +164,7 @@ latest)
 	gh release verify --repo mingosx/mingos
 	;;
 *)
-	echo "::error::smoke.sh page <dir> | smoke.sh latest"
+	echo "::error::bash .github/smoke.sh page <dir> | bash .github/smoke.sh latest"
 	exit 1
 	;;
 esac
