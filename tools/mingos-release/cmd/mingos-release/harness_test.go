@@ -946,19 +946,49 @@ func (w *world) run(env []string, args ...string) result { return w.runWith(runO
 // on every run.
 func (w *world) noTokenIn(r result) {
 	w.t.Helper()
-	for _, tok := range []string{w.token, w.otherToken} {
+	// Every token the world hands out — its own, the other account's, and
+	// the run's temporary token the hosted runner gives (review r7 低1) —
+	// on every run, wherever it could surface.
+	for _, tok := range []string{w.token, w.otherToken, w.runToken()} {
 		for _, where := range r3SecretSeen(w, r, tok) {
 			w.t.Errorf("a token the world gave the tool was %s", where)
 		}
 	}
+	// What no public output may repeat — a word of the fake list, a path a
+	// product holds (the tainted programs' "…someone/src"; review r7 中1,
+	// the third report of this place: one check, every output, every run).
 	for what, out := range map[string][]byte{"stdout": r.stdout, "stderr": r.stderr} {
 		for _, word := range r3WordsIn(out) {
 			w.t.Errorf("the tool's %s holds a word of the fake list (%s…)", what, word[:2])
+		}
+		if r7HoldsProductPath(out) {
+			w.t.Errorf("the tool's %s repeats a path a product holds", what)
 		}
 	}
 	for _, f := range r3StepFileWords(w) {
 		w.t.Errorf("a step file the tool can write into holds a word of the fake list (%s)", f)
 	}
+	for _, f := range w.stepFiles {
+		data, err := os.ReadFile(f)
+		if err != nil && !os.IsNotExist(err) {
+			w.t.Fatal(err)
+		}
+		if r7HoldsProductPath(data) {
+			w.t.Errorf("the step file %s repeats a path a product holds", filepath.Base(f))
+		}
+	}
+}
+
+// r7HoldsProductPath: out repeats a path one of the tainted programs
+// holds (taints), case ignored.
+func r7HoldsProductPath(out []byte) bool {
+	low := strings.ToLower(string(out))
+	for _, taint := range taints {
+		if strings.HasPrefix(taint, "/") && strings.Contains(low, strings.ToLower(taint)) {
+			return true
+		}
+	}
+	return false
 }
 
 // r3WordsIn are the words of the fake list out holds, case ignored.
@@ -1017,6 +1047,9 @@ func TestHarnessPrivacyChecksSeeATokenOrAListWordWhereverItShows(t *testing.T) {
 	w.stepFiles = []string{summary}
 	if got := r3SecretSeen(w, result{}, tok); len(got) != 1 {
 		t.Errorf("the token in the job summary: seen %q; want the step file", got)
+	}
+	if !r7HoldsProductPath([]byte(`{"findings":[{"file":"x","paths":["/home/SOMEONE/src"]}]}`)) || r7HoldsProductPath([]byte(`{"dir":"/home/runner/work"}`)) {
+		t.Errorf("r7HoldsProductPath does not tell a product's path from a runner's own")
 	}
 	// A word of the list in a step file is seen too (review r6 低1); a
 	// clean one is not.

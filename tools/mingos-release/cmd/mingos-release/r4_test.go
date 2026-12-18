@@ -11,6 +11,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -360,4 +361,55 @@ func TestPublishDraftTakesAnOlderGreenDraftRunWhenANewerOneWentRed(t *testing.T)
 			t.Errorf("publish-draft with only a red draft run wrote %v; want no write", ws)
 		}
 	})
+}
+
+// Review r7 高1; intent 测什么「全绿那一趟交出的草稿号不等于 `draft_id` 或不是现在那份草稿 → 拒，零写
+// 调用」, 不许弄坏「macOS、Linux、Windows 的冒烟任何一台红，都不摆给他、不发」. The draft
+// to publish is the one a green run handed over — not one a red run made
+// after an older green run of the same commit (that newer run deleted the
+// green one's draft first). Comparing the draft's id with every run,
+// green or red, would publish a draft whose smoke failed.
+// Oracle: an older green draft run that handed over M (its draft since
+// deleted), a newer red one that made N — the current draft, as he would
+// be shown — with or without handing N over: publish-draft --draft-id N,
+// --dry-run and --yes, exits with draft_mismatch and writes nothing; the
+// draft N stays a draft.
+//
+//mingos:tier 2
+func TestPublishDraftRefusesADraftARedRunMadeAfterAnOlderGreenOne(t *testing.T) {
+	base := newWorld(t, "plain")
+	head := base.seed.head
+	for _, handed := range []bool{true, false} {
+		name := "the red run handed N over"
+		if !handed {
+			name = "the red run handed nothing over"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := actFresh(base, t)
+			p := pdMakeReady(w, head) // the draft N, and a green run handing N over
+			s := w.gh()
+			for _, run := range s.Runs {
+				for _, a := range run.Artifacts {
+					a.Files = map[string]string{actDraftIDFile: fmt.Sprintf("%d\n", p.id+1000)} // the green run's own draft M, gone
+				}
+			}
+			w.saveGH(s)
+			red := actReleaseRun{Stage: "draft", SHA: head, Conclusion: "failure"}
+			if handed {
+				red.DraftID = p.id
+			}
+			w.releaseRun(red)
+			for _, mode := range []string{"--dry-run", "--yes"} {
+				n := len(w.calls())
+				res := w.run(w.runnerEnv(w.mainHead()), p.args(mode)...)
+				res.errorObject(t, "draft_mismatch")
+				if ws := writes(w.calls()[n:]); len(ws) != 0 {
+					t.Errorf("publish-draft %s of the red run's draft wrote %v; want no write", mode, ws)
+				}
+			}
+			if r := pdReleaseByID(w, p.id); r == nil || !r.Draft {
+				t.Errorf("release %d is no longer a draft", p.id)
+			}
+		})
+	}
 }
