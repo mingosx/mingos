@@ -399,21 +399,24 @@ func publish(ctx context.Context, gh github.GH, req Request, d github.Release, s
 	if got.Draft {
 		return Result{}, failure.New(failure.PublishIncomplete, details, "read back after the call making it public, release %d is a draft", d.ID)
 	}
-	on, found, err := gh.TagCommit(ctx, got.Tag)
-	if err != nil {
-		details["url"], details["read_back"], details["unread"] = got.URL, err.Error(), "tag"
-		return Result{}, failure.New(failure.PublishIndeterminate, details,
-			"release %d reads back public, and its tag %s could not be read: whether it is on the commit is not known", d.ID, got.Tag)
-	}
-	if diff := judge(got, sums, req.Commit, on, found); len(diff) > 0 {
-		details["url"], details["differences"] = got.URL, diff
+	on, found, tagErr := gh.TagCommit(ctx, got.Tag)
+	details["url"] = got.URL
+	// The files and immutable are judged whether the tag could be read or
+	// not: an unread tag (an error, or none yet) is judged as no tag.
+	if diff := judge(got, sums, req.Commit, on, found && tagErr == nil); len(diff) > 0 {
+		details["differences"] = diff
 		return Result{}, failure.New(failure.PublishedMismatch, details,
 			"read back after the call making it public, %s is public and differs: %s", got, strings.Join(diff, "; "))
 	}
-	if !found {
-		details["url"], details["unread"] = got.URL, "tag"
+	switch {
+	case tagErr != nil:
+		details["read_back"], details["unread"] = tagErr.Error(), "tag"
 		return Result{}, failure.New(failure.PublishIndeterminate, details,
-			"release %d reads back public and as published, and the remote has no tag %s yet: whether GitHub has made it on the commit is not known", d.ID, got.Tag)
+			"release %d reads back public with its files and immutable as published, and its tag %s could not be read: whether it is on the commit is not known", d.ID, got.Tag)
+	case !found:
+		details["unread"] = "tag"
+		return Result{}, failure.New(failure.PublishIndeterminate, details,
+			"release %d reads back public with its files and immutable as published, and the remote has no tag %s yet: whether GitHub makes it on the commit is not known", d.ID, got.Tag)
 	}
 	return resultOf(req, Published, got, latestOf(ctx, gh)), nil
 }

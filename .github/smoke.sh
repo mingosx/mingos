@@ -15,7 +15,9 @@
 #
 # COMMIT is the commit the release is of; GH_TOKEN the run's token (the
 # checks read attestations). Runs in bash: Git Bash on Windows, which hands
-# README's PowerShell blocks to pwsh.
+# README's PowerShell blocks to Windows PowerShell 5.1 (powershell.exe),
+# what every customer's Windows has; a failure there is a throw, which
+# ends a -File run with exit code 1.
 set -euo pipefail
 
 mode=$1
@@ -64,7 +66,7 @@ run() {
 	mkdir -p "$home"
 	if [ "$RUNNER_OS" = Windows ]; then
 		printf '%s\n' "$text" >"$home/step.ps1"
-		LOCALAPPDATA=$(cygpath -w "$home") pwsh -NoProfile -NonInteractive -File "$(cygpath -w "$home/step.ps1")"
+		LOCALAPPDATA=$(cygpath -w "$home") powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(cygpath -w "$home/step.ps1")"
 	elif [ "$RUNNER_OS" = macOS ]; then
 		HOME=$home zsh -f -c "$text"
 	else
@@ -97,8 +99,8 @@ installed() {
 	}
 	if [ "$RUNNER_OS" = Windows ]; then
 		local download
-		# shellcheck disable=SC2016 # $HOME is PowerShell's, read by pwsh
-		download=$(cygpath -u "$(pwsh -NoProfile -NonInteractive -Command '[Console]::Write($HOME)')")/mingos-download
+		# shellcheck disable=SC2016 # $HOME is PowerShell's, read by the same powershell.exe as the block
+		download=$(cygpath -u "$(powershell.exe -NoProfile -NonInteractive -Command '[Console]::Write($HOME)')")/mingos-download
 		LOCALAPPDATA=$(cygpath -w "$1") "$download/mingos-install_$plat$exe" uninstall
 	else
 		HOME=$1 "$r" uninstall

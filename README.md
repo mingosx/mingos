@@ -66,11 +66,13 @@ mkdir -p ~/mingos-download && cd ~/mingos-download &&
   ./mingos-install_linux_arm64 install --from "$PWD"
 ```
 
-Windows (x86-64), in PowerShell:
+Windows (x86-64), in PowerShell (Windows PowerShell 5.1, which every Windows
+has, or PowerShell 7):
 
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
+  $ProgressPreference = 'SilentlyContinue'
   New-Item -ItemType Directory -Force -Path "$HOME\mingos-download" | Out-Null
   Set-Location "$HOME\mingos-download"
   Invoke-WebRequest -UseBasicParsing -Uri https://github.com/mingosx/mingos/releases/latest/download/mingos_windows_amd64.exe -OutFile mingos_windows_amd64.exe

@@ -69,14 +69,35 @@ func Make(ctx context.Context, gh github.GH, commit, tag, from string) (Result, 
 	if !got.Draft || got.Tag != tag || got.Target != commit {
 		diff = append(diff, fmt.Sprintf("it reads back draft %v, tag %q, target %q; want a draft of %s on %s", got.Draft, got.Tag, got.Target, tag, commit))
 	}
-	if page := Page(tag, commit); got.Name != page.Title || got.Body != page.Notes || got.Prerelease {
-		diff = append(diff, "its title or notes do not read back as the fixed page byte for byte, or it is marked a prerelease: publish-draft would refuse it")
-	}
-	if len(diff) > 0 {
-		return Result{}, failure.New(failure.DraftUnverified, map[string]any{"draft_id": d.ID, "url": got.URL, "differences": diff},
-			"draft %d read back does not prove the release's files: %d differences; it is left a draft", d.ID, len(diff))
+	page := pageDifferences(got, Page(tag, commit))
+	if len(diff)+len(page) > 0 {
+		e := failure.New(failure.DraftUnverified, map[string]any{"draft_id": d.ID, "url": got.URL, "differences": diff, "page": page},
+			"draft %d read back does not prove the release: %d differences of its files, %d of its page; it is left a draft", d.ID, len(diff), len(page))
+		if len(page) > 0 {
+			// Not what a rerun puts right: GitHub keeps the page this way
+			// for every draft made with it.
+			e.Hint = "GitHub stores the page otherwise than the fixed template (details.page: what it stored, what was sent): running the draft stage again fails the same way; change the template or how it is sent (tools/mingos-release/internal/draft, Page), commit, and draft that commit"
+		}
+		return Result{}, e
 	}
 	return Result{Commit: commit, Tag: tag, DraftID: d.ID, URL: got.URL, Files: release.Listed(got.Assets)}, nil
+}
+
+// pageDifferences says how the page of release r, read back, differs from
+// the page p it was created with, byte for byte: the title, the notes and
+// the prerelease mark, each with what GitHub stored and what was sent.
+func pageDifferences(r github.Release, p github.Page) []map[string]any {
+	var out []map[string]any
+	if r.Name != p.Title {
+		out = append(out, map[string]any{"field": "title", "stored": r.Name, "sent": p.Title})
+	}
+	if r.Body != p.Notes {
+		out = append(out, map[string]any{"field": "notes", "stored": r.Body, "sent": p.Notes})
+	}
+	if r.Prerelease {
+		out = append(out, map[string]any{"field": "prerelease", "stored": true, "sent": false})
+	}
+	return out
 }
 
 // free checks that tag is free — not on the remote, carried by no public
