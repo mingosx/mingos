@@ -439,6 +439,17 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 		{"the draft's SHA256SUMS lists only FORMAT, --sums matching it: draft_mismatch", func(w *world, p *pdReady) {
 			*p = r12RemakeReady(w, p.commit, []byte(sha([]byte("1\n"))+"  FORMAT\n"))
 		}, "draft_mismatch"},
+		// Review r12 低1: nine lines, as many as a whole SHA256SUMS holds, one of
+		// them naming a program the release has none of — counting lines is
+		// not checking the files.
+		{"the draft's SHA256SUMS has nine lines, one naming another program, --sums matching it: draft_mismatch", func(w *world, p *pdReady) {
+			files := pdRelease(p.commit)
+			sums := strings.Replace(string(files["SHA256SUMS"]), "  mingos_linux_amd64\n", "  mingos_linux_amd65\n", 1)
+			if sums == string(files["SHA256SUMS"]) {
+				w.t.Fatal("the sample SHA256SUMS has no line for mingos_linux_amd64")
+			}
+			*p = r12RemakeReady(w, p.commit, []byte(sums))
+		}, "draft_mismatch"},
 		{"the draft's SHA256SUMS is not a SHA256SUMS at all, --sums matching it: draft_mismatch", func(w *world, p *pdReady) {
 			*p = r12RemakeReady(w, p.commit, []byte("not a list of fingerprints\n"))
 		}, "draft_mismatch"},

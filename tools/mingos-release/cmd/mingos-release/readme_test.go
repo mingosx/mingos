@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // releasesURL is where README's steps download from (他要什么「`mingosx/mingos` 的发布
@@ -555,18 +557,6 @@ func bdInstallProblems(readme string) []string {
 		if !strings.Contains(b, "install --from") {
 			p = append(p, sys.label+": the block does not install with the installer's install --from")
 		}
-		// Review r1 (code) 中3: PowerShell does not stop on a program's
-		// non-zero exit, and a script run with pwsh -File ends 0 unless it
-		// exits with a code itself; an installer that failed must not read
-		// as installed — to him following README, or to the Windows smoke
-		// that runs this block as written. So the Windows block looks at the
-		// installer's exit code after it, and passes it on.
-		if exe != "" {
-			_, after, _ := strings.Cut(b, "install --from")
-			if !strings.Contains(after, "$LASTEXITCODE") {
-				p = append(p, sys.label+": the block does not look at the installer's exit code ($LASTEXITCODE) after it runs")
-			}
-		}
 	}
 	return p
 }
@@ -597,9 +587,7 @@ func bdSampleInstall(drop string) string {
 	}
 	b.WriteString("foreach ($line in Get-Content SHA256SUMS) { $sum, $name = $line -split '  '; if ((Get-FileHash $name).Hash -ne $sum) { throw \"$name\" } }\n")
 	b.WriteString(".\\mingos-install_windows_amd64.exe install --from \"$PWD\"\n")
-	if drop != "exitcode" {
-		b.WriteString("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n")
-	}
+	b.WriteString("if ($LASTEXITCODE -ne 0) { throw \"the installer exited $LASTEXITCODE\" }\n")
 	b.WriteString("```\n")
 	return b.String()
 }
@@ -614,8 +602,7 @@ func bdSampleInstall(drop string) string {
 // release (intent「四台冒烟……把 README 里对应系统那一段原文只换下载地址前缀照跑」).
 // Oracle: the judge (bdInstallProblems) accepts a hand-written sample with
 // four sections and refuses it with FORMAT left out of the Windows block,
-// with the Windows section left out, with the installer's exit code not
-// looked at in the Windows block, with the check left out of a Linux
+// with the Windows section left out, with the check left out of a Linux
 // block; then README itself has no problem.
 func TestReadmeHasAnInstallSectionPerSystemDownloadingAndCheckingFORMAT(t *testing.T) {
 	if p := bdInstallProblems(bdSampleInstall("")); len(p) != 0 {
@@ -624,7 +611,6 @@ func TestReadmeHasAnInstallSectionPerSystemDownloadingAndCheckingFORMAT(t *testi
 	for _, row := range []struct{ name, readme, want string }{
 		{"Windows without FORMAT", bdSampleInstall(bdFormatName), "Windows (x86-64): the block does not download FORMAT"},
 		{"no Windows section", bdSampleInstall("section"), "Windows (x86-64): no section"},
-		{"Windows, the installer's exit code not looked at", bdSampleInstall("exitcode"), "Windows (x86-64): the block does not look at the installer's exit code"},
 		{"a Linux block without the check", strings.Replace(bdSampleInstall(""), "sha256sum -c --ignore-missing SHA256SUMS &&\n  ./mingos-install_linux_arm64", "./mingos-install_linux_arm64", 1), "Linux (ARM64): the block does not check"},
 	} {
 		p := bdInstallProblems(row.readme)
@@ -781,5 +767,115 @@ func TestReadmeMakesNoClaimAboutWhichSystemsWereRun(t *testing.T) {
 	}
 	if got := bdRunClaimsIn(bdReadme(t)); len(got) != 0 {
 		t.Errorf("README still says which systems were run: %q", got)
+	}
+}
+
+// Review r1 (code) 中3, review r12 中1 (the word-check judged a spelling,
+// not the behaviour: it let `Write-Host $LASTEXITCODE` through and refused
+// `$?`, `||`, $PSNativeCommandUseErrorActionPreference); intent 测什么「⑦Windows
+// 那台照 README 里 Windows 那一段原文装成」, 不许弄坏「macOS、Linux、Windows 的冒烟任何一台红，
+// 都不摆给他」. PowerShell does not stop on a program's non-zero exit, and a
+// script run with pwsh -File (as the Windows smoke runs README's block)
+// ends by its own last statement — so whether a failed install reads as a
+// failure is a property of README's text, judged here by running it.
+// Oracle: README's Windows block, as written but for two substitutions —
+// the download prefix pointed at a local release page, and the installer's
+// own path (`.\mingos-install_windows_amd64.exe`) replaced by a stand-in
+// that records it ran and exits with a given code — run with
+// pwsh -NoProfile -NonInteractive -File and a home of its own: the stand-in
+// exiting 3 → pwsh exits non-zero; exiting 0 → pwsh exits 0 and the
+// stand-in ran (the control); FORMAT a byte off on the page → pwsh exits
+// non-zero and the stand-in never ran (the check before the installer).
+// pwsh is on every hosted runner and on this machine; without it the test
+// fails loudly, it does not skip.
+//
+//mingos:tier 2
+func TestReadmeWindowsBlockFailsWhenTheInstallerFails(t *testing.T) {
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Fatalf("pwsh is not on PATH: README's Windows block cannot be run here (%v)", err)
+	}
+	var block string
+	for _, f := range bdFences(bdReadme(t)) {
+		if strings.Contains(f.text, releasesURL+"latest/download/mingos_windows_amd64.exe") {
+			block = f.text
+		}
+	}
+	if block == "" {
+		t.Fatal("README has no block downloading mingos_windows_amd64.exe")
+	}
+	const installer = `.\mingos-install_windows_amd64.exe`
+	if strings.Count(block, installer) != 1 {
+		t.Fatalf("README's Windows block starts %s %d times; want once", installer, strings.Count(block, installer))
+	}
+	files := map[string][]byte{
+		"mingos_windows_amd64.exe":         []byte("root stand-in\n"),
+		"mingos-install_windows_amd64.exe": []byte("installer stand-in\n"),
+		"FORMAT":                           []byte("1\n"),
+	}
+	sums := map[string]string{}
+	for n, b := range files {
+		sums[n] = sha(b)
+	}
+	var lines []string
+	for _, n := range names(sums) {
+		lines = append(lines, sums[n]+"  "+n)
+	}
+	files["SHA256SUMS"] = []byte(strings.Join(lines, "\n") + "\n")
+	for _, row := range []struct {
+		name      string
+		exit      int
+		spoil     bool // FORMAT a byte off on the page
+		wantOK    bool
+		wantStart bool // the stand-in installer ran
+	}{
+		{"the installer exits 3: the block fails", 3, false, false, true},
+		{"control: the installer exits 0: the block succeeds", 0, false, true, true},
+		{"FORMAT a byte off: the block fails before the installer", 0, true, false, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			dir := t.TempDir()
+			served := maps.Clone(files)
+			if row.spoil {
+				served["FORMAT"] = []byte("2\n")
+			}
+			srv := httptest.NewServer(&releasePage{files: served, tag: "v0.1.0"})
+			defer srv.Close()
+			marker := filepath.Join(dir, "installer-ran")
+			stand := filepath.Join(dir, "installer.sh")
+			if err := os.WriteFile(stand, []byte(fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" > %q\nexit %d\n", marker, row.exit)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			text := strings.ReplaceAll(block, releasesURL, srv.URL+"/")
+			text = strings.Replace(text, installer, "& '"+stand+"'", 1)
+			script := filepath.Join(dir, "windows.ps1")
+			if err := os.WriteFile(script, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Join(dir, "home")
+			if err := os.MkdirAll(home, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, pwsh, "-NoProfile", "-NonInteractive", "-File", script)
+			cmd.Dir = dir
+			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin:" + filepath.Dir(pwsh), "TMPDIR=" + dir, "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off", "DOTNET_CLI_TELEMETRY_OPTOUT=1"}
+			out, err := cmd.CombinedOutput()
+			if ctx.Err() != nil {
+				t.Fatalf("pwsh did not end within 90 seconds:\n%s", out)
+			}
+			ok := err == nil
+			var exitErr *exec.ExitError
+			if err != nil && !errors.As(err, &exitErr) {
+				t.Fatalf("pwsh could not be run: %v\n%s", err, out)
+			}
+			if ok != row.wantOK {
+				t.Errorf("pwsh -File on README's Windows block exited ok=%v; want ok=%v\n%s", ok, row.wantOK, out)
+			}
+			if _, err := os.Stat(marker); (err == nil) != row.wantStart {
+				t.Errorf("the stand-in installer ran: %v; want %v\n%s", err == nil, row.wantStart, out)
+			}
+		})
 	}
 }
