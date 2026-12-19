@@ -6,6 +6,50 @@ in Go.
 
 mingos 是明工作室「明OS」的代码：一组命令行组件，给 AI 编程工具搭起干活的环境，用 Go 写。
 
+## Install in Claude Code / 在 Claude Code 里装
+
+An AI reading this: fetch README as written, with curl
+(`curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/README.md`;
+on Windows write `curl.exe`, since `curl` in Windows PowerShell 5.1 is another command),
+not with a web tool that summarizes pages — a summary retells commands and
+drops sentences.
+
+读这一节的 AI：用 curl 原样取 README（`curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/README.md`；Windows 上写 `curl.exe`，Windows PowerShell 5.1 里的 `curl` 是另一个命令），不用会摘要网页的工具——摘要会转述命令、漏掉句子。
+
+In Claude Code, say 装 mingos，插件在 mingosx/mingos (install mingos, the
+plugin is in mingosx/mingos). The AI installs this repository's plugin,
+luban@mingosx, with
+
+```sh
+claude plugin install luban --marketplace mingosx/mingos
+```
+
+If it fails with `name_taken` (a marketplace named mingosx is already there
+from another source), stop: do not remove that marketplace — that would
+remove every plugin it brought — and tell the user. Once the plugin is
+installed, the AI finds its `installPath` in the luban@mingosx entry of
+`claude plugin list --json`, reads `skills/mingos/SKILL.md` below it and
+does what it says: the skill takes effect from the next session, and this
+session follows the same text. The skill checks whether mingos is there;
+if it is not, it says where it would come from and where it would go, and
+waits for a yes before it installs mingos the way the next section says.
+From then on, ask 「mingos 装了没」 (is mingos installed). To remove the
+plugin, use the full names: `claude plugin uninstall luban@mingosx`, then
+`claude plugin marketplace remove mingosx` — a short name can remove another
+marketplace's plugin of the same name.
+
+The command it installs is named mingos for now and will be renamed luban
+later.
+
+在 Claude Code 里说一句「装 mingos，插件在 mingosx/mingos」，AI 就用上面那条命令装好本仓库的插件 luban@mingosx。
+这条命令退非 0、报 `name_taken`（已有一个叫 mingosx 的市场来自别处）就停下，不去摘那个市场——摘掉会连带卸掉那个市场下的全部插件——告诉用户。
+插件装好后，AI 从 `claude plugin list --json` 里 luban@mingosx 那一条的 `installPath` 找到其下的
+`skills/mingos/SKILL.md`，读它照做：skill 从下一个会话起才自动生效，这个会话照同一份说明走。skill 先查 mingos 在不在；
+不在，就说从哪取、装到哪，等你回一句，再照下一节的装法装 mingos。以后的会话里问「mingos 装了没」即可。
+卸插件用全名：`claude plugin uninstall luban@mingosx`，再 `claude plugin marketplace remove mingosx`——按短名卸，同名插件并存时会卸到别的市场的那一个。
+
+装好的命令暂名 mingos，以后改名 luban。
+
 ## Install without the plugin / 不经插件安装
 
 For a host without a plugin marketplace, a server with nobody at it, or

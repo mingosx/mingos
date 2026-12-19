@@ -1,0 +1,5 @@
+# Plugin luban (plugins/luban): one line per version, "<version> <fingerprint
+# of the plugin directory's content>", as plugin_test.go computes it. A new
+# version gets a new line; a version's line changes only until that version
+# is merged into main (AGENTS.md).
+0.1.0 4b719283dbdf0d37851f05c3dac35b647176c47a0a004a37b1a9586d64b95589

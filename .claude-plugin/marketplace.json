@@ -1,0 +1,16 @@
+{
+  "name": "mingosx",
+  "description": "Claude Code plugins of MingOS, from the mingosx/mingos repository.",
+  "owner": {
+    "name": "Ming Studio"
+  },
+  "plugins": [
+    {
+      "name": "luban",
+      "source": "./plugins/luban",
+      "description": "Checks whether mingos, the command-line root of MingOS, is installed, and installs it the way README says.",
+      "homepage": "https://github.com/mingosx/mingos",
+      "license": "Apache-2.0"
+    }
+  ]
+}
