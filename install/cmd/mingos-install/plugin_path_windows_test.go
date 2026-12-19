@@ -38,18 +38,26 @@ func TestSkillAndReadmeGiveTheRootAtTheInstallersWindowsPlace(t *testing.T) {
 		t.Fatalf("the root's place %q is not below LOCALAPPDATA %q", pl.Root, lad)
 	}
 	want := `%LOCALAPPDATA%\` + below
-	// PowerShell does not expand %LOCALAPPDATA%; its spelling of the same
-	// place, $env:LOCALAPPDATA\…, is the same path (review r2 拿不准 1).
-	ps := `$env:LOCALAPPDATA\` + below
+	// %LOCALAPPDATA% is cmd's spelling, README's and the intent's; neither
+	// PowerShell nor Git Bash (the shell of Claude Code's Bash tool on
+	// Windows) expands it. Their spellings of the same place are the same
+	// path, each built on the same below (review r2 拿不准 1, r3 M3).
+	forms := []string{want, `$env:LOCALAPPDATA\` + below, `$LOCALAPPDATA\` + below, `$LOCALAPPDATA/` + strings.ReplaceAll(below, `\`, "/")}
 	ok1 := "Run `" + want + " --version`; the installer .\\mingos-install_windows_amd64.exe, mingos_windows_amd64.exe."
-	if p := ppWindowsPathProblems(ok1, want, ps); len(p) != 0 {
+	if p := ppWindowsPathProblems(ok1, forms...); len(p) != 0 {
 		t.Fatalf("the judge refuses a right text: %q", p)
 	}
-	if p := ppWindowsPathProblems(ok1+" In PowerShell: `& \""+ps+"\" --version`.", want, ps); len(p) != 0 {
-		t.Errorf("the judge refuses PowerShell's spelling: %q", p)
+	for _, f := range forms[1:] {
+		if p := ppWindowsPathProblems(ok1+" Or `& \""+f+"\" --version`.", forms...); len(p) != 0 {
+			t.Errorf("the judge refuses the spelling %s: %q", f, p)
+		}
 	}
-	for _, bad := range []string{ok1 + " Or `$env:USERPROFILE\\Programs\\mingos\\mingos.exe`.", ok1 + " Or C:\\Programs\\mingos\\mingos.exe."} {
-		if p := ppWindowsPathProblems(bad, want, ps); len(p) == 0 {
+	for _, bad := range []string{
+		ok1 + " Or `$env:USERPROFILE\\Programs\\mingos\\mingos.exe`.",
+		ok1 + " Or C:\\Programs\\mingos\\mingos.exe.",
+		ok1 + " Or \"$LOCALAPPDATA/mingos/mingos.exe\".",
+	} {
+		if p := ppWindowsPathProblems(bad, forms...); len(p) == 0 {
 			t.Errorf("the judge accepts %q", bad)
 		}
 	}
@@ -58,7 +66,7 @@ func TestSkillAndReadmeGiveTheRootAtTheInstallersWindowsPlace(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("%s does not give the root's full path %s", f, want)
 		}
-		for _, p := range ppWindowsPathProblems(text, want, ps) {
+		for _, p := range ppWindowsPathProblems(text, forms...) {
 			t.Errorf("%s %s", f, p)
 		}
 	}

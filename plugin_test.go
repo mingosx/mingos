@@ -587,8 +587,16 @@ func readmeStepLines(readme string) []string {
 // Markdown form.
 func skillCopyProblems(skill, readme string) []string {
 	var p []string
-	for _, m := range releaseFileWord.FindAllStringSubmatch(skill, -1) {
-		p = append(p, fmt.Sprintf("the skill names the release file %s; README is where the release's files are named", m[2]))
+	// A line that uninstalls may name the installer of the download
+	// directory: on Windows it is the one that can uninstall (AGENTS.md,
+	// the release smoke's installed(); review r3 M4).
+	for _, l := range strings.Split(skill, "\n") {
+		if regexp.MustCompile(`\buninstall\b`).MatchString(l) {
+			continue
+		}
+		for _, m := range releaseFileWord.FindAllStringSubmatch(l, -1) {
+			p = append(p, fmt.Sprintf("the skill names the release file %s; README is where the release's files are named", m[2]))
+		}
 	}
 	for _, w := range stepTokens {
 		if strings.Contains(skill, w) {
@@ -622,6 +630,9 @@ func TestSkillCopiesNoInstallOrCheckStepFromReadme(t *testing.T) {
 	good := "---\nname: mingos\ndescription: d\n---\n\nFind the latest tag and fetch its README:\n\n```sh\ncurl -fsSI https://github.com/mingosx/mingos/releases/latest | grep -i '^location:'\ncurl -fsSL \"https://raw.githubusercontent.com/mingosx/mingos/$tag/README.md\"\n```\n\nRun, as written, the block after your system's label in \"Install without the plugin\"; 核法那段里的 gh attestation verify 失败时卸掉：先跑已装的 mingos-install uninstall，再 `cd ~/mingos-download` 之外删掉 `~/mingos-download`。\n\n```sh\n\"$HOME/.local/bin/mingos\" --version\n```\n"
 	if p := skillCopyProblems(good, readme); len(p) != 0 {
 		t.Fatalf("the judge refuses a skill that fetches README and points at it: %q", p)
+	}
+	if p := skillCopyProblems(good+"\nOn Windows: `& \"$HOME\\mingos-download\\mingos-install_windows_amd64.exe\" uninstall`\n", readme); len(p) != 0 {
+		t.Errorf("the judge refuses the download directory's installer on an uninstall line: %q", p)
 	}
 	lines := readmeStepLines(readme)
 	if len(lines) < 10 {
@@ -713,12 +724,6 @@ var (
 	labelShaped = regexp.MustCompile(`(?i)(macOS|Linux|Windows) \([^)\n]{1,40}\)`)
 )
 
-// labelKey is a system label with case, spaces, - and _ dropped: two
-// labels with one key and different text are one misspelt as the other.
-func labelKey(l string) string {
-	return strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(l))
-}
-
 // frozenHas says whether item, a README heading line or label, is frozen.
 func frozenHas(item string) bool {
 	return slices.ContainsFunc(frozenReadme, func(f struct {
@@ -732,10 +737,14 @@ func frozenHas(item string) bool {
 // skillNamesProblems judges a skill against README, from the skill's side
 // (review r1 H3: a name README does not hold must count too, a misspelt
 // label first of all):
-//   - every system label the skill writes that is a frozen one but for
-//     case, spaces, - or _ is that one character for character; a system
-//     with something else in brackets (Windows (PowerShell), a platform
-//     there is no release for) is not a label (review r2 M3);
+//   - everything the skill writes in the shape of a system label — a
+//     system's name and something in brackets after it — is a frozen
+//     label, character for character. This judge was reported three
+//     times (review r1 H3, r2 M3, r3 M1): telling a misspelt label
+//     (Linux (amd64)) from a remark (Windows (PowerShell)) by its text is
+//     not possible, so it is held in the plainest form, and a remark about
+//     a system is written in another shape ("in PowerShell on Windows",
+//     "Intel Macs");
 //   - every quoted name in the skill that is a README heading (whole or a
 //     half), or starts with "## ", is a frozen heading — a word that only
 //     happens to be a heading's half, in running text, is not a name
@@ -744,10 +753,13 @@ func frozenHas(item string) bool {
 func skillNamesProblems(skill, readme string) []string {
 	var p []string
 	for _, l := range labelShaped.FindAllString(skill, -1) {
-		for _, f := range frozenReadme {
-			if !f.heading && f.text != l && labelKey(f.text) == labelKey(l) {
-				p = append(p, fmt.Sprintf("the skill writes the system label %q; README's is %q", l, f.text))
-			}
+		if !slices.ContainsFunc(frozenReadme, func(f struct {
+			heading bool
+			text    string
+		}) bool {
+			return !f.heading && f.text == l
+		}) {
+			p = append(p, fmt.Sprintf("the skill writes %q, shaped like a system label but not a frozen one", l))
 		}
 	}
 	headings := readmeHeadings(readme)
@@ -894,7 +906,7 @@ func TestSkillNamesOnlyFrozenReadmeHeadingsAndLabels(t *testing.T) {
 		t.Errorf("README with the block after %q changed to text is not reported", names[0])
 	}
 
-	good := "---\nname: mingos\ndescription: d\n---\nIn \"Install without the plugin\", run the block after `macOS (Apple silicon)`; then the block of 「核对文件从哪来」. 等他回一句许可; 问题反馈给他. On Windows (PowerShell) save it as .ps1; on macOS (Intel) or Windows (ARM64) there is no release: stop.\n"
+	good := "---\nname: mingos\ndescription: d\n---\nIn \"Install without the plugin\", run the block after `macOS (Apple silicon)`; then the block of 「核对文件从哪来」. 等他回一句许可; 问题反馈给他. In PowerShell on Windows save it as .ps1; on Intel Macs and on Windows on ARM there is no release: stop.\n"
 	if p := skillNamesProblems(good, readme); len(p) != 0 {
 		t.Fatalf("the judge refuses a skill naming frozen items: %q", p)
 	}
@@ -902,6 +914,9 @@ func TestSkillNamesOnlyFrozenReadmeHeadingsAndLabels(t *testing.T) {
 		"README's \"Running the tests\"":       good + "See \"Running the tests\".\n",
 		"a misspelt label":                     good + "On Linux, the block after `Linux (x86_64)`.\n",
 		"a label in another case":              good + "On `linux (arm64)` run it.\n",
+		"Linux (amd64)":                        good + "On `Linux (amd64)` run it.\n",
+		"Linux (x64)":                          good + "On Linux (x64) run it.\n",
+		"a remark in a label's shape":          good + "On Windows (PowerShell) run it.\n",
 		"a heading README does not hold":       good + "See \"## Install in Claude Code\".\n",
 		"the quoted half 许可, a heading's half": good + "See 「许可」.\n",
 	} {
@@ -970,18 +985,21 @@ const (
 // sentence is somewhere in README.
 func readmeTopProblems(readme string) []string {
 	var p []string
-	// Backticks are how a name is set, not what it says (review r2 M5).
-	readme = strings.ReplaceAll(readme, "`", "")
 	top, _, ok := strings.Cut(readme, "\n"+frozenReadme[0].text+"\n")
 	if !ok {
 		return []string{fmt.Sprintf("README has no %q line", frozenReadme[0].text)}
 	}
+	// Backticks and line breaks are how README sets its text, not what it
+	// says (review r2 M5, r3 M2): white space and backticks are dropped on
+	// both sides before comparing.
+	bare := func(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "")), "") }
+	top, whole := bare(top), bare(readme)
 	for _, s := range []string{openingSentence, installCommand, nameTakenEN, nameTakenZH} {
-		if !strings.Contains(top, s) {
+		if !strings.Contains(top, bare(s)) {
 			p = append(p, fmt.Sprintf("README does not hold %q before %q", s, frozenReadme[0].text))
 		}
 	}
-	if !strings.Contains(readme, renameSentence) {
+	if !strings.Contains(whole, bare(renameSentence)) {
 		p = append(p, fmt.Sprintf("README does not hold %q", renameSentence))
 	}
 	return p
@@ -1008,6 +1026,10 @@ func TestReadmeOpensWithTheSentenceAndTheInstallCommand(t *testing.T) {
 	}
 	if p := readmeTopProblems(strings.ReplaceAll(right, "name_taken", "`name_taken`")); len(p) != 0 {
 		t.Errorf("the judge refuses name_taken in backticks: %q", p)
+	}
+	wrapped := strings.Replace(strings.Replace(right, "from another source", "from another\nsource", 1), "就停下，", "就停下，\n", 1)
+	if p := readmeTopProblems(wrapped); len(p) != 0 {
+		t.Errorf("the judge refuses the sentences wrapped over lines: %q", p)
 	}
 	if p := readmeTopProblems("# mingos\n\n" + frozenReadme[0].text + "\n\n" + all); len(p) == 0 {
 		t.Errorf("the judge accepts the sentences and command placed below %q", frozenReadme[0].text)
@@ -1427,46 +1449,110 @@ func TestIntentPagesHoldNoPathIntoAHomeDirectory(t *testing.T) {
 	}
 }
 
-// bareCall is mingos run, or looked up, by its bare name: the name, not
-// following a path character, with an option after it; or after a command
-// that finds a program on PATH.
-var bareCall = regexp.MustCompile("(^|[^A-Za-z0-9_./\\\\$%~{}-])mingos\\s+--?[A-Za-z]|(command\\s+-v|which|type\\s+-[pP]|Get-Command|where\\.exe|where)\\s+[\"'`]?mingos([^A-Za-z0-9_.-]|$)")
+// The judge of 「AI 一律用完整路径调 mingos」 was reported twice (review
+// r2 H2, r3 H1) while it listed ways of calling by the bare name. It is
+// held now in the plainest form: in code — a fenced, ~~~ or indented
+// block, or inline code — the names mingos and mingos-install never stand
+// alone, whatever follows them; the installed installer is never on PATH
+// (layout.Places.Installer) and the root may not be. In running text a
+// call is still caught by its shape (an option or a subcommand after the
+// name, or a PATH lookup); naming the command in running text is left
+// free.
+
+// codeParts returns the code of a Markdown text, one line per string: the
+// lines of fenced (``` or ~~~) and indented blocks, and each inline code
+// span.
+func codeParts(text string) []string {
+	var out []string
+	fence := ""
+	for _, l := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case fence == "" && (strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")):
+			fence = t[:3]
+		case fence != "" && strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "":
+			fence = ""
+		case fence != "":
+			out = append(out, l)
+		case strings.HasPrefix(l, "    ") || strings.HasPrefix(l, "\t"):
+			out = append(out, l)
+		default:
+			for _, m := range regexp.MustCompile("`([^`\n]+)`").FindAllStringSubmatch(l, -1) {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
+var (
+	// bareInCode is mingos or mingos-install (.exe or not) standing alone:
+	// not after a path character, : or @, not followed by more of a name.
+	bareInCode = regexp.MustCompile(`(^|[^A-Za-z0-9_./\\$%~{}:@-])(mingos-install|mingos)(\.exe)?([^A-Za-z0-9_@./\\-]|$)`)
+	// bareInText is a call by the bare name in running text: an option or
+	// a subcommand after it, or a command that finds a program on PATH
+	// before it.
+	bareInText = regexp.MustCompile("(^|[^A-Za-z0-9_./\\\\$%~{}:@-])(mingos-install|mingos)\\s+(--?[A-Za-z]|uninstall\\b|install\\b|help\\b)|(command\\s+-v|which|type\\s+-[pP]|Get-Command|where\\.exe|where)\\s+[\"'`]?(mingos-install|mingos)([^A-Za-z0-9_.-]|$)")
+)
+
+// bareCallProblems judges a SKILL.md text.
+func bareCallProblems(skill string) []string {
+	var p []string
+	for _, c := range codeParts(skill) {
+		if m := bareInCode.FindStringSubmatch(c); m != nil {
+			p = append(p, fmt.Sprintf("code calls %s by its bare name: %q", m[2], strings.TrimSpace(c)))
+		}
+	}
+	for _, m := range bareInText.FindAllString(skill, -1) {
+		p = append(p, fmt.Sprintf("the text calls mingos by its bare name: %q", strings.TrimSpace(m)))
+	}
+	return p
+}
 
 // Intent 他要什么「AI 一律用完整路径调 mingos」; 怎么做「先用完整路径…跑 `--version`」「最后跑一遍 `--version`
-// 给他看，以后的事去问 `mingos --help`」; 弃了的「先跑 `command -v` 找 mingos（恰在不在 PATH 上时失灵）」
-// (review r2 H2).
-// Oracle: the intent. A skill that has the AI run mingos by its bare name,
-// or look it up on PATH, fails on a machine whose PATH lacks the programs
-// directory — the case on_path=false is about. Controls: the full path
-// with options, quoted or not, and the name in running text pass; a bare
-// call in a block, in inline code, and each PATH lookup are reported.
+// 给他看，以后的事去问 `mingos --help`」「核不过要卸时先跑已装的 `mingos-install uninstall`」; 弃了的「先跑
+// `command -v` 找 mingos（恰在不在 PATH 上时失灵）」(review r2 H2, r3 H1).
+// Oracle: the intent. A skill that has the AI run mingos or the installer
+// by a bare name, or look it up on PATH, fails on a machine whose PATH
+// lacks the programs directory — the case on_path=false is about — and
+// for the installer everywhere. Controls: full paths, quoted or not, the
+// plugin's and the skill's names, the download directory and a release
+// file name in code, and the bare name in running text pass; a bare name
+// in code with any subcommand or none, quoted, as .exe, and a call or a
+// PATH lookup in running text are reported.
 func TestSkillRunsMingosOnlyByItsFullPath(t *testing.T) {
 	for _, ok := range []string{
-		"```sh\n\"$HOME/.local/bin/mingos\" --version\n```",
+		"```sh\n\"$HOME/.local/bin/mingos\" --version\n\"$HOME/.local/bin/mingos\" uninstall\n```",
 		"run `$HOME/.local/bin/mingos --help` for the rest",
 		"`%LOCALAPPDATA%\\Programs\\mingos\\mingos.exe --version`",
-		"查或装 mingos：装 mingos / mingos 装了没 / mingos 什么版本；mingos-install uninstall；luban@mingosx",
+		"`\"$HOME\\mingos-download\\mingos-install_windows_amd64.exe\" uninstall`",
+		"`luban@mingosx`, `luban:mingos`, `~/mingos-download`, `mingosx/mingos`",
+		"查或装 mingos：装 mingos / mingos 装了没 / mingos 什么版本；先跑已装的 mingos-install 卸掉",
 	} {
-		if bareCall.MatchString(ok) {
-			t.Errorf("the judge reports %q", ok)
+		if p := bareCallProblems(ok); len(p) != 0 {
+			t.Errorf("the judge reports %q: %q", ok, p)
 		}
 	}
 	for _, bad := range []string{
 		"```sh\nmingos --version\n```",
+		"~~~\nmingos uninstall\n~~~",
 		"以后的事去问 `mingos --help`",
 		"    mingos -h",
+		"`\"mingos\" --version`",
+		"`mingos.exe --version`",
+		"`mingos-install uninstall`",
+		"then mingos uninstall it",
 		"`command -v mingos`",
 		"which mingos",
 		"Get-Command mingos",
 		"where.exe mingos",
 	} {
-		if !bareCall.MatchString(bad) {
+		if p := bareCallProblems(bad); len(p) == 0 {
 			t.Errorf("the judge accepts %q", bad)
 		}
 	}
-	skill := string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))
-	for _, m := range bareCall.FindAllString(skill, -1) {
-		t.Errorf("SKILL.md calls mingos by its bare name: %q", strings.TrimSpace(m))
+	for _, p := range bareCallProblems(string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))) {
+		t.Errorf("SKILL.md: %s", p)
 	}
 }
 
@@ -1476,11 +1562,14 @@ func TestSkillRunsMingosOnlyByItsFullPath(t *testing.T) {
 // and the raw README address of the repository, and no address of the
 // README on a branch. Controls: the main-branch spellings are reported.
 func TestSkillReadsTheReadmeOfTheLatestReleasesTag(t *testing.T) {
-	branchReadme := regexp.MustCompile(`raw\.githubusercontent\.com/mingosx/mingos/(main|master|HEAD|refs/heads/)|github\.com/mingosx/mingos/blob/(main|master|HEAD)/`)
+	// A branch's README, or one release's written out (review r3 L1): the
+	// skill outlives the release it was written at.
+	branchReadme := regexp.MustCompile(`raw\.githubusercontent\.com/mingosx/mingos/(main|master|HEAD|refs/heads/|v[0-9]+\.[0-9]+\.[0-9]+/)|github\.com/mingosx/mingos/blob/(main|master|HEAD|v[0-9])`)
 	for _, bad := range []string{
 		"https://raw.githubusercontent.com/mingosx/mingos/main/README.md",
 		"https://raw.githubusercontent.com/mingosx/mingos/HEAD/README.md",
 		"https://github.com/mingosx/mingos/blob/main/README.md",
+		"https://raw.githubusercontent.com/mingosx/mingos/v0.1.0/README.md",
 	} {
 		if !branchReadme.MatchString(bad) {
 			t.Errorf("the judge accepts %q", bad)

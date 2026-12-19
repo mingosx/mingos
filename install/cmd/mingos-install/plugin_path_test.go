@@ -31,7 +31,7 @@ const ppSkill = "plugins/luban/skills/mingos/SKILL.md"
 
 // ppRootPaths are the paths to a root program a text gives: each maximal
 // run of path characters that is a rooted Unix path ending in /mingos, or
-// a Windows path ending in \mingos.exe — not a longer name (mingos-download,
+// a Windows path ending in \mingos.exe or /mingos.exe — not a longer name (mingos-download,
 // mingos-install_…), not the repository (mingosx/mingos), not an address.
 // Punctuation ending a sentence is cut first.
 func ppRootPaths(text string) []string {
@@ -50,7 +50,7 @@ func ppRootPaths(text string) []string {
 		// and a Windows directory (…\Programs\mingos) are not the root
 		// (review r2 L1).
 		unix := !strings.Contains(tok, "\\") && strings.HasSuffix(tok, "/mingos") && strings.ContainsAny(tok[:1], "/~$")
-		windows := strings.HasSuffix(tok, "\\mingos.exe")
+		windows := strings.HasSuffix(tok, "\\mingos.exe") || strings.HasSuffix(tok, "/mingos.exe")
 		if unix || windows {
 			out = append(out, tok)
 		}
