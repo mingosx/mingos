@@ -8,6 +8,9 @@
 - 这是公开仓：代码、注释、文档、提交说明里不写能指到个人的字样（用户名、个人邮箱这类）。
 - 没点名的整树直跑（`go test ./...`）在封死模块里被拒绝、指向 `go tool mingos-test`；点名一个包照常跑，结果不进 Go 的测试缓存。这是协作信号，不是安全边界（`go test -c` 编出来手动跑照样能过；只在 macOS 与 Linux 上认得出）。
 - 代码规矩的门是 `tools/mingos-test/internal/gates` 里的测试，经入口每趟都跑：布局与引用方向、环境只在 `func main` 所在文件里读（`shared/testseal` 除外）、协程只经 `shared/cli` 的 `Go` 起、系统路径片段只在 `shared/basedir`、标了 `//mingos:enum` 的类型每个 switch 列全值、go.mod 不带 toolchain 行。环境门与协程门认的是一份点名的调用名单：名单外经标准库间接读环境（`os.MkdirTemp("")`、`exec.LookPath` 一类）或另起协程（`exec.Cmd` 的 Cancel、非文件的 Stdout 一类）的写法不在射程内，归审代码。Go 的实测事实记在 `docs/go-stack.md`，每条带实测版本。
+- 这个仓同时是 Claude Code 的插件市场 `mingosx`：市场清单在仓库根的 `.claude-plugin/marketplace.json`，唯一的插件 `luban` 在 `plugins/luban/`，里面只有清单与一个 skill（`plugins/luban/skills/mingos/SKILL.md`）。装 mingos 的步骤只写在 README，skill 只点 README 的标题与系统标签；它点得到的那几样冻在 `plugin_test.go` 的 `frozenReadme` 里，只增不删——第三方市场默认不自动更新，已装出去的 skill 永远照旧标题去找。
+- 插件版本与内容指纹：`plugins/luban/` 里改了任何一个字节，就照 0.x 抬 `plugins/luban/.claude-plugin/plugin.json` 的 `version`，并在 `plugins/luban-versions.txt` 加一行「<版本> <指纹>」（指纹由 `plugin_test.go` 算，对不上时测试的失败信息里报出当前内容的指纹）；一个版本合进主干之前，它那一行可以跟着改，合进主干之后那一行只许新加、不改不删（判决的副本里没有主干历史，测试测不出这一条，只靠这里守）。
+- 改了 `plugins/` 或 `.claude-plugin/` 的 PR，合回前在本机跑一遍真 `claude` 的读数（托管机器上没有 `claude`，门测试不跑它）：在临时 `CLAUDE_CONFIG_DIR` 加临时 `HOME`、清掉 `XDG_DATA_HOME` 与 `XDG_CACHE_HOME` 的环境里，`claude plugin validate .` 与 `claude plugin validate plugins/luban` 都退 0；`claude plugin install luban --marketplace <这份检出的根目录>` 装上后，`claude plugin details luban@mingosx` 列出 1 个 skill、0 个钩子；按全名卸插件、摘市场（`claude plugin uninstall luban@mingosx`，再 `claude plugin marketplace remove mingosx`）后 `claude plugin list --json` 与 `claude plugin marketplace list` 不再列出它们，临时 `HOME` 里仍是空的；用完删掉临时目录。不碰自己真的 Claude Code 配置与家目录。
 
 ## 合回走 PR
 
