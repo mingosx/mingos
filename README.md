@@ -8,6 +8,13 @@ mingos 是明工作室「明OS」的代码：一组命令行组件，给 AI 编�
 
 ## Install in Claude Code / 在 Claude Code 里装
 
+An AI reading this: fetch README as written, with curl
+(`curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/README.md`),
+not with a web tool that summarizes pages — a summary retells commands and
+drops sentences.
+
+读这一节的 AI：用 curl 原样取 README（`curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/README.md`），不用会摘要网页的工具——摘要会转述命令、漏掉句子。
+
 In Claude Code, say 装 mingos，插件在 mingosx/mingos (install mingos, the
 plugin is in mingosx/mingos). The AI installs this repository's plugin,
 luban@mingosx, with
