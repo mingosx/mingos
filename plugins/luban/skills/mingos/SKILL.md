@@ -12,7 +12,7 @@ mingos 是一个命令行程序。这份说明只管两件事：查它装了没�
 - 一律用完整路径调它，不用裸名，也不先在 PATH 上找（PATH 上没有那个目录，或先找到别的同名程序时，都会答错）：
   - macOS、Linux 上是 `$HOME/.local/bin/mingos`；
   - Windows 上是 `%LOCALAPPDATA%\Programs\mingos\mingos.exe`，PowerShell 里写 `$env:LOCALAPPDATA\Programs\mingos\mingos.exe`。
-- Windows 上，这里每条命令都是 PowerShell。不论手上的 shell 是 PowerShell 还是 Git Bash，都同样起：先把命令存成 `$env:TEMP` 下的一个 .ps1 文件（不放进下载目录；只写 ASCII，路径用上面那种 `$env:`、`$HOME` 的写法，不抄展开后的原文），再用 `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<那个 .ps1 的完整路径>"` 起它。桌面版 Windows 默认不许跑脚本；发版冒烟就是这样跑 README 的 Windows 段的。这样起的脚本正常跑完总是退 0，里面原生命令自己退几传不出来；只有脚本 `throw`（README 的两段失败时就是这样，退 1）或 `exit` 时才不是 0。所以下面要看原生命令结局的地方，脚本都把它打印出来，看输出，不看起脚本的退出码。
+- Windows 上，这里每条命令都是 PowerShell。不论手上的 shell 是 PowerShell 还是 Git Bash，都同样起：先把命令存成 `$env:TEMP` 下的一个 .ps1 文件（不放进下载目录；只写 ASCII，路径用上面那种 `$env:`、`$HOME` 的写法，不抄展开后的原文），再用 `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<那个 .ps1 的完整路径>"` 起它。桌面版 Windows 默认不许跑脚本；发版冒烟就是这样跑 README 的 Windows 段的。这样起的脚本正常跑完总是退 0，里面原生命令自己退几传不出来；只有脚本 `throw`（README 的两段失败时就是这样）、碰上带 `-ErrorAction Stop` 的错误（这两种退 1）或 `exit` 时才不是 0。所以下面要看原生命令结局的地方，脚本都把它打印出来，看输出，不看起脚本的退出码。
 - Windows 上取网页用 `curl.exe`，不写裸的 curl：PowerShell 里的 curl 是 Invoke-WebRequest 的别名。
 - 某条命令被钩子或权限规则拦下：停下，把拦下的原文告诉他，不换写法绕过去。
 - 不确定的不猜：照下面的路走不通时停下，把看到的原样告诉他、问他。
@@ -112,7 +112,7 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
 
 5. 马上核来源证明，照 README 的「核对文件从哪来」（Check where the files come from）那一节：跑那一节里本系统的代码块（macOS、Linux 用 sh 那段，Windows 用 powershell 那段，存成 .ps1 起），原样、整段。读输出，分三种：
 
-   - 每个文件都核过（Windows 上那段跑完、没有 throw；macOS、Linux 上每个文件都报核过、命令退 0）：核过了。删掉标记——macOS、Linux 上 `rm ~/mingos-download/attestation-not-checked`，Windows 上 `Remove-Item -LiteralPath "$HOME\mingos-download\attestation-not-checked"`（存成 .ps1 起）——往下走第 7 步。
+   - 每个文件都核过（Windows 上那段跑完、没有 throw；macOS、Linux 上每个文件都报核过、命令退 0）：核过了。删掉标记——macOS、Linux 上 `rm ~/mingos-download/attestation-not-checked`，Windows 上 `Remove-Item -LiteralPath "$HOME\mingos-download\attestation-not-checked" -ErrorAction Stop`（存成 .ps1 起）。这一趟是第一步里补核的，到此为止（启动配置那件事装的那一趟已经问过）；是刚装的这一趟，往下走第 7 步。
    - 核不过：gh 从 GitHub 拿到了关于某个文件的回答，说它对不上——没有与它的指纹相符的来源证明，或证明出自别的仓库、别的工作流。照第 6 步当场卸掉。
    - 核不了：gh 没拿到关于文件的回答——连不上 GitHub、HTTP 报错、被限流、登录失效、找不到命令或子命令这一类。判不清是哪一种的，也算核不了。不卸；停下跟他说清楚：mingos 已经装上了、指纹核过了，来源证明这一步没核成、原文是什么。问他：就这样装着（标记留着，报结果时写明「来源证明没核」），过会儿再核（第一步看得到标记，到时重走这一条），还是卸掉（照第 6 步）。
 
@@ -136,21 +136,30 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
 
    Windows 上不提议改 PATH：只告诉他根在哪、AI 一直用完整路径调它（安装程序输出里的 path_hint 说的就是这件事）。
 
-   macOS、Linux 上，问他要不要把 `$HOME/.local/bin` 加进 shell 的启动配置——加了他在终端里能直接敲命令名；AI 照旧用完整路径。他说要才加，说不要就不动。加在哪个文件，看 `$SHELL`，选一个他的终端本来就会读、新建了也不会挡掉别的文件的：
+   macOS、Linux 上，问他要不要把 `$HOME/.local/bin` 加进 shell 的启动配置——加了他在终端里能直接敲命令名；AI 照旧用完整路径。他说要才加，说不要就不动。
 
-   - zsh：`<目录>/.zshrc`，`<目录>` 是 `zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}"'` 打出来的那个（设了 ZDOTDIR 的，zsh 读的是那里的 .zshrc）；
-   - bash，Linux 上：`~/.bashrc`；
-   - bash，macOS 上（终端开的是登录 shell，只读 `~/.bash_profile`、`~/.bash_login`、`~/.profile` 里第一个存在的那个）：就加在那第一个存在的文件里；三个都不在，才新建 `~/.bash_profile`；
-   - 别的 shell 不猜：把要加的那一行给他看，问他加在哪。
+   启动配置文件，加和撤都照这一份认。先跑 `zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}"'`，打出来的是 zsh 读 .zshrc 的目录（设了 ZDOTDIR 的就不是家目录；zsh 读 `~/.zshenv`，所以设在那里的也问得出；没装 zsh 的跳过），下面记作 `<zsh 目录>`。
 
-   选定的文件是快捷方式的，`ls -l` 看它指向哪，下面的 `f` 用它指向的那个文件。加的那一行带标记注释，标记里写着撤这一行要用的事实（文件原本不在、末尾原本没有换行），之后的会话照它就能逐字节撤回；写前先查，已经有了就跳过。新内容整份写进旁边的临时文件、写成了才换上去，换上之前原文件一个字节不动：
+   - 加：看 `$SHELL`，选一个他的终端本来就会读、新建了也不会挡掉别的文件的：
+     - zsh：`<zsh 目录>/.zshrc`；
+     - bash，Linux 上：`~/.bashrc`；
+     - bash，macOS 上（终端开的是登录 shell，只读 `~/.bash_profile`、`~/.bash_login`、`~/.profile` 里第一个存在的那个）：就加在那第一个存在的文件里；三个都不在，才新建 `~/.bash_profile`；
+     - 别的 shell 不猜：把要加的那一行给他看，问他加在哪。
+   - 撤（他以后要删掉这一行，或要卸掉 mingos 时；多半在之后的会话里）：在 `<zsh 目录>/.zshrc`、`~/.bashrc`、`~/.bash_profile`、`~/.bash_login`、`~/.profile` 里找标记，`grep -lF '# added by luban@mingosx'` 列出来的每一个都撤。
+
+   下面两段的 `f=` 那一行换成选定的文件。文件是快捷方式的，两段开头那一行会顺着链一跳一跳走到最后那个真文件（相对的链按它所在的目录接），在真文件上改，链原样留着；链绕成圈的，不动，告诉他。新内容整份写进真文件旁边的临时文件、写成了才换上去，换上之前原文件一个字节不动。成没成看最后打出的那一行，不看退出码；没成的，原文件没动，删掉留下的 `.luban-tmp`，把报错告诉他。
+
+   加的那一行带标记注释，标记里写着撤这一行要用的事实（文件原本不在、末尾原本没有换行），之后的会话照它就能逐字节撤回；写前先查，已经有了就跳过：
 
    ```sh
    f=~/.zshrc
+   n=0; while [ -L "$f" ] && [ "$n" -lt 40 ]; do r=$(readlink "$f"); case "$r" in /*) f=$r ;; *) f=$(dirname "$f")/$r ;; esac; n=$((n + 1)); done
    m='# added by luban@mingosx'
    t="$f.luban-tmp"
    l='export PATH="$HOME/.local/bin:$PATH" '"$m"
-   if grep -qF "$m" "$f" 2>/dev/null; then
+   if [ -L "$f" ]; then
+     echo "cannot follow the links of $f"
+   elif grep -qF "$m" "$f" 2>/dev/null; then
      echo "already in $f"
    elif [ ! -e "$f" ]; then
      printf '%s\n' "$l (file created)" > "$t" && mv "$t" "$f"
@@ -159,17 +168,21 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
    else
      cp -p "$f" "$t" && { cat "$f" && printf '%s\n' "$l"; } > "$t" && mv "$t" "$f"
    fi
+   if grep -qF "$m" "$f" 2>/dev/null; then echo "in $f"; else echo "NOT added to $f"; fi
    ```
 
-   （`f=` 那一行换成选定的文件。）中途报错的：原文件没动，删掉留下的 `.luban-tmp`，把报错告诉他。加上的那一行从下一个新开的终端起生效。
+   最后一行是 `in <文件>` 就是加上了（`NOT added to` 就是没加上），从下一个新开的终端起生效。
 
-   撤这一行（他以后要删掉它，或要卸掉 mingos 时；之后的会话在 `${ZDOTDIR:-$HOME}/.zshrc`、`~/.bashrc`、`~/.bash_profile`、`~/.bash_login`、`~/.profile` 里找这个标记，用 `grep -lF '# added by luban@mingosx'`）：同样先找到它指向的真文件，再跑：
+   撤：
 
    ```sh
    f=~/.zshrc
+   n=0; while [ -L "$f" ] && [ "$n" -lt 40 ]; do r=$(readlink "$f"); case "$r" in /*) f=$r ;; *) f=$(dirname "$f")/$r ;; esac; n=$((n + 1)); done
    m='# added by luban@mingosx'
    t="$f.luban-tmp"
-   if mark=$(grep -F "$m" "$f"); then
+   if [ -L "$f" ]; then
+     echo "cannot follow the links of $f"
+   elif mark=$(grep -F "$m" "$f"); then
      if [ "$(tail -n 1 "$f")" = "$mark" ]; then
        case "$mark" in *'(newline added before)') cut=2 ;; *) cut=1 ;; esac
        keep=$(( $(wc -c < "$f") - ${#mark} - cut ))
@@ -179,8 +192,9 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
      fi
      case "$mark" in *'(file created)') [ -s "$f" ] || rm "$f" ;; esac
    fi
+   if grep -qF "$m" "$f" 2>/dev/null; then echo "NOT removed: still in $f"; else echo "not in $f any more"; fi
    ```
 
-   这一行还是文件最后一行的，文件逐字节回到加之前的样子（原本不在的，连文件一起删掉）。它后面又有人加了别的行的，只删掉这一行；标记里写着 newline added before 的，那时补的那个换行留在原处，告诉他。
+   最后一行是 `not in <文件> any more` 就是撤掉了（`NOT removed` 就是没撤掉）。这一行还是文件最后一行的，文件逐字节回到加之前的样子（原本不在的，连文件一起删掉）；它后面又有人加了别的行的，只删掉这一行，标记里写着 newline added before 的，那时补的那个换行留在原处，告诉他。
 
 8. 最后用同一条完整路径再跑一次 `--version`（第一步那条），把输出给他看。报结果时说清：version 与 commit；根装到了哪，下载目录 `~/mingos-download` 留着（Windows 上卸载要用它里面那份安装程序）；来源证明核过了，还是「来源证明没核」；启动配置加了没有、加在哪个文件。往后的事去问同一条完整路径加 `--help`。
