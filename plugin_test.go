@@ -627,7 +627,7 @@ func skillCopyProblems(skill, readme string) []string {
 // --check) are reported.
 func TestSkillCopiesNoInstallOrCheckStepFromReadme(t *testing.T) {
 	readme := string(readRepoFile(t, "README.md"))
-	good := "---\nname: mingos\ndescription: d\n---\n\nFind the latest tag and fetch its README:\n\n```sh\ncurl -fsSI https://github.com/mingosx/mingos/releases/latest | grep -i '^location:'\ncurl -fsSL \"https://raw.githubusercontent.com/mingosx/mingos/$tag/README.md\"\n```\n\nRun, as written, the block after your system's label in \"Install without the plugin\"; 核法那段里的 gh attestation verify 失败时卸掉：先跑已装的 mingos-install uninstall，再 `cd ~/mingos-download` 之外删掉 `~/mingos-download`。\n\n```sh\n\"$HOME/.local/bin/mingos\" --version\n```\n"
+	good := "---\nname: mingos\ndescription: d\n---\n\nFind the latest tag and fetch its README:\n\n```sh\ncurl -fsSI https://github.com/mingosx/mingos/releases/latest | grep -i '^location:'\ncurl -fsSL \"https://raw.githubusercontent.com/mingosx/mingos/$tag/README.md\"\n```\n\nRun, as written, the block after your system's label in \"Install without the plugin\"; 核法那段里的 gh attestation verify 失败时卸掉：先用根的完整路径 uninstall，再 `cd ~/mingos-download` 之外删掉 `~/mingos-download`。\n\n```sh\n\"$HOME/.local/bin/mingos\" --version\n```\n"
 	if p := skillCopyProblems(good, readme); len(p) != 0 {
 		t.Fatalf("the judge refuses a skill that fetches README and points at it: %q", p)
 	}
@@ -1603,24 +1603,30 @@ func TestSkillReadsTheReadmeOfTheLatestReleasesTag(t *testing.T) {
 }
 
 // Intent 怎么做「核不过要卸时先跑已装的 `mingos-install uninstall`、再删 `~/mingos-download`」; 测什么「核来源证明照
-// README 现在的顺序」:「核法那一段失败 → AI 卸掉刚装的并告诉他」(review r4 M1).
+// README 现在的顺序」:「核法那一段失败 → AI 卸掉刚装的并告诉他」(review r4 M1, r5 M1).
 // Oracle: where the programs are. The installed installer's place moves
 // with XDG_DATA_HOME, so a skill does not spell it out: on macOS and Linux
-// the root uninstalls (it hands uninstall to the installer; the release
-// smoke does the same), at its full path, judged by the path tests; on
-// Windows the root cannot delete a running program (AGENTS.md), so the
-// installer of the download directory does — the directory README's
-// Windows block makes, the file name the release format gives. Judged:
-// every line of the skill that uninstalls with an installer names that
-// one, character for character, and no line names the installed
-// installer's directory. Controls: the root's uninstall and the right
-// Windows line pass; another download directory, another file name, and
-// the installed installer's path are reported.
+// the root, at its full path, uninstalls — it hands uninstall to the
+// installed installer (the root's own tests and the release smoke uninstall
+// that way); on Windows the root cannot delete a running program
+// (AGENTS.md), so the installer of the download directory does — the
+// directory README's Windows block makes, the file name the release format
+// gives. This judge was reported twice (r4 M1, r5 M1): it is held in the
+// plainest form — the two lines, each written one way, both there, and
+// nothing else uninstalls: no root's uninstall on Windows, no installed
+// installer's place; and the download directory, which is removed after,
+// named. Controls: the right text passes; each line missing, the Windows
+// root's uninstall, another download directory, another file name and the
+// installed installer's place are reported.
 func TestSkillUninstallsWithProgramsThatAreThere(t *testing.T) {
 	readme := string(readRepoFile(t, "README.md"))
 	dir := regexp.MustCompile(`"(\$HOME\\[A-Za-z0-9_.-]+)"`).FindStringSubmatch(readme)
 	if dir == nil {
 		t.Fatalf(`README's Windows block makes no "$HOME\…" download directory; the reading of it is broken`)
+	}
+	unixRoot := regexp.MustCompile("`~/([^`\\s]+/mingos)`").FindStringSubmatch(readme)
+	if unixRoot == nil {
+		t.Fatalf("README gives no `~/…/mingos` place for the root; the reading of it is broken")
 	}
 	var winInstaller string
 	for _, pl := range format.Platforms {
@@ -1631,27 +1637,43 @@ func TestSkillUninstallsWithProgramsThatAreThere(t *testing.T) {
 	if winInstaller == "" {
 		t.Fatal("the release format has no Windows platform")
 	}
+	unixLine := `"$HOME/` + unixRoot[1] + `" uninstall`
+	winLine := `& "` + winInstaller + `" uninstall`
 	judge := func(skill string) []string {
 		var p []string
+		for _, want := range []string{unixLine, winLine, "~/mingos-download"} {
+			if !strings.Contains(skill, want) {
+				p = append(p, fmt.Sprintf("does not hold %s", want))
+			}
+		}
 		for _, l := range strings.Split(skill, "\n") {
 			if regexp.MustCompile(`(?i)programs[/\\]mingos-install`).MatchString(l) {
 				p = append(p, fmt.Sprintf("names the installed installer's place, which moves with XDG_DATA_HOME: %q", strings.TrimSpace(l)))
 			}
-			if regexp.MustCompile(`\buninstall\b`).MatchString(l) && strings.Contains(l, "mingos-install") && !strings.Contains(l, winInstaller) {
-				p = append(p, fmt.Sprintf("uninstalls with an installer other than %s: %q", winInstaller, strings.TrimSpace(l)))
+			if !regexp.MustCompile(`\buninstall\b`).MatchString(l) {
+				continue
+			}
+			if strings.Contains(l, "mingos-install") && !strings.Contains(l, winLine) {
+				p = append(p, fmt.Sprintf("uninstalls with an installer other than %s: %q", winLine, strings.TrimSpace(l)))
+			}
+			if regexp.MustCompile(`mingos\.exe["']?\s+uninstall`).MatchString(l) {
+				p = append(p, fmt.Sprintf("uninstalls through the root on Windows, which cannot delete a running program: %q", strings.TrimSpace(l)))
 			}
 		}
 		return p
 	}
-	good := "Then `\"$HOME/.local/bin/mingos\" uninstall`; on Windows `& \"" + winInstaller + "\" uninstall`; then remove ~/mingos-download.\n"
+	good := "Then `" + unixLine + "`; on Windows `" + winLine + "`; then remove ~/mingos-download.\n"
 	if p := judge(good); len(p) != 0 {
-		t.Fatalf("the judge refuses the root's uninstall and the download directory's installer: %q", p)
+		t.Fatalf("the judge refuses the two uninstall lines: %q", p)
 	}
 	for _, bad := range []string{
-		"`& \"" + strings.Replace(winInstaller, "mingos-download", "Downloads", 1) + "\" uninstall`",
-		"`& \"" + strings.Replace(winInstaller, "windows_amd64", "windows_arm64", 1) + "\" uninstall`",
-		"`\"$HOME/.local/share/mingos/programs/mingos-install\" uninstall`",
-		"`& \"$env:LOCALAPPDATA\\mingos\\programs\\mingos-install.exe\" uninstall`",
+		"Then `" + unixLine + "`; then remove ~/mingos-download.\n",
+		"On Windows `" + winLine + "`; then remove ~/mingos-download.\n",
+		"Then `" + unixLine + "`; on Windows `" + winLine + "`.\n",
+		good + "Or `& \"$env:LOCALAPPDATA\\Programs\\mingos\\mingos.exe\" uninstall`.\n",
+		good + "Or `& \"" + strings.Replace(winInstaller, "mingos-download", "Downloads", 1) + "\" uninstall`.\n",
+		good + "Or `& \"" + strings.Replace(winInstaller, "windows_amd64", "windows_arm64", 1) + "\" uninstall`.\n",
+		good + "Or `\"$HOME/.local/share/mingos/programs/mingos-install\" uninstall`.\n",
 	} {
 		if p := judge(bad); len(p) == 0 {
 			t.Errorf("the judge accepts %q", bad)
