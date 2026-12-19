@@ -721,7 +721,7 @@ var (
 	quotedSpans = regexp.MustCompile("`([^`\n]+)`|\"([^\"\n]+)\"|“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』")
 	// labelShaped is a system label as README writes them: a system's name
 	// and something in brackets after it.
-	labelShaped = regexp.MustCompile(`(?i)(macOS|Linux|Windows) \([^)\n]{1,40}\)`)
+	labelShaped = regexp.MustCompile(`(?i)(macOS|Linux|Windows) ?[(（][^)）\n]{1,40}[)）]`)
 )
 
 // frozenHas says whether item, a README heading line or label, is frozen.
@@ -914,6 +914,7 @@ func TestSkillNamesOnlyFrozenReadmeHeadingsAndLabels(t *testing.T) {
 		"README's \"Running the tests\"":       good + "See \"Running the tests\".\n",
 		"a misspelt label":                     good + "On Linux, the block after `Linux (x86_64)`.\n",
 		"a label in another case":              good + "On `linux (arm64)` run it.\n",
+		"a label in full-width brackets":       good + "On `Linux（x86-64）` run it.\n",
 		"Linux (amd64)":                        good + "On `Linux (amd64)` run it.\n",
 		"Linux (x64)":                          good + "On Linux (x64) run it.\n",
 		"a remark in a label's shape":          good + "On Windows (PowerShell) run it.\n",
@@ -1527,7 +1528,7 @@ func TestSkillRunsMingosOnlyByItsFullPath(t *testing.T) {
 		"`%LOCALAPPDATA%\\Programs\\mingos\\mingos.exe --version`",
 		"`\"$HOME\\mingos-download\\mingos-install_windows_amd64.exe\" uninstall`",
 		"`luban@mingosx`, `luban:mingos`, `~/mingos-download`, `mingosx/mingos`",
-		"查或装 mingos：装 mingos / mingos 装了没 / mingos 什么版本；先跑已装的 mingos-install 卸掉",
+		"查或装 mingos：装 mingos / mingos 装了没 / mingos 什么版本",
 	} {
 		if p := bareCallProblems(ok); len(p) != 0 {
 			t.Errorf("the judge reports %q: %q", ok, p)
@@ -1559,17 +1560,21 @@ func TestSkillRunsMingosOnlyByItsFullPath(t *testing.T) {
 // Intent 怎么做「先跟 `releases/latest` 的跳转拿到最新发布的标签，用 `curl` 取那个标签上的 raw README」; 弃了的
 // 「引主干上的 README（可能领先于还没发的版本，冒烟证过能装上那一版的是发版那个提交上的那份）」(review r2 拿不准 3).
 // Oracle: the intent. Judged: the skill names the latest-release address
-// and the raw README address of the repository, and no address of the
-// README on a branch. Controls: the main-branch spellings are reported.
+// and the raw README address of the repository on a line that fetches it
+// with curl (怎么做「用 `curl` 取…（不用网页摘要工具，它会转述命令）」), and no address of the
+// README on a branch, a written-out tag or a commit. Controls: those
+// spellings are reported; the tag in a variable is not.
 func TestSkillReadsTheReadmeOfTheLatestReleasesTag(t *testing.T) {
 	// A branch's README, or one release's written out (review r3 L1): the
 	// skill outlives the release it was written at.
-	branchReadme := regexp.MustCompile(`raw\.githubusercontent\.com/mingosx/mingos/(main|master|HEAD|refs/heads/|v[0-9]+\.[0-9]+\.[0-9]+/)|github\.com/mingosx/mingos/blob/(main|master|HEAD|v[0-9])`)
+	branchReadme := regexp.MustCompile(`raw\.githubusercontent\.com/mingosx/mingos/(main/|master/|HEAD/|refs/|v[0-9]+\.[0-9]+\.[0-9]+/|[0-9a-f]{7,40}/)|github\.com/mingosx/mingos/blob/`)
 	for _, bad := range []string{
 		"https://raw.githubusercontent.com/mingosx/mingos/main/README.md",
 		"https://raw.githubusercontent.com/mingosx/mingos/HEAD/README.md",
 		"https://github.com/mingosx/mingos/blob/main/README.md",
 		"https://raw.githubusercontent.com/mingosx/mingos/v0.1.0/README.md",
+		"https://raw.githubusercontent.com/mingosx/mingos/refs/tags/v0.1.0/README.md",
+		"https://raw.githubusercontent.com/mingosx/mingos/fa7a71e0123456789abcdef0123456789abcdef0/README.md",
 	} {
 		if !branchReadme.MatchString(bad) {
 			t.Errorf("the judge accepts %q", bad)
@@ -1584,7 +1589,75 @@ func TestSkillReadsTheReadmeOfTheLatestReleasesTag(t *testing.T) {
 			t.Errorf("SKILL.md does not name %s", want)
 		}
 	}
+	// Fetched with curl, as written (review r4 M2): a web summary tool
+	// retells commands. Judged: a line of the skill holds both curl and
+	// the raw README address.
+	if !slices.ContainsFunc(strings.Split(skill, "\n"), func(l string) bool {
+		return strings.Contains(l, "curl ") && strings.Contains(l, "raw.githubusercontent.com/mingosx/mingos/")
+	}) {
+		t.Errorf("SKILL.md has no line fetching the raw README with curl")
+	}
 	if m := branchReadme.FindString(skill); m != "" {
 		t.Errorf("SKILL.md names the README of a branch: %q", m)
+	}
+}
+
+// Intent 怎么做「核不过要卸时先跑已装的 `mingos-install uninstall`、再删 `~/mingos-download`」; 测什么「核来源证明照
+// README 现在的顺序」:「核法那一段失败 → AI 卸掉刚装的并告诉他」(review r4 M1).
+// Oracle: where the programs are. The installed installer's place moves
+// with XDG_DATA_HOME, so a skill does not spell it out: on macOS and Linux
+// the root uninstalls (it hands uninstall to the installer; the release
+// smoke does the same), at its full path, judged by the path tests; on
+// Windows the root cannot delete a running program (AGENTS.md), so the
+// installer of the download directory does — the directory README's
+// Windows block makes, the file name the release format gives. Judged:
+// every line of the skill that uninstalls with an installer names that
+// one, character for character, and no line names the installed
+// installer's directory. Controls: the root's uninstall and the right
+// Windows line pass; another download directory, another file name, and
+// the installed installer's path are reported.
+func TestSkillUninstallsWithProgramsThatAreThere(t *testing.T) {
+	readme := string(readRepoFile(t, "README.md"))
+	dir := regexp.MustCompile(`"(\$HOME\\[A-Za-z0-9_.-]+)"`).FindStringSubmatch(readme)
+	if dir == nil {
+		t.Fatalf(`README's Windows block makes no "$HOME\…" download directory; the reading of it is broken`)
+	}
+	var winInstaller string
+	for _, pl := range format.Platforms {
+		if pl.GOOS == "windows" {
+			winInstaller = dir[1] + `\` + format.FileName(format.InstallerName, pl.GOOS, pl.GOARCH)
+		}
+	}
+	if winInstaller == "" {
+		t.Fatal("the release format has no Windows platform")
+	}
+	judge := func(skill string) []string {
+		var p []string
+		for _, l := range strings.Split(skill, "\n") {
+			if regexp.MustCompile(`(?i)programs[/\\]mingos-install`).MatchString(l) {
+				p = append(p, fmt.Sprintf("names the installed installer's place, which moves with XDG_DATA_HOME: %q", strings.TrimSpace(l)))
+			}
+			if regexp.MustCompile(`\buninstall\b`).MatchString(l) && strings.Contains(l, "mingos-install") && !strings.Contains(l, winInstaller) {
+				p = append(p, fmt.Sprintf("uninstalls with an installer other than %s: %q", winInstaller, strings.TrimSpace(l)))
+			}
+		}
+		return p
+	}
+	good := "Then `\"$HOME/.local/bin/mingos\" uninstall`; on Windows `& \"" + winInstaller + "\" uninstall`; then remove ~/mingos-download.\n"
+	if p := judge(good); len(p) != 0 {
+		t.Fatalf("the judge refuses the root's uninstall and the download directory's installer: %q", p)
+	}
+	for _, bad := range []string{
+		"`& \"" + strings.Replace(winInstaller, "mingos-download", "Downloads", 1) + "\" uninstall`",
+		"`& \"" + strings.Replace(winInstaller, "windows_amd64", "windows_arm64", 1) + "\" uninstall`",
+		"`\"$HOME/.local/share/mingos/programs/mingos-install\" uninstall`",
+		"`& \"$env:LOCALAPPDATA\\mingos\\programs\\mingos-install.exe\" uninstall`",
+	} {
+		if p := judge(bad); len(p) == 0 {
+			t.Errorf("the judge accepts %q", bad)
+		}
+	}
+	for _, p := range judge(string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))) {
+		t.Errorf("SKILL.md %s", p)
 	}
 }
