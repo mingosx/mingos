@@ -30,8 +30,8 @@ func ppRepoFile(t *testing.T, rel string) string {
 const ppSkill = "plugins/luban/skills/mingos/SKILL.md"
 
 // ppRootPaths are the paths to a root program a text gives: each maximal
-// run of path characters that ends in a separator and mingos, or
-// mingos.exe on Windows — not a longer name (mingos-download,
+// run of path characters that is a rooted Unix path ending in /mingos, or
+// a Windows path ending in \mingos.exe — not a longer name (mingos-download,
 // mingos-install_…), not the repository (mingosx/mingos), not an address.
 // Punctuation ending a sentence is cut first.
 func ppRootPaths(text string) []string {
@@ -45,7 +45,13 @@ func ppRootPaths(text string) []string {
 		if strings.Contains(tok, "://") || strings.Contains(tok, "mingosx/") {
 			continue
 		}
-		if strings.HasSuffix(tok, "/mingos") || strings.HasSuffix(tok, "\\mingos") || strings.HasSuffix(tok, "\\mingos.exe") || strings.HasSuffix(tok, "/mingos.exe") {
+		// A Unix path to the root is rooted (/, ~, $) and ends in /mingos; a
+		// Windows one ends in \mingos.exe. A relative path (skills/mingos)
+		// and a Windows directory (…\Programs\mingos) are not the root
+		// (review r2 L1).
+		unix := !strings.Contains(tok, "\\") && strings.HasSuffix(tok, "/mingos") && strings.ContainsAny(tok[:1], "/~$")
+		windows := strings.HasSuffix(tok, "\\mingos.exe")
+		if unix || windows {
 			out = append(out, tok)
 		}
 	}

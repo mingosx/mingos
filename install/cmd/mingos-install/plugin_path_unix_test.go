@@ -43,7 +43,8 @@ func ppUnixPathProblems(text string, want ...string) []string {
 // the root the two give is judged, not only that the right one is there
 // (review r1 M1). Controls: a text with the right path and a wrong one
 // beside it is reported; the right one with a name that only starts with
-// mingos, the repository and the release address beside it passes.
+// mingos, the repository, the release address, a relative path and a
+// Windows directory ending in mingos beside it passes.
 func TestSkillAndReadmeGiveTheRootAtTheInstallersUnixPlace(t *testing.T) {
 	const home = "/sample-home"
 	pl, err := layout.Resolve(basedir.Env{Home: home})
@@ -56,7 +57,8 @@ func TestSkillAndReadmeGiveTheRootAtTheInstallersUnixPlace(t *testing.T) {
 	}
 	skillPath, readmePath := "$HOME/"+below, "~/"+below
 	ok1 := "Run `" + skillPath + " --version`; files in ~/mingos-download, the installer ./mingos-install_darwin_arm64, " +
-		"the repository github.com/mingosx/mingos, https://github.com/mingosx/mingos/releases/latest."
+		"the repository github.com/mingosx/mingos, https://github.com/mingosx/mingos/releases/latest, " +
+		"the skill in skills/mingos, on Windows the directory %LOCALAPPDATA%\\Programs\\mingos."
 	if p := ppUnixPathProblems(ok1, skillPath); len(p) != 0 {
 		t.Fatalf("the judge refuses a right text: %q", p)
 	}

@@ -10,6 +10,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,12 +38,18 @@ func TestSkillAndReadmeGiveTheRootAtTheInstallersWindowsPlace(t *testing.T) {
 		t.Fatalf("the root's place %q is not below LOCALAPPDATA %q", pl.Root, lad)
 	}
 	want := `%LOCALAPPDATA%\` + below
+	// PowerShell does not expand %LOCALAPPDATA%; its spelling of the same
+	// place, $env:LOCALAPPDATA\…, is the same path (review r2 拿不准 1).
+	ps := `$env:LOCALAPPDATA\` + below
 	ok1 := "Run `" + want + " --version`; the installer .\\mingos-install_windows_amd64.exe, mingos_windows_amd64.exe."
-	if p := ppWindowsPathProblems(ok1, want); len(p) != 0 {
+	if p := ppWindowsPathProblems(ok1, want, ps); len(p) != 0 {
 		t.Fatalf("the judge refuses a right text: %q", p)
 	}
-	for _, bad := range []string{ok1 + " Or `$env:LOCALAPPDATA\\Programs\\mingos\\mingos.exe`.", ok1 + " Or C:\\Programs\\mingos\\mingos.exe."} {
-		if p := ppWindowsPathProblems(bad, want); len(p) == 0 {
+	if p := ppWindowsPathProblems(ok1+" In PowerShell: `& \""+ps+"\" --version`.", want, ps); len(p) != 0 {
+		t.Errorf("the judge refuses PowerShell's spelling: %q", p)
+	}
+	for _, bad := range []string{ok1 + " Or `$env:USERPROFILE\\Programs\\mingos\\mingos.exe`.", ok1 + " Or C:\\Programs\\mingos\\mingos.exe."} {
+		if p := ppWindowsPathProblems(bad, want, ps); len(p) == 0 {
 			t.Errorf("the judge accepts %q", bad)
 		}
 	}
@@ -51,19 +58,19 @@ func TestSkillAndReadmeGiveTheRootAtTheInstallersWindowsPlace(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("%s does not give the root's full path %s", f, want)
 		}
-		for _, p := range ppWindowsPathProblems(text, want) {
+		for _, p := range ppWindowsPathProblems(text, want, ps) {
 			t.Errorf("%s %s", f, p)
 		}
 	}
 }
 
 // ppWindowsPathProblems judges a text: every Windows path to the root it
-// gives (ending in mingos.exe) is want.
-func ppWindowsPathProblems(text, want string) []string {
+// gives (ending in mingos.exe) is one of want.
+func ppWindowsPathProblems(text string, want ...string) []string {
 	var p []string
 	for _, got := range ppRootPaths(text) {
-		if strings.HasSuffix(got, ".exe") && got != want {
-			p = append(p, fmt.Sprintf("gives the root as %s, not %s", got, want))
+		if strings.HasSuffix(got, ".exe") && !slices.Contains(want, got) {
+			p = append(p, fmt.Sprintf("gives the root as %s, not %q", got, want))
 		}
 	}
 	return p
