@@ -1,6 +1,8 @@
 ---
 nodded: 2026-12-19T12:31+08:00
 nodded_by: 他回「点头」；同屏第 10 条（第 ③ 步两个会话开在哪个 Claude Code 目录）没答，留在「他拿不准的」照推荐（默认目录），第 ③ 步动手前再问一次
+branch: intent/2026-12-19-插件前门-ClaudeCode里装luban@mingosx-说一句装mingos由AI装好
+worktree: ~/.luban/worktrees/2026-12-19-插件前门-ClaudeCode里装luban@mingosx-说一句装mingos由AI装好
 ---
 
 # 插件前门：Claude Code 里装 luban@mingosx，说一句「装 mingos」，AI 替他把 mingos 装好
