@@ -113,8 +113,8 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
 5. 马上核来源证明，照 README 的「核对文件从哪来」（Check where the files come from）那一节：跑那一节里本系统的代码块（macOS、Linux 用 sh 那段，Windows 用 powershell 那段，存成 .ps1 起），原样、整段。读输出，分三种：
 
    - 每个文件都核过（Windows 上那段跑完、没有 throw；macOS、Linux 上每个文件都报核过、命令退 0）：核过了。删掉标记——macOS、Linux 上 `rm ~/mingos-download/attestation-not-checked`，Windows 上 `Remove-Item -LiteralPath "$HOME\mingos-download\attestation-not-checked" -ErrorAction Stop`（存成 .ps1 起）。这一趟是第一步里补核的，到此为止；是刚装的这一趟，往下走第 7 步。
-   - 核不过：gh 从 GitHub 拿到了关于某个文件的回答，说它对不上——没有与它的指纹相符的来源证明，或证明出自别的仓库、别的工作流。照第 6 步当场卸掉。
-   - 核不了：gh 没拿到关于文件的回答——连不上 GitHub、HTTP 报错、被限流、登录失效、找不到命令或子命令这一类。判不清是哪一种的，也算核不了。不卸；停下跟他说清楚：mingos 已经装上了、指纹核过了，来源证明这一步没核成、原文是什么。问他：就这样装着（标记留着，报结果时写明「来源证明没核」），过会儿再核（第一步看得到标记，到时重走这一条），还是卸掉（照第 6 步）。他说装着或过会儿再核的：刚装的这一趟往下走第 7 步，第一步里补核的到此为止。
+   - 核不过：gh 从 GitHub 拿到了关于某个文件的回答，说它对不上——没有与它的指纹相符的来源证明，或证明出自别的仓库、别的工作流。没有相符的来源证明时，gh 报的是查 `https://api.github.com/repos/mingosx/mingos/attestations/sha256:<指纹>` 回 `HTTP 404`：这是 GitHub 关于那个文件的回答，算核不过，不算核不了（macOS、Linux 与 Windows 那两段都一样）。按那串指纹认出是下载目录里哪个文件（它的 sha256 就是那串），照第 6 步当场卸掉，告诉他是哪个文件、原文是什么。
+   - 核不了：gh 没拿到关于文件的回答——连不上 GitHub、上面那种 404 以外的 HTTP 报错、被限流、没登录或登录失效（每个文件都报 `gh auth login` 那句）、找不到命令或子命令这一类。判不清是哪一种的，也算核不了。不卸；停下跟他说清楚：mingos 已经装上了、指纹核过了，来源证明这一步没核成、原文是什么。问他：就这样装着（标记留着，报结果时写明「来源证明没核」），过会儿再核（第一步看得到标记，到时重走这一条），还是卸掉（照第 6 步）。他说装着或过会儿再核的：刚装的这一趟往下走第 7 步，第一步里补核的到此为止。
 
 6. 卸掉：先卸，再删下载目录，然后告诉他为什么卸、gh 的原文是什么。macOS、Linux 上用根的完整路径卸（根把卸载转交给已装的安装程序）：
 

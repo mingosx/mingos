@@ -2,4 +2,4 @@
 # of the plugin directory's content>", as plugin_test.go computes it. A new
 # version gets a new line; a version's line changes only until that version
 # is merged into main (AGENTS.md).
-0.1.0 3d8bd6cfd43c1c79d2246501a8028e48a6e446e384ac973a28b86f53aaf3382f
+0.1.0 4e09b9bba148a6400f36a04281c25e4ceed054aad1dcd24d9c280da522fd5984
