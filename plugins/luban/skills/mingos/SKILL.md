@@ -13,7 +13,7 @@ mingos 是一个命令行程序。这份说明只管两件事：查它装了没�
   - macOS、Linux 上是 `$HOME/.local/bin/mingos`；
   - Windows 上是 `%LOCALAPPDATA%\Programs\mingos\mingos.exe`，PowerShell 里写 `$env:LOCALAPPDATA\Programs\mingos\mingos.exe`。
 - Windows 上，这里每条命令都是 PowerShell。不论手上的 shell 是 PowerShell 还是 Git Bash，都同样起：先把命令存成 `$env:TEMP` 下的一个 .ps1 文件（不放进下载目录；只写 ASCII，路径用上面那种 `$env:`、`$HOME` 的写法，不抄展开后的原文），再用 `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<那个 .ps1 的完整路径>"` 起它。桌面版 Windows 默认不许跑脚本；发版冒烟就是这样跑 README 的 Windows 段的。这样起的脚本正常跑完总是退 0，里面原生命令自己退几传不出来；只有脚本 `throw`（README 的两段失败时就是这样）、碰上带 `-ErrorAction Stop` 的错误（这两种退 1）或 `exit` 时才不是 0。所以下面要看原生命令结局的地方，脚本都把它打印出来，看输出，不看起脚本的退出码。
-- Windows 上取网页用 `curl.exe`，不写裸的 curl：PowerShell 里的 curl 是 Invoke-WebRequest 的别名。
+- Windows 上取网页用 `curl.exe`，不写裸的 curl：Windows PowerShell 5.1 里的 curl 是 Invoke-WebRequest 的别名；写 `curl.exe`，5.1 与 PowerShell 7 都对。
 - 某条命令被钩子或权限规则拦下：停下，把拦下的原文告诉他，不换写法绕过去。
 - 不确定的不猜：照下面的路走不通时停下，把看到的原样告诉他、问他。
 
@@ -35,7 +35,7 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
 
 第一行看两样在不在：根，和下载目录里的 attestation-not-checked（它在，就是那次装的来源证明还没核过，见第三步）。看结果，三种：
 
-1. `--version` 打出一个 JSON 对象、其中 program 是 mingos：装了。告诉他 version 与 commit；modified 为 true 时加一句它是从带未提交改动的源码编出来的（为 null 是编的时候没记下）。attestation-not-checked 在的，再告诉他「来源证明没核」，问他要不要现在核：要，就照第二步第 2 条查 gh，能核就照第三步第 5 条核；不要，就这样。其余到此为止；他还要别的，去问同一条完整路径加 `--help`。
+1. `--version` 打出一个 JSON 对象、其中 program 是 mingos：装了。告诉他 version 与 commit；modified 为 true 时加一句它是从带未提交改动的源码编出来的（为 null 是编的时候没记下）。attestation-not-checked 在的，再告诉他「来源证明没核」，问他要不要现在核：要，就照第二步第 2 条查 gh，能核就补核——取的是已装这一版的 README，不是最新的：`--version` 打出的 version 前面加 v 就是它的标签（发布的标签都写成 v<版本>），照第三步第 3 条用这个标签取 README，再照第三步第 5 条核下载目录里的文件；不要，就这样。其余到此为止；他还要别的，去问同一条完整路径加 `--help`。
 2. 根那个路径上什么都没有（`ls` 报没有这个文件，Windows 上第一个是 False）：没装，往下走第二步。
 3. 那个路径上有东西，却没答出这样的 JSON（报错、不是 JSON、program 不对）：停下，什么都不动——不删、不覆盖、不装——把路径和它的输出告诉他，等他说怎么办。
 
@@ -68,7 +68,7 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
    - 核得了：装完马上核来源证明（它证明文件是 mingosx/mingos 的发版工作流编出来的、由 GitHub 签名）；核不过就当场卸掉；核不了（连不上 GitHub 这类）就停下问他。
    - 核不了：指纹照样会核，那只防下载损坏，防不住文件被人掉包；来源证明要 gh 登录着才核得了，这台机器上 gh 没装（或没登录、太旧），所以核不了。问他：只凭指纹装，还是先把 gh 弄好（没装的装上、太旧的升级，再 `gh auth login`）再装。
 
-   他说装才往下走；没回、或说不装，就停。他说先弄好 gh 的，等他弄好，重跑第 2 条，两个都是 0 再往下。他说只凭指纹装的，往下走，第三步第 5 条跳过，报结果时写明「来源证明没核」，不许说成核过。
+   他说装才往下走；没回、或说不装，就停。他说先弄好 gh 的，等他弄好，重跑第 2 条，两个都是 0 再往下。他说只凭指纹装的，往下走第三步，跑完第 4 条直接到第 7 条（第 5、6 条都跳过），报结果时写明「来源证明没核」，不许说成核过。
 
 ## 三、装：照 README 原样跑
 
@@ -99,7 +99,7 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
    curl -fsSL "https://raw.githubusercontent.com/mingosx/mingos/<标签>/README.md"
    ```
 
-   `<标签>` 换成上一步读到的标签。只认这个标签上的 README：它就是发版时冒烟证过能装上那一版的那一份。
+   `<标签>` 换成上一步读到的标签（第一步里补核的，换成已装那一版的标签）。只认这个标签上的 README：它就是发版时冒烟证过能装上那一版的那一份。
 
 4. 在 README 的「不经插件安装」（Install without the plugin）那一节，找以本系统的标签开头的那一行——`macOS (Apple silicon)`、`Linux (x86-64)`、`Linux (ARM64)`、`Windows (x86-64)` 之一，Windows 那一行在 README 里折到下一行——它后面的第一个代码块就是装法（macOS、Linux 是 sh 代码块，Windows 是 powershell 代码块）。整块原样跑一次，一个字不改，不拆开，不挑着跑：
 
@@ -112,9 +112,9 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
 
 5. 马上核来源证明，照 README 的「核对文件从哪来」（Check where the files come from）那一节：跑那一节里本系统的代码块（macOS、Linux 用 sh 那段，Windows 用 powershell 那段，存成 .ps1 起），原样、整段。读输出，分三种：
 
-   - 每个文件都核过（Windows 上那段跑完、没有 throw；macOS、Linux 上每个文件都报核过、命令退 0）：核过了。删掉标记——macOS、Linux 上 `rm ~/mingos-download/attestation-not-checked`，Windows 上 `Remove-Item -LiteralPath "$HOME\mingos-download\attestation-not-checked" -ErrorAction Stop`（存成 .ps1 起）。这一趟是第一步里补核的，到此为止（启动配置那件事装的那一趟已经问过）；是刚装的这一趟，往下走第 7 步。
+   - 每个文件都核过（Windows 上那段跑完、没有 throw；macOS、Linux 上每个文件都报核过、命令退 0）：核过了。删掉标记——macOS、Linux 上 `rm ~/mingos-download/attestation-not-checked`，Windows 上 `Remove-Item -LiteralPath "$HOME\mingos-download\attestation-not-checked" -ErrorAction Stop`（存成 .ps1 起）。这一趟是第一步里补核的，到此为止；是刚装的这一趟，往下走第 7 步。
    - 核不过：gh 从 GitHub 拿到了关于某个文件的回答，说它对不上——没有与它的指纹相符的来源证明，或证明出自别的仓库、别的工作流。照第 6 步当场卸掉。
-   - 核不了：gh 没拿到关于文件的回答——连不上 GitHub、HTTP 报错、被限流、登录失效、找不到命令或子命令这一类。判不清是哪一种的，也算核不了。不卸；停下跟他说清楚：mingos 已经装上了、指纹核过了，来源证明这一步没核成、原文是什么。问他：就这样装着（标记留着，报结果时写明「来源证明没核」），过会儿再核（第一步看得到标记，到时重走这一条），还是卸掉（照第 6 步）。
+   - 核不了：gh 没拿到关于文件的回答——连不上 GitHub、HTTP 报错、被限流、登录失效、找不到命令或子命令这一类。判不清是哪一种的，也算核不了。不卸；停下跟他说清楚：mingos 已经装上了、指纹核过了，来源证明这一步没核成、原文是什么。问他：就这样装着（标记留着，报结果时写明「来源证明没核」），过会儿再核（第一步看得到标记，到时重走这一条），还是卸掉（照第 6 步）。他说装着或过会儿再核的：刚装的这一趟往下走第 7 步，第一步里补核的到此为止。
 
 6. 卸掉：先卸，再删下载目录，然后告诉他为什么卸、gh 的原文是什么。macOS、Linux 上用根的完整路径卸（根把卸载转交给已装的安装程序）：
 
@@ -138,14 +138,18 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
 
    macOS、Linux 上，问他要不要把 `$HOME/.local/bin` 加进 shell 的启动配置——加了他在终端里能直接敲命令名；AI 照旧用完整路径。他说要才加，说不要就不动。
 
-   启动配置文件，加和撤都照这一份认。先跑 `zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}"'`，打出来的是 zsh 读 .zshrc 的目录（设了 ZDOTDIR 的就不是家目录；zsh 读 `~/.zshenv`，所以设在那里的也问得出；没装 zsh 的跳过），下面记作 `<zsh 目录>`。
+   启动配置文件，加和撤都照这一份认。先跑 `zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}"'`，打出来的是 zsh 读 .zshrc 的目录（设了 ZDOTDIR 的就不是家目录；zsh 读 `~/.zshenv`，所以设在那里的也问得出；没装 zsh 的就是家目录），下面记作 `<zsh 目录>`。
 
    - 加：看 `$SHELL`，选一个他的终端本来就会读、新建了也不会挡掉别的文件的：
      - zsh：`<zsh 目录>/.zshrc`；
      - bash，Linux 上：`~/.bashrc`；
      - bash，macOS 上（终端开的是登录 shell，只读 `~/.bash_profile`、`~/.bash_login`、`~/.profile` 里第一个存在的那个）：就加在那第一个存在的文件里；三个都不在，才新建 `~/.bash_profile`；
-     - 别的 shell 不猜：把要加的那一行给他看，问他加在哪。
-   - 撤（他以后要删掉这一行，或要卸掉 mingos 时；多半在之后的会话里）：在 `<zsh 目录>/.zshrc`、`~/.bashrc`、`~/.bash_profile`、`~/.bash_login`、`~/.profile` 里找标记，`grep -lF '# added by luban@mingosx'` 列出来的每一个都撤。
+     - 别的 shell 不猜：把要加的那一行给他看，问他加在哪。只加在他的 shell 读得懂这种 `export PATH=…` 写法、又就在家目录或 `<zsh 目录>` 下的点文件里（撤时只在这两处找）；不是的（fish、csh 这类写法不同，或文件在别的目录），不加，告诉他为什么、AI 照旧用完整路径。
+   - 撤（他以后要删掉这一行，或要卸掉 mingos 时；多半在之后的会话里）：在家目录与 `<zsh 目录>` 下的点文件里找标记，下面这条列出来的每一个都撤（两处是同一个目录时会列两遍，第二遍打出 not in 即可）：
+
+     ```sh
+     find -L ~ "<zsh 目录>" -maxdepth 1 -name '.*' -type f -exec grep -lF '# added by luban@mingosx' {} +
+     ```
 
    下面两段的 `f=` 那一行换成选定的文件。文件是快捷方式的，两段开头那一行会顺着链一跳一跳走到最后那个真文件（相对的链按它所在的目录接），在真文件上改，链原样留着；链绕成圈的，不动，告诉他。新内容整份写进真文件旁边的临时文件、写成了才换上去，换上之前原文件一个字节不动。成没成看最后打出的那一行，不看退出码；没成的，原文件没动，删掉留下的 `.luban-tmp`，把报错告诉他。
 
