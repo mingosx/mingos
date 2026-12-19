@@ -148,25 +148,29 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
    - 撤（他以后要删掉这一行，或要卸掉 mingos 时；多半在之后的会话里）：在家目录与 `<zsh 目录>` 下的点文件里找，下面这条列出带标记字样的文件，每一个都跑一遍撤的那段（两处是同一个目录时会列两遍，第二遍打出 not in 即可）：
 
      ```sh
-     find -L ~ "<zsh 目录>" -maxdepth 1 -name '.*' -type f -exec grep -lF '# added by luban@mingosx' {} +
+     LC_ALL=C command find -L ~ "<zsh 目录>" -maxdepth 1 -name '.*' -type f -exec grep -lF '# added by luban@mingosx' {} +
      ```
 
      列出来的不一定都是加过那一行的文件（他敲过的命令进了历史、编辑器的交换文件、别的程序的状态文件都可能带这串字样）。撤的那段只认 AI 写下的那一整行：整行逐字等于下面三种写法之一，才算；只是含这串字样的行不算，一个字节不动；带 NUL 字节的文件（交换文件这类，不是文本）整份不动；文件里没有那一整行的，不动。
 
-   下面两段的 `f=` 那一行换成选定的文件。文件是快捷方式的，两段开头那一行会顺着链一跳一跳走到最后那个真文件（相对的链按它所在的目录接），在真文件上改，链原样留着；链绕成圈的，不动，告诉他。新内容整份写进真文件旁边的临时文件、写成了才换上去，换上之前原文件一个字节不动。成没成看最后打出的那一行，不看退出码；没成的，原文件没动，删掉留下的 `.luban-tmp`，把报错告诉他。
+   下面两段的 `f=` 那一行换成选定的文件。两段整段在一对括号里跑，开头设 `LC_ALL=C`：判 NUL、找整行、删整行、量字节都按字节做，不随 locale 变（不合 UTF-8 的字节不会被当成 NUL，也不会让哪一行被静默丢掉）；grep 写成 `command grep`，用的是系统那一个，不是会话里可能换过的同名函数。读不了的文件不动，报 cannot read，不当成没有那一行。文件是快捷方式的，两段里 while 那一行会顺着链一跳一跳走到最后那个真文件（相对的链按它所在的目录接），在真文件上改，链原样留着；链绕成圈的，不动，告诉他。新内容整份写进真文件旁边的临时文件、写成了才换上去，换上之前原文件一个字节不动。成没成看最后打出的那一行，不看退出码；没成的，原文件没动，删掉留下的 `.luban-tmp`，把报错告诉他。
 
    加的那一行是 `l` 那一整行，原本不在的文件后面接 ` (file created)`，末尾原本没有换行的接 ` (newline added before)`——撤这一行要用的事实就写在行尾，之后的会话照它就能逐字节撤回；写前先查，这三种之一的整行已经在了就跳过：
 
    ```sh
+   (
+   export LC_ALL=C
    f=~/.zshrc
    n=0; while [ -L "$f" ] && [ "$n" -lt 40 ]; do r=$(readlink "$f"); case "$r" in /*) f=$r ;; *) f=$(dirname "$f")/$r ;; esac; n=$((n + 1)); done
    l='export PATH="$HOME/.local/bin:$PATH" # added by luban@mingosx'
    t="$f.luban-tmp"
    if [ -L "$f" ]; then
      echo "NOT added: cannot follow the links of $f"
+   elif [ -e "$f" ] && [ ! -r "$f" ]; then
+     echo "NOT added: cannot read $f"
    elif [ -e "$f" ] && [ "$(tr -d '\000' < "$f" | wc -c)" -ne "$(wc -c < "$f")" ]; then
      echo "NOT added: $f holds NUL bytes, not a text file"
-   elif grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then
+   elif command grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then
      echo "in $f (already)"
    else
      if [ ! -e "$f" ]; then
@@ -176,8 +180,9 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
      else
        cp -p "$f" "$t" && { cat "$f" && printf '%s\n' "$l"; } > "$t" && mv "$t" "$f"
      fi
-     if grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then echo "in $f"; else echo "NOT added to $f"; fi
+     if command grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then echo "in $f"; else echo "NOT added to $f"; fi
    fi
+   )
    ```
 
    最后一行是 `in <文件>` 就是加上了（`NOT added` 开头的就是没加上），从下一个新开的终端起生效。
@@ -185,31 +190,37 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
    撤：
 
    ```sh
+   (
+   export LC_ALL=C
    f=~/.zshrc
    n=0; while [ -L "$f" ] && [ "$n" -lt 40 ]; do r=$(readlink "$f"); case "$r" in /*) f=$r ;; *) f=$(dirname "$f")/$r ;; esac; n=$((n + 1)); done
    l='export PATH="$HOME/.local/bin:$PATH" # added by luban@mingosx'
    t="$f.luban-tmp"
    if [ -L "$f" ]; then
      echo "NOT removed: cannot follow the links of $f"
-   elif [ ! -f "$f" ]; then
+   elif [ ! -e "$f" ]; then
      echo "not in $f: no such file"
+   elif [ ! -r "$f" ]; then
+     echo "NOT removed: cannot read $f"
    elif [ "$(tr -d '\000' < "$f" | wc -c)" -ne "$(wc -c < "$f")" ]; then
      echo "not touched: $f holds NUL bytes, not a text file"
-   elif ! mark=$(grep -xF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f"); then
+   elif ! mark=$(command grep -xF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f"); then
      echo "not in $f: no line of ours"
    else
-     if [ "$(tail -n 1 "$f")" = "$mark" ]; then
-       case "$mark" in *'(newline added before)') cut=2 ;; *) cut=1 ;; esac
+     case "$mark" in *'(newline added before)') cut=2 ;; *) cut=1 ;; esac
+     if [ "$(tail -n 1 "$f")" = "$mark" ] && [ -z "$(tail -c 1 "$f")" ] && { [ "$cut" -eq 1 ] || [ "$(wc -l < "$f")" -gt 1 ]; }; then
        keep=$(( $(wc -c < "$f") - ${#mark} - cut ))
        cp -p "$f" "$t" && if [ "$keep" -gt 0 ]; then head -c "$keep" "$f"; fi > "$t" && mv "$t" "$f"
      else
-       cp -p "$f" "$t" && { grep -vxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f"; [ $? -le 1 ]; } > "$t" && mv "$t" "$f"
+       [ "$(tail -n 1 "$f")" = "$mark" ] && echo "only that line removed: the end of $f is no longer as it was written"
+       cp -p "$f" "$t" && { command grep -vxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f"; [ $? -le 1 ]; } > "$t" && mv "$t" "$f"
      fi
      case "$mark" in *'(file created)') [ -s "$f" ] || rm "$f" ;; esac
-     if grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then echo "NOT removed: still in $f"; else echo "not in $f any more"; fi
+     if command grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then echo "NOT removed: still in $f"; else echo "not in $f any more"; fi
    fi
+   )
    ```
 
-   最后一行是 `not in <文件> any more` 就是撤掉了，`not in <文件>: …` 是那个文件里本来就没有这一整行，`not touched: …` 是它不是文本，这两种都没动它（`NOT removed` 开头的就是没撤掉）。这一行还是文件最后一行的，文件逐字节回到加之前的样子（原本不在的，连文件一起删掉）；它后面又有人加了别的行的，只删掉这一行，行尾写着 newline added before 的，那时补的那个换行留在原处，告诉他。
+   最后一行是 `not in <文件> any more` 就是撤掉了，前面多一行 `only that line removed: …` 的，是文件末尾已经不是当初追加的那几个字节（比如编辑器去掉了最后的换行），只删了那一整行、没去切末尾，文件不逐字节等于加之前的样子，告诉他；`not in <文件>: …` 是那个文件里本来就没有这一整行，`not touched: …` 是它不是文本，这两种都没动它（`NOT removed` 开头的就是没撤掉）。这一行还是文件最后一行、末尾逐字节还是当初追加的样子的，文件逐字节回到加之前的样子（原本不在的，连文件一起删掉）；它后面又有人加了别的行的，只删掉这一行，行尾写着 newline added before 的，那时补的那个换行留在原处，告诉他。
 
 8. 最后用同一条完整路径再跑一次 `--version`（第一步那条），把输出给他看。报结果时说清：version 与 commit；根装到了哪，下载目录 `~/mingos-download` 留着（Windows 上卸载要用它里面那份安装程序）；来源证明核过了，还是「来源证明没核」；启动配置加了没有、加在哪个文件。往后的事去问同一条完整路径加 `--help`。
