@@ -144,61 +144,72 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
      - zsh：`<zsh 目录>/.zshrc`；
      - bash，Linux 上：`~/.bashrc`；
      - bash，macOS 上（终端开的是登录 shell，只读 `~/.bash_profile`、`~/.bash_login`、`~/.profile` 里第一个存在的那个）：就加在那第一个存在的文件里；三个都不在，才新建 `~/.bash_profile`；
-     - 别的 shell 不猜：把要加的那一行给他看，问他加在哪。只加在他的 shell 读得懂这种 `export PATH=…` 写法、又就在家目录或 `<zsh 目录>` 下的点文件里（撤时只在这两处找）；不是的（fish、csh 这类写法不同，或文件在别的目录），不加，告诉他为什么、AI 照旧用完整路径。
-   - 撤（他以后要删掉这一行，或要卸掉 mingos 时；多半在之后的会话里）：在家目录与 `<zsh 目录>` 下的点文件里找标记，下面这条列出来的每一个都撤（两处是同一个目录时会列两遍，第二遍打出 not in 即可）：
+     - 别的 shell 不猜：把要加的那一行给他看，问他加在哪。只加在他的 shell 读得懂这种 `export PATH=…` 写法、又就在家目录或 `<zsh 目录>` 下的点文件里（撤时只在这两处找）；不是的（csh 这类读不懂这种写法；fish 的配置在 `~/.config/fish` 下，不在这两处；或文件在别的目录），不加，告诉他为什么、AI 照旧用完整路径。
+   - 撤（他以后要删掉这一行，或要卸掉 mingos 时；多半在之后的会话里）：在家目录与 `<zsh 目录>` 下的点文件里找，下面这条列出带标记字样的文件，每一个都跑一遍撤的那段（两处是同一个目录时会列两遍，第二遍打出 not in 即可）：
 
      ```sh
      find -L ~ "<zsh 目录>" -maxdepth 1 -name '.*' -type f -exec grep -lF '# added by luban@mingosx' {} +
      ```
 
+     列出来的不一定都是加过那一行的文件（他敲过的命令进了历史、编辑器的交换文件、别的程序的状态文件都可能带这串字样）。撤的那段只认 AI 写下的那一整行：整行逐字等于下面三种写法之一，才算；只是含这串字样的行不算，一个字节不动；带 NUL 字节的文件（交换文件这类，不是文本）整份不动；文件里没有那一整行的，不动。
+
    下面两段的 `f=` 那一行换成选定的文件。文件是快捷方式的，两段开头那一行会顺着链一跳一跳走到最后那个真文件（相对的链按它所在的目录接），在真文件上改，链原样留着；链绕成圈的，不动，告诉他。新内容整份写进真文件旁边的临时文件、写成了才换上去，换上之前原文件一个字节不动。成没成看最后打出的那一行，不看退出码；没成的，原文件没动，删掉留下的 `.luban-tmp`，把报错告诉他。
 
-   加的那一行带标记注释，标记里写着撤这一行要用的事实（文件原本不在、末尾原本没有换行），之后的会话照它就能逐字节撤回；写前先查，已经有了就跳过：
+   加的那一行是 `l` 那一整行，原本不在的文件后面接 ` (file created)`，末尾原本没有换行的接 ` (newline added before)`——撤这一行要用的事实就写在行尾，之后的会话照它就能逐字节撤回；写前先查，这三种之一的整行已经在了就跳过：
 
    ```sh
    f=~/.zshrc
    n=0; while [ -L "$f" ] && [ "$n" -lt 40 ]; do r=$(readlink "$f"); case "$r" in /*) f=$r ;; *) f=$(dirname "$f")/$r ;; esac; n=$((n + 1)); done
-   m='# added by luban@mingosx'
+   l='export PATH="$HOME/.local/bin:$PATH" # added by luban@mingosx'
    t="$f.luban-tmp"
-   l='export PATH="$HOME/.local/bin:$PATH" '"$m"
    if [ -L "$f" ]; then
-     echo "cannot follow the links of $f"
-   elif grep -qF "$m" "$f" 2>/dev/null; then
-     echo "already in $f"
-   elif [ ! -e "$f" ]; then
-     printf '%s\n' "$l (file created)" > "$t" && mv "$t" "$f"
-   elif [ -n "$(tail -c 1 "$f")" ]; then
-     cp -p "$f" "$t" && { cat "$f" && printf '\n%s\n' "$l (newline added before)"; } > "$t" && mv "$t" "$f"
+     echo "NOT added: cannot follow the links of $f"
+   elif [ -e "$f" ] && [ "$(tr -d '\000' < "$f" | wc -c)" -ne "$(wc -c < "$f")" ]; then
+     echo "NOT added: $f holds NUL bytes, not a text file"
+   elif grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then
+     echo "in $f (already)"
    else
-     cp -p "$f" "$t" && { cat "$f" && printf '%s\n' "$l"; } > "$t" && mv "$t" "$f"
+     if [ ! -e "$f" ]; then
+       printf '%s\n' "$l (file created)" > "$t" && mv "$t" "$f"
+     elif [ -n "$(tail -c 1 "$f")" ]; then
+       cp -p "$f" "$t" && { cat "$f" && printf '\n%s\n' "$l (newline added before)"; } > "$t" && mv "$t" "$f"
+     else
+       cp -p "$f" "$t" && { cat "$f" && printf '%s\n' "$l"; } > "$t" && mv "$t" "$f"
+     fi
+     if grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then echo "in $f"; else echo "NOT added to $f"; fi
    fi
-   if grep -qF "$m" "$f" 2>/dev/null; then echo "in $f"; else echo "NOT added to $f"; fi
    ```
 
-   最后一行是 `in <文件>` 就是加上了（`NOT added to` 就是没加上），从下一个新开的终端起生效。
+   最后一行是 `in <文件>` 就是加上了（`NOT added` 开头的就是没加上），从下一个新开的终端起生效。
 
    撤：
 
    ```sh
    f=~/.zshrc
    n=0; while [ -L "$f" ] && [ "$n" -lt 40 ]; do r=$(readlink "$f"); case "$r" in /*) f=$r ;; *) f=$(dirname "$f")/$r ;; esac; n=$((n + 1)); done
-   m='# added by luban@mingosx'
+   l='export PATH="$HOME/.local/bin:$PATH" # added by luban@mingosx'
    t="$f.luban-tmp"
    if [ -L "$f" ]; then
-     echo "cannot follow the links of $f"
-   elif mark=$(grep -F "$m" "$f"); then
+     echo "NOT removed: cannot follow the links of $f"
+   elif [ ! -f "$f" ]; then
+     echo "not in $f: no such file"
+   elif [ "$(tr -d '\000' < "$f" | wc -c)" -ne "$(wc -c < "$f")" ]; then
+     echo "not touched: $f holds NUL bytes, not a text file"
+   elif ! mark=$(grep -xF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f"); then
+     echo "not in $f: no line of ours"
+   else
      if [ "$(tail -n 1 "$f")" = "$mark" ]; then
        case "$mark" in *'(newline added before)') cut=2 ;; *) cut=1 ;; esac
        keep=$(( $(wc -c < "$f") - ${#mark} - cut ))
        cp -p "$f" "$t" && if [ "$keep" -gt 0 ]; then head -c "$keep" "$f"; fi > "$t" && mv "$t" "$f"
      else
-       cp -p "$f" "$t" && { grep -vF "$m" "$f"; [ $? -le 1 ]; } > "$t" && mv "$t" "$f"
+       cp -p "$f" "$t" && { grep -vxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f"; [ $? -le 1 ]; } > "$t" && mv "$t" "$f"
      fi
      case "$mark" in *'(file created)') [ -s "$f" ] || rm "$f" ;; esac
+     if grep -qxF -e "$l" -e "$l (file created)" -e "$l (newline added before)" "$f" 2>/dev/null; then echo "NOT removed: still in $f"; else echo "not in $f any more"; fi
    fi
-   if grep -qF "$m" "$f" 2>/dev/null; then echo "NOT removed: still in $f"; else echo "not in $f any more"; fi
    ```
 
-   最后一行是 `not in <文件> any more` 就是撤掉了（`NOT removed` 就是没撤掉）。这一行还是文件最后一行的，文件逐字节回到加之前的样子（原本不在的，连文件一起删掉）；它后面又有人加了别的行的，只删掉这一行，标记里写着 newline added before 的，那时补的那个换行留在原处，告诉他。
+   最后一行是 `not in <文件> any more` 就是撤掉了，`not in <文件>: …` 是那个文件里本来就没有这一整行，`not touched: …` 是它不是文本，这两种都没动它（`NOT removed` 开头的就是没撤掉）。这一行还是文件最后一行的，文件逐字节回到加之前的样子（原本不在的，连文件一起删掉）；它后面又有人加了别的行的，只删掉这一行，行尾写着 newline added before 的，那时补的那个换行留在原处，告诉他。
 
 8. 最后用同一条完整路径再跑一次 `--version`（第一步那条），把输出给他看。报结果时说清：version 与 commit；根装到了哪，下载目录 `~/mingos-download` 留着（Windows 上卸载要用它里面那份安装程序）；来源证明核过了，还是「来源证明没核」；启动配置加了没有、加在哪个文件。往后的事去问同一条完整路径加 `--help`。
