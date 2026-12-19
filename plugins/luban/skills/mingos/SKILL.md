@@ -110,11 +110,15 @@ Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\mingos\mingos.exe", "$HOME\mi
 
    跑成了，读安装程序最后打出的那个 JSON：outcome、places.root、on_path。places.root 应当就是上面那条完整路径（`$HOME`、`LOCALAPPDATA` 展开以后）；对不上就停下，告诉他两边各是什么。
 
-5. 马上核来源证明，照 README 的「核对文件从哪来」（Check where the files come from）那一节：跑那一节里本系统的代码块（macOS、Linux 用 sh 那段，Windows 用 powershell 那段，存成 .ps1 起），原样、整段。读输出，分三种：
+5. 马上核来源证明，照 README 的「核对文件从哪来」（Check where the files come from）那一节：跑那一节里本系统的代码块（macOS、Linux 用 sh 那段，Windows 用 powershell 那段，存成 .ps1 起），原样、整段。
 
-   - 核过：起那一块的命令退 0（不看有没有输出；Windows 上那段失败时会 throw，所以 .ps1 跑完退 0 就是核过）。删掉标记——macOS、Linux 上 `rm ~/mingos-download/attestation-not-checked`，Windows 上 `Remove-Item -LiteralPath "$HOME\mingos-download\attestation-not-checked" -ErrorAction Stop`（存成 .ps1 起）。这一趟是第一步里补核的，到此为止；是刚装的这一趟，往下走第 7 步。
+   跑之前先核要核的文件都在下载目录里：就是第 4 条装法那一块下载的文件里、除了指纹清单之外的那三个——本系统的根、本系统的安装程序、发布格式的版本文件，名字照那一块里写的（第一步里补核的，看照已装版本的标签取来的那份 README 里本系统那一块）。macOS、Linux 上 `ls -l ~/mingos-download`，Windows 上 `Get-ChildItem "$HOME\mingos-download"`（存成 .ps1 起）。缺任何一个就不跑这一段，算核不了（下面第三种），跟他说清缺的是哪个。这一步不能省：缺了文件时，sh 那段在 zsh 里一个文件都不核也会退 0。
+
+   三个都在，再跑那一段，读结局，分三种：
+
+   - 核过：那三个文件都在，而且起那一块的命令退 0（不看有没有输出；Windows 上那段失败时会 throw，所以 .ps1 跑完退 0 就是核过）。删掉标记——macOS、Linux 上 `rm ~/mingos-download/attestation-not-checked`，Windows 上 `Remove-Item -LiteralPath "$HOME\mingos-download\attestation-not-checked" -ErrorAction Stop`（存成 .ps1 起）。这一趟是第一步里补核的，到此为止；是刚装的这一趟，往下走第 7 步。
    - 核不过：输出里有一句 `HTTP 404` 的报错，报错里的地址是 `mingosx/mingos/attestations/sha256:<指纹>`（实测过的原文：`Error: HTTP 404: Not Found (https://api.github.com/repos/mingosx/mingos/attestations/sha256:<指纹>?per_page=30&predicate_type=…)`）。这是 GitHub 说没有与这个指纹相符的来源证明。只要有一句是这样，就算核不过，不论输出里别的是什么。按那串指纹认出是下载目录里哪个文件（它的 sha256 就是那串），照第 6 步当场卸掉，告诉他是哪个文件、原文是什么。
-   - 核不了：其余一律算这一种——退非 0，却没有上面那样的一行。不卸；停下跟他说清楚：mingos 已经装上了、指纹核过了，来源证明这一步没核成、原文是什么。问他：就这样装着（标记留着，报结果时写明「来源证明没核」），过会儿再核（第一步看得到标记，到时重走这一条），还是卸掉（照第 6 步）。他说装着或过会儿再核的：刚装的这一趟往下走第 7 步，第一步里补核的到此为止。
+   - 核不了：其余一律算这一种——缺了文件没跑，或退非 0 却没有上面那样的一句。不卸；停下跟他说清楚：mingos 已经装上了、指纹核过了，来源证明这一步没核成、原文是什么。问他：就这样装着（标记留着，报结果时写明「来源证明没核」），过会儿再核（第一步看得到标记，到时重走这一条），还是卸掉（照第 6 步）。他说装着或过会儿再核的：刚装的这一趟往下走第 7 步，第一步里补核的到此为止。
 
 6. 卸掉：先卸，再删下载目录，然后告诉他为什么卸、gh 的原文是什么。macOS、Linux 上用根的完整路径卸（根把卸载转交给已装的安装程序）：
 
