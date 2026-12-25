@@ -36,7 +36,7 @@ const moduleImportPath = "github.com/mingosx/mingos"
 var plat = runtime.GOOS + "_" + runtime.GOARCH
 
 // relName is program's file name in a release directory, for this machine
-// (written out here, not taken from layout.ReleaseName).
+// (written out here, not taken from the code under test).
 func relName(program string) string { return program + "_" + plat + exeSuffix }
 
 // exeSuffix ends a program's file name on this system.
