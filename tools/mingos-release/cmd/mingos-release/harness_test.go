@@ -587,6 +587,9 @@ type refOnce struct {
 func reference(t testing.TB, name string, c string) []built {
 	t.Helper()
 	s := seedFor(t, name)
+	if name != "plain" || c != s.head {
+		warm(t)
+	}
 	key := name + "@" + c
 	shared.mu.Lock()
 	o, ok := shared.refs[key]
@@ -600,6 +603,17 @@ func reference(t testing.TB, name string, c string) []built {
 		t.Fatalf("reference build of %s: %v", key, o.err)
 	}
 	return o.files
+}
+
+// warm has everything a release is compiled from in the build cache before
+// any other release is built: the first caller builds one, the others wait.
+// go does not share what is still being compiled, so releases started
+// together on an empty cache each compile the standard library for all four
+// systems — four tests at once took 246 s of processor time that way, 17 s
+// on a full cache, and on a slow hosted machine ran one past its limit.
+func warm(t testing.TB) {
+	t.Helper()
+	reference(t, "plain", seedFor(t, "plain").head)
 }
 
 // referenceFiles is the release directory of the reference build of c:
@@ -885,6 +899,9 @@ func (w *world) runWith(o runOpts, env []string, args ...string) result {
 	bin := o.bin
 	if bin == "" {
 		bin = shared.tool
+	}
+	if bin == shared.tool && len(args) > 0 && args[0] == "build" {
+		warm(w.t) // before the clock below starts
 	}
 	if bin == shared.tool && exists(w.ghStatePath()) {
 		w.runs = append(w.runs, len(w.calls()))
