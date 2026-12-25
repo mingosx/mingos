@@ -185,7 +185,8 @@ func gtRunSteps(t *testing.T, wf, gate *yNode, c gtCase, testJobs []string) (int
 		default:
 			return 0, "", fmt.Errorf("gate steps[%d] runs in the shell %q, not bash", i, sh)
 		}
-		env := []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "RUNNER_TEMP=" + dir, "GITHUB_STEP_SUMMARY=" + filepath.Join(dir, "summary")}
+		env := []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "RUNNER_TEMP=" + dir, "GITHUB_STEP_SUMMARY=" + filepath.Join(dir, "summary"),
+			"GITHUB_EVENT_NAME=" + c.context["github.event_name"], "GITHUB_REPOSITORY=" + c.context["github.repository"]}
 		for _, n := range []*yNode{wf.get("env"), gate.get("env"), st.get("env")} {
 			if n == nil || n.kind != yMap {
 				continue

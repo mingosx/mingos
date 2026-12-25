@@ -546,7 +546,7 @@ func sourceAndNameProblems(text string) []string {
 // Oracle: the intent's names. Controls: each wrong spelling of a source,
 // a short name in each uninstall form, and another marketplace removed are
 // reported, quoted or not (review r1 M4); the full names pass, quoted or
-// not. Then README and every file below plugins/.
+// not. Then both READMEs and every file below plugins/.
 func TestReadmeAndPluginUseOneSourceSpellingAndFullNamesToUninstall(t *testing.T) {
 	good := "`claude plugin install luban --marketplace mingosx/mingos`; `claude plugin marketplace add mingosx/mingos`; " +
 		"`claude plugin uninstall luban@mingosx`; `claude plugin uninstall --scope user luban@mingosx`; " +
@@ -578,6 +578,9 @@ func TestReadmeAndPluginUseOneSourceSpellingAndFullNamesToUninstall(t *testing.T
 	}
 	root := repoRoot(t)
 	texts := map[string]string{"README.md": string(readRepoFile(t, "README.md"))}
+	if data, err := os.ReadFile(filepath.Join(root, "README.zh-CN.md")); err == nil { // that it is there is the four lines' test to say
+		texts["README.zh-CN.md"] = string(data)
+	}
 	err := filepath.WalkDir(filepath.Join(root, "plugins"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err

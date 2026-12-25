@@ -64,7 +64,7 @@ func (w *winWorld) run(bin string, args ...string) (code int, out string) {
 	sys := os.Getenv("SystemRoot")
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = w.cwd
-	cmd.Env = []string{"SystemRoot=" + sys, "windir=" + sys, "ComSpec=" + filepath.Join(sys, "System32", "cmd.exe"),
+	cmd.Env = []string{"SystemRoot=" + sys, "windir=" + sys, "SystemDrive=" + filepath.VolumeName(sys), "ProgramData=" + filepath.VolumeName(sys) + `\ProgramData`, "ComSpec=" + filepath.Join(sys, "System32", "cmd.exe"),
 		"PATH=" + filepath.Join(sys, "System32") + ";" + sys, "PATHEXT=.COM;.EXE;.BAT;.CMD",
 		"USERPROFILE=" + w.home, "LOCALAPPDATA=" + w.local, "APPDATA=" + filepath.Join(w.home, "roaming"), "TEMP=" + w.tmp, "TMP=" + w.tmp}
 	var b bytes.Buffer
@@ -85,36 +85,44 @@ func (w *winWorld) run(bin string, args ...string) (code int, out string) {
 	return cmd.ProcessState.ExitCode(), b.String()
 }
 
-// powershell runs command in Windows PowerShell 5.1.
+// powershell runs command in Windows PowerShell 5.1, under the execution
+// policy a desktop has by default, which runs no script file.
 func (w *winWorld) powershell(command string) (int, string) {
 	w.t.Helper()
 	return w.run(filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command)
+		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", command)
 }
 
-// done runs one of README's lines, which must succeed and leave nothing in
-// the profile, the working directory and its temporary directory.
+// done runs one of README's lines, which must succeed, leave the window
+// open and leave nothing in the profile, the working directory and the
+// temporary directory, which held something while SHA256SUMS was served.
 func (w *winWorld) done(p *page, line string) string {
 	w.t.Helper()
-	code, out := w.powershell(p.local(line))
-	if code != 0 {
-		w.t.Fatalf("%s exited %d; want 0\n%s", line, code, out)
+	var during []os.DirEntry
+	p.onSums = func() { during, _ = os.ReadDir(w.tmp) }
+	code, out := w.powershell(p.local(line) + "; 'WINDOW STILL OPEN'")
+	if code != 0 || !strings.Contains(out, "WINDOW STILL OPEN") {
+		w.t.Fatalf("%s exited %d; want 0 and the window still open\n%s", line, code, out)
+	}
+	if len(during) == 0 {
+		w.t.Errorf("%%TEMP%% was empty while the release was downloaded: it went somewhere this test does not see\n%s", out)
 	}
 	w.nothingLeft(out)
 	return out
 }
 
+// nothingLeft checks the temporary and the working directory and the
+// profile hold nothing but what Windows itself puts there.
 func (w *winWorld) nothingLeft(out string) {
 	w.t.Helper()
-	left, _ := filepath.Glob(filepath.Join(w.tmp, "*", "mingos*"))
-	loose, _ := filepath.Glob(filepath.Join(w.tmp, "*mingos*"))
-	for _, p := range append(append(left, loose...), filepath.Join(w.home, "mingos-download")) {
-		if _, err := os.Lstat(p); err == nil {
-			w.t.Errorf("%s is left behind\n%s", p, out)
+	windowsOwn := []string{"roaming", "AppData", "half.txt"} // half.txt: this file's own
+	for _, dir := range []string{w.tmp, w.cwd, w.home} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if !slices.Contains(windowsOwn, e.Name()) && !strings.HasPrefix(e.Name(), "__PSScriptPolicyTest_") {
+				w.t.Errorf("%s is left in %s\n%s", e.Name(), dir, out)
+			}
 		}
-	}
-	if e, _ := os.ReadDir(w.cwd); len(e) != 0 {
-		w.t.Errorf("the working directory holds %v\n%s", e, out)
 	}
 }
 
@@ -157,10 +165,10 @@ func (w *winWorld) same(before map[string]string, what, out string) {
 }
 
 // answers checks the installed root's --version names rel's commit.
-func (w *winWorld) answers(rel release) {
+func (w *winWorld) answers(rel release, printed string) {
 	w.t.Helper()
 	if _, err := os.Stat(w.root()); err != nil {
-		w.t.Errorf("no root is installed: %v", err)
+		w.t.Errorf("no root is installed: %v; the line printed\n%s", err, printed)
 		return
 	}
 	code, out := w.run(w.root(), "--version")
@@ -170,10 +178,11 @@ func (w *winWorld) answers(rel release) {
 	}
 }
 
-// others puts other programs' files beside where mingos goes.
+// others puts other programs' files beside where mingos goes, one of them
+// in the directory that holds its data and its lock.
 func (w *winWorld) others() {
 	w.t.Helper()
-	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt")} {
+	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt"), filepath.Join(w.local, "mingos", "test", "record.json")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			w.t.Fatal(err)
 		}
@@ -199,17 +208,21 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	empty := w.tree()
 	pa, pb := newPage(t, a.files, nil), newPage(t, b.files, nil)
 
-	w.done(pa, installLine)
-	w.answers(a)
+	w.answers(a, w.done(pa, installLine))
 	before := w.tree()
 	out := w.done(pa, installLine)
 	if !strings.Contains(out, `"already_installed"`) {
 		t.Errorf("the second run does not say already_installed\n%s", out)
 	}
 	w.same(before, "the second run wrote", out)
-	w.done(pb, installLine)
-	w.answers(b)
+	w.answers(b, w.done(pb, installLine))
 	for _, when := range []string{"over an install", "with nothing installed"} {
+		if when == "with nothing installed" { // and nobody else's file beside the lock: its directory goes too
+			if err := os.RemoveAll(filepath.Join(w.local, "mingos")); err != nil {
+				t.Fatal(err)
+			}
+			empty = w.tree()
+		}
 		out := w.done(pb, uninstallLine)
 		if !slices.Contains(pb.askedFor(), "uninstall.ps1") {
 			t.Errorf("control: uninstall.ps1 was never asked for\n%s", out)
@@ -240,12 +253,16 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 		files      map[string][]byte
 	}{
 		{installLine, "install.ps1", missing, b.files},
+		{installLine, "install.ps1", cut, b.files},
 		{installLine, sumsName, missing, b.files},
+		{installLine, fmFormatName, missing, b.files},
 		{installLine, root, cut, b.files},
 		{installLine, installer, cut, b.files},
 		{installLine, root, "has a byte changed", withFile(b.files, root, flipLast(b.files[root]))},
 		{installLine, installer, "has a byte changed", withFile(b.files, installer, flipLast(b.files[installer]))},
+		{uninstallLine, "uninstall.ps1", missing, b.files},
 		{uninstallLine, "install.ps1", missing, b.files},
+		{uninstallLine, "install.ps1", cut, b.files},
 		{uninstallLine, "install.ps1", empty, b.files},
 		{uninstallLine, installer, missing, b.files},
 	} {
@@ -263,7 +280,7 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 			}
 			w.same(before, "a failed line changed something", out)
 			w.nothingLeft(out)
-			w.answers(a)
+			w.answers(a, out)
 		})
 	}
 }
@@ -297,12 +314,12 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 			w.same(before, "a refused uninstall changed something", out)
 		})
 	}
-	w.answers(a)
+	w.answers(a, "")
 }
 
 // Intent 2026-12-26 怎么做「下到一半的脚本什么都不跑」「`install.ps1`、`uninstall.ps1` 同理」.
-// Oracle: each script cut at its middle line: the page is asked for
-// nothing more and nothing is installed.
+// Oracle: each script cut after every line but its last, one after another
+// in one window: the page is asked for nothing, nothing is written.
 //
 //mingos:tier 2
 func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
@@ -316,15 +333,18 @@ func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 		w := newWinWorld(t)
 		p := newPage(t, built(t, "A").files, nil)
 		before := w.tree()
-		lines := strings.SplitAfter(p.local(string(data)), "\n")
-		half := filepath.Join(w.home, "half.txt")
-		if err := os.WriteFile(half, []byte(strings.Join(lines[:len(lines)/2], "")), 0o644); err != nil {
+		whole := filepath.Join(w.home, "half.txt")
+		if err := os.WriteFile(whole, []byte(strings.TrimRight(p.local(string(data)), "\r\n")), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, out := w.powershell("Get-Content -Raw '" + half + "' | iex")
+		_, out := w.powershell("$lines = @(Get-Content '" + whole + "'); for ($n = 1; $n -lt $lines.Count; $n++) { try { ($lines[0..($n-1)] -join \"`n\") | iex } catch { } }; 'CUT EVERYWHERE'")
+		if !strings.Contains(out, "CUT EVERYWHERE") {
+			t.Errorf("%s cut short closed the window\n%s", name, out)
+		}
 		if asked := p.askedFor(); len(asked) != 0 {
 			t.Errorf("%s cut short asked for %q\n%s", name, asked, out)
 		}
 		w.same(before, name+" cut short wrote", out)
+		w.nothingLeft(out)
 	}
 }

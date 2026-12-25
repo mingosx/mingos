@@ -90,7 +90,8 @@ var realClock = install.Clock{Now: time.Now, Sleep: time.Sleep, After: time.Afte
 // Takes the place of the two tests that sat out the minute. Oracle: the
 // lock held by this test throughout, on a clock that moves only when the
 // installer sleeps: busy, once install.LockWait has gone by on it and not
-// a second later; the uninstall's hint holds README's uninstall line.
+// a second later; the lock still held, its file still at its path; the
+// uninstall's hint holds README's uninstall line.
 func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 	for _, args := range [][]string{{"install", "--from", "release"}, {"uninstall"}} {
 		t.Run(args[0], func(t *testing.T) {
@@ -115,6 +116,9 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 			}
 			if waited < install.LockWait || waited > install.LockWait+time.Second {
 				t.Errorf("gave up after %s; want %s", waited, install.LockWait)
+			}
+			if _, err := lock.Acquire(h.places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep}); err != lock.ErrBusy {
+				t.Errorf("after busy a third asking for the lock got %v; want it still held where it was", err)
 			}
 			if args[0] == "uninstall" && !strings.Contains(f.Hint, uninstallLine) {
 				t.Errorf("hint %q; want it to hold README's uninstall line %q", f.Hint, uninstallLine)

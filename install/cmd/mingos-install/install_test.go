@@ -235,16 +235,30 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 			w.writeBytes(root, flipLast(w.read(root)), 0o755)
 			return func() result { return w.run(installerIn(src), w.env(), "install", "--from", src) }
 		}},
+		{"a release without this system's root", "release_unexpected", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, a)
+			if err := os.Remove(filepath.Join(src, relName(rootProg))); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeSums(src); err != nil {
+				t.Fatal(err)
+			}
+			return func() result { return w.run(installerIn(src), w.env(), "install", "--from", src) }
+		}},
+		{"a release whose root does not start", "release_wont_start", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, built(t, "root-exit"))
+			return func() result { return w.run(installerIn(src), w.env(), "install", "--from", src) }
+		}},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			w := newWorld(t)
 			run := r.run(t, w)
-			before := w.snapStrict()
+			before := w.snap()
 			obj := run().errorObject(t, r.code)
 			if h := str(t, obj, "hint"); !strings.Contains(h, installLine) {
 				t.Errorf("hint %q; want it to hold README's install line %q", h, installLine)
 			}
-			w.sameButLock(before, w.snapStrict(), "a refused install wrote")
+			w.sameButLock(before, w.snap(), "a refused install wrote")
 		})
 	}
 }

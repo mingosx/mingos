@@ -419,11 +419,15 @@ func (w *world) bystander() string {
 }
 
 // otherComponent puts another component's manifest into the components
-// directory, so that the installer's data directory is there before it.
+// directory, so that the installer's data directory is there before it, and
+// other files into the cache, beside the lock (the test tool's records
+// lie there) and above it.
 func (w *world) otherComponent() {
 	w.t.Helper()
 	w.writeFile(filepath.Join(w.components(), "other.json"),
 		`{"min_reader_version": 1, "min_writer_version": 1, "program": "/bin/echo", "words": [{"name": "other", "description": "another component"}]}`, 0o644)
+	w.writeFile(filepath.Join(w.cacheDir(), "test", "record.json"), "a test record\n", 0o644)
+	w.writeFile(filepath.Join(w.home, ".cache", "otherapp", "data"), "another program's cache\n", 0o644)
 }
 
 func (w *world) writeFile(p, content string, mode fs.FileMode) {

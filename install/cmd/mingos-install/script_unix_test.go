@@ -33,6 +33,13 @@ func (w *world) line(p *page, line string) result {
 	return w.run("/bin/sh", w.shellEnv(), "-c", p.local(line))
 }
 
+// lineWithoutTMPDIR is line where the shell has no TMPDIR, as on Linux.
+func (w *world) lineWithoutTMPDIR(p *page, line string) result {
+	w.t.Helper()
+	env := slices.DeleteFunc(w.shellEnv(), func(kv string) bool { return strings.HasPrefix(kv, "TMPDIR=") })
+	return w.run("/bin/sh", env, "-c", p.local(line))
+}
+
 // done runs a line that must succeed and leave its temporary directory
 // removed and its working directory as it was.
 func (w *world) done(p *page, line string) result {
@@ -121,7 +128,8 @@ func TestTheInstallLineUpdatesAnInstallThat010Recorded(t *testing.T) {
 
 // Intent 2026-12-26 测什么「再跑 → 报已装，文件与记录都没重写」. Oracle: already_installed in
 // the output; the whole home unchanged in identity, time and content,
-// directory times included.
+// directory times included. The second run's shell has no TMPDIR, which
+// Linux does not set.
 //
 //mingos:tier 2
 func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
@@ -130,9 +138,9 @@ func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 	p := newPage(t, built(t, "A").files, nil)
 	w.done(p, installLine)
 	before := snapshotWith(true, w.home)
-	r := w.done(p, installLine)
-	if !strings.Contains(string(r.stdout), `"already_installed"`) {
-		t.Errorf("the second run does not say already_installed: %s", r.stdout)
+	r := w.lineWithoutTMPDIR(p, installLine)
+	if r.code != 0 || !strings.Contains(string(r.stdout), `"already_installed"`) {
+		t.Errorf("the second run exited %d; want 0 and already_installed\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
 	}
 	w.sameAs(before, snapshotWith(true, w.home), "the second run wrote")
 }

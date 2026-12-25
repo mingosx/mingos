@@ -5,7 +5,8 @@ package main
 // stands in for the two addresses they and the scripts read (替身「发布页与主干
 // 脚本用测试里的本机小服务器顶（能中途断开、能回 404）」「脚本里不留测试开关」). The page
 // serves the checkout's scripts with the two addresses replaced by its own
-// — so a script spells both out in full — and a release's files. The
+// — so a script spells both out in full — and a release's files, these the
+// way GitHub does: by a redirect, as application/octet-stream. The
 // scripts run by a shell are in script_unix_test.go, by Windows PowerShell
 // 5.1 in script_windows_test.go.
 
@@ -65,8 +66,13 @@ func newPage(t *testing.T, files map[string][]byte, faults map[string]fault) *pa
 		case "main":
 			text, err := os.ReadFile(filepath.Join(root, filepath.Base(name)))
 			data, found = []byte(p.local(string(text))), err == nil
+			rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		case "release":
+			http.Redirect(rw, r, "/asset/"+name, http.StatusFound)
+			return
+		case "asset":
 			data, found = files[name]
+			rw.Header().Set("Content-Type", "application/octet-stream")
 		}
 		if name == sumsName && p.onSums != nil {
 			p.onSums()
