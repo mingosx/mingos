@@ -72,8 +72,11 @@ var (
 	gtLiteral  = regexp.MustCompile(`^'([^']*)'$`)
 	gtCompared = regexp.MustCompile(`^(.+?)\s*(==|!=)\s*(.+)$`)
 	gtContexts = []string{"github.event_name", "github.repository",
-		"github.event.pull_request.head.repo.full_name", "github.event.pull_request.head.repo.fork"}
+		"github.event.pull_request.head.repo.full_name", gtFork}
 )
+
+// gtFork is the one context value here that is a boolean, not a string.
+const gtFork = "github.event.pull_request.head.repo.fork"
 
 // gtEval is the value GitHub gives expression e in case c. It knows the
 // expressions a gate needs; any other is an error naming it, never a guess.
@@ -100,6 +103,11 @@ func gtEval(e string, c gtCase, testJobs []string) (string, error) {
 		return c.results[m[1]], nil
 	}
 	if m := gtCompared.FindStringSubmatch(e); m != nil {
+		// GitHub compares a boolean with a string as numbers: fork is never
+		// equal to 'true' nor to 'false'. A gate is not to rest on that.
+		if slices.Contains([]string{strings.TrimSpace(m[1]), strings.TrimSpace(m[3])}, gtFork) {
+			return "", fmt.Errorf("${{ %s }} compares the boolean %s; pass its value to the script, or compare head.repo.full_name with github.repository", e, gtFork)
+		}
 		l, err := gtEval(m[1], c, testJobs)
 		if err != nil {
 			return "", err
@@ -262,6 +270,7 @@ func TestTheGateIsGreenOnlyForAWholeQueueRunAndSaysAChangeRequestWasNotTested(t 
 		{"a deleted head repository is green", goodWorkflow, `[ "$HEAD_REPO" = "$REPO" ]`, `[ -z "$HEAD_REPO" ] || [ "$HEAD_REPO" = "$REPO" ]`},
 		{"a change request is green without a word", goodWorkflow, `echo "not tested here: the merge queue runs the six machines"`, `echo ok`},
 		{"a change request is red", goodWorkflow, "            exit 0\n", "            exit 1\n"},
+		{"a fork is told by comparing a boolean with a string, which lets every fork through", goodWorkflow, `${{ github.repository }}`, `${{ github.event.pull_request.head.repo.fork != 'true' }}`},
 		{"an expression nobody here knows", goodWorkflow, `${{ github.repository }}`, `${{ vars.REPO }}`},
 	} {
 		if !strings.Contains(r.src, r.old) {

@@ -357,8 +357,10 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 			if err != nil {
 				t.Fatalf("holding the lock: %v", err)
 			}
-			code, out := w.run(program, "uninstall")
-			held.Release()
+			code, out := func() (int, string) {
+				defer held.Release() // also when run ends the test
+				return w.run(program, "uninstall")
+			}()
 			var e struct{ Code, Hint string }
 			if err := json.Unmarshal([]byte(out), &e); err != nil || code == 0 || e.Code != "self_uninstall" || !strings.Contains(e.Hint, uninstallLine) {
 				t.Errorf("exited %d; want self_uninstall with README's uninstall line in the hint\n%s", code, out)
