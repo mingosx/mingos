@@ -3,11 +3,7 @@ package mingos
 // The gate's checks on the workflow file and the files that go with it
 // (intent 2026-12-17「门：改动申请经托管机器三个系统跑全量，全绿自动合进主干，主干上锁」;
 // its machines narrowed by intent 2026-12-17「Windows 暂时拿出必过名单，Mac 与 Linux 照常把关」
-// and widened again by intent 2026-12-17「Windows 放回必过名单：取副本读完包尾再等 git 退出」;
-// the machines run in the merge queue only since intent 2026-12-26「安装链重做」:
-// 怎么做「六台全量只在合并队列里跑，`gate` 在合并队列里要求每台都是 `success`、跳过算红；改动申请上 `gate`
-// 只报到并在日志写明这里没测，来自 fork 的直接红」. What the gate job answers in each of
-// those cases is judged by running its steps: ci_gate_test.go).
+// and widened again by intent 2026-12-17「Windows 放回必过名单：取副本读完包尾再等 git 退出」).
 //
 // 测什么「门测试按键名匹配、不锚缩进与行序；它只防以后改漏一处，「逻辑对不对」的判据是真仓上
 // 的对照」: the workflow is read by its structure — keys, not indentation or
@@ -583,10 +579,6 @@ var (
 	gateCheckName   = "gate"
 	setupGoPrefix   = "actions/setup-go@"
 	alwaysCondition = "always()"
-	// queueOnly are the conditions, white space taken out, that run a job in
-	// the merge queue and never on a change request (the workflow has these
-	// two triggers and no other).
-	queueOnly = []string{"github.event_name=='merge_group'", "github.event_name!='pull_request'"}
 )
 
 // mingosTestSubcommand is, for a line calling mingos-test, the first word
@@ -1002,8 +994,8 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 		for _, w := range testJobSequence(job) {
 			add("test_job_steps", id+": "+w)
 		}
-		if s, _ := job.get("if").str(); !slices.Contains(queueOnly, unwrapExpr(s)) {
-			add("test_job_not_queue_only", id)
+		if job.get("if") != nil {
+			add("test_job_has_if", id)
 		}
 		if truthy(job.get("continue-on-error")) {
 			add("continue_on_error", id)
@@ -1126,6 +1118,19 @@ func judgeWorkflow(wf *yNode, goVersion string) []string {
 				add("gate_step_skippable", fmt.Sprintf("%s.steps[%d]", gate, i))
 			}
 		}
+		var texts []string
+		collectScalars(g.get("steps"), &texts)
+		text := strings.Join(texts, "\n")
+		squeezed := strings.Join(strings.Fields(text), "")
+		for _, id := range testJobs {
+			if !strings.Contains(squeezed, "needs."+id+".result") && !strings.Contains(squeezed, "needs.*.result") &&
+				!strings.Contains(squeezed, "toJSON(needs)") && !strings.Contains(squeezed, "toJson(needs)") {
+				add("gate_no_result_check", id)
+			}
+		}
+		if !strings.Contains(text, "success") {
+			add("gate_no_success", gate)
+		}
 	}
 
 	// Secrets, tracing, printing the list: anywhere in the file.
@@ -1217,18 +1222,17 @@ var workflowGroups = []struct {
 	// verdict step's shape, below.)
 	{"every test job runs verdict, never run",
 		[]string{"no_test_jobs", "no_verdict", "runs_not_verdict"}},
-	// Intent 2026-12-26「安装链重做」他要什么「同一份内容在托管机器上不再跑两遍，全量六台只在合并队列里
-	// 跑，全绿才进主干这条不松」: a test job runs in the merge queue and only
-	// there, by one condition on the event; nothing else skips it there, and
-	// a skipped one is red at the gate (ci_gate_test.go).
-	{"every test job runs in the merge queue and only there; no verdict step can be skipped, no red let pass",
-		[]string{"test_job_not_queue_only", "verdict_step_has_if", "continue_on_error"}},
-	// 测什么「`gate` 的 `needs` 盖住全部矩阵作业且带 `if: always()`」; 他要什么「任何一个系统红、超时或被
-	// 跳过，合不进」— no step of the gate can be skipped or let a failure pass
-	// (review r1 高1). What its steps answer for each result is judged by
-	// running them (ci_gate_test.go).
-	{"gate needs every test job and always runs every step",
-		[]string{"gate_missing", "gate_twice", "gate_needs_missing", "gate_not_always", "gate_step_skippable"}},
+	// 他要什么「任何一个系统红、超时或被跳过，合不进」; 怎么做「不用 `if:` 跳过（被跳过的作业报成功，等于放
+	// 行）」.
+	{"no test job or verdict step can be skipped or let a red pass",
+		[]string{"test_job_has_if", "verdict_step_has_if", "continue_on_error"}},
+	// 测什么「`gate` 的 `needs` 盖住全部矩阵作业且带 `if: always()` 与逐个核 success」; 他要什么
+	// 「任何一个系统红、超时或被跳过，合不进」— no step of the gate can be skipped or
+	// let a failure pass (review r1 高1). Whether the gate's script really
+	// judges each result is read on the real repository; here its steps are
+	// only held to name every result and the word success (review r1 低9).
+	{"gate needs every test job, always runs every step, and its steps name each result and success",
+		[]string{"gate_missing", "gate_twice", "gate_needs_missing", "gate_not_always", "gate_step_skippable", "gate_no_result_check", "gate_no_success"}},
 	// 测什么「门测试核加密变量只出现在判决那一步的 `env` 里，工作流里没有 `set -x`、没有把词表文件打印出来
 	// 的命令」; 怎么做「私有词表只在判决那一步的环境里从加密变量取、`shell: bash` 用 `printf` 写进
 	// `$RUNNER_TEMP`，任何一步不 `cat` 它、不开 `set -x`」— the verdict step is held to that
@@ -1351,7 +1355,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
-    if: github.event_name == 'merge_group'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -1381,38 +1384,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
-        run: |
-          if [ "$EVENT" = pull_request ]; then
-            [ "$HEAD_REPO" = "$REPO" ] || exit 1
-            echo "not tested here: the merge queue runs the six machines"
-            exit 0
-          fi
+      - run: |
           [ "${{ needs.test.result }}" = success ]
 `
 
 // reorderedWorkflow keeps the same promises written another way: four
 // spaces, keys in another order, the triggers as a list, the machines in
-// two jobs through include, the gate reading each
-// job's result —「不锚缩进与行
+// two jobs through include, the gate reading needs.*.result —「不锚缩进与行
 // 序」.
 const reorderedWorkflow = `jobs:
     gate:
         runs-on: ubuntu-24.04
         steps:
         -   name: every leg passed
-            env:
-                SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
             run: |
-                if [ "${{ github.event_name }}" = pull_request ]; then
-                  echo "Not tested on a change request"
-                  [ "$SAME_REPO" = true ]
-                  exit
-                fi
-                for r in "${{ needs.mac.result }}" "${{ needs.other.result }}"; do
+                for r in ${{ join(needs.*.result, ' ') }}; do
                   [ "$r" = success ] || exit 1
                 done
         timeout-minutes: 3
@@ -1421,7 +1407,6 @@ const reorderedWorkflow = `jobs:
         - mac
         - other
     other:
-        if: ${{ github.event_name != 'pull_request' }}
         timeout-minutes: 45
         runs-on: ${{ matrix.runner }}
         strategy:
@@ -1444,7 +1429,6 @@ const reorderedWorkflow = `jobs:
                 export MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/w"
                 go tool mingos-test verdict HEAD
     mac:
-        if: "github.event_name == 'merge_group'"
         runs-on: ${{ matrix.runner }}
         strategy:
             matrix:
@@ -1536,8 +1520,8 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"set -o xtrace", []edit{{"          printf '%s\\n'", "          set -o xtrace\n          printf '%s\\n'"}}, "set_x(.jobs.test.steps[3].run)"},
 		{"bash -c 'set -x' in another step", []edit{{"          got=\"$(sw_vers", "          bash -c 'set -x; true'\n          got=\"$(sw_vers"}}, "set_x(.jobs.test.steps[2].run)"},
 		{"bash -x running a script", []edit{{"          got=\"$(sw_vers", "          bash -x ./check.sh\n          got=\"$(sw_vers"}}, "set_x(.jobs.test.steps[2].run)"},
-		{"a step of the gate may fail", []edit{{"      - env:\n          EVENT:", "      - continue-on-error: true\n        env:\n          EVENT:"}}, "gate_step_skippable(gate.steps[0])"},
-		{"a step of the gate skipped in the queue", []edit{{"      - env:\n          EVENT:", "      - if: github.event_name == 'pull_request'\n        env:\n          EVENT:"}}, "gate_step_skippable(gate.steps[0])"},
+		{"a step of the gate may fail", []edit{{"      - run: |\n          [ \"${{ needs", "      - continue-on-error: true\n        run: |\n          [ \"${{ needs"}}, "gate_step_skippable(gate.steps[0])"},
+		{"a step of the gate skipped in the queue", []edit{{"      - run: |\n          [ \"${{ needs", "      - if: github.event_name == 'pull_request'\n        run: |\n          [ \"${{ needs"}}, "gate_step_skippable(gate.steps[0])"},
 		{"two jobs named gate", []edit{{"  gate:\n", "  other:\n    name: gate\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: echo hi\n  gate:\n"}}, "gate_twice(gate)"},
 		{"continue-on-error by expression", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: ${{ matrix.os == 'xcode-27' }}\n"}}, "continue_on_error(test)"},
 		{"a machine listed but excluded", []edit{{"        os: [macos-15", "        exclude:\n          - os: ubuntu-24.04\n        os: [macos-15"}}, "runs_on_unreadable(test)"},
@@ -1577,6 +1561,7 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"setup-go before checkout", []edit{{"      - uses: actions/checkout@v5\n", ""}, {"          cache: false\n", "          cache: false\n      - uses: actions/checkout@v5\n"}}, ""},
 		{"bash from the workflow's defaults", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"permissions:\n", "defaults:\n  run:\n    shell: bash\npermissions:\n"}}, ""},
 		{"gate needs one test job of two", []edit{{"  gate:\n", "  other:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - run: sw_vers -productVersion\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.other.result }}\" = success ]"}}, "gate_needs_missing(other)"},
+		{"gate reads one result of two", []edit{{"  gate:\n", "  other:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - run: sw_vers -productVersion\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, other]"}}, "gate_no_result_check(other)"},
 		{"the macOS 27 machine in a job of its own, without the version check", []edit{{"xcode-27, ", ""}, {"  gate:\n", "  mac27:\n    runs-on: xcode-27\n    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n      - uses: actions/setup-go@v6\n        with:\n          go-version: '1.27.4'\n          cache: false\n      - name: verdict\n        shell: bash\n        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n        run: |\n          printf '%s\\n' \"$WORDS\" > \"$RUNNER_TEMP/words.txt\"\n          MINGOS_FORBIDDEN_WORDS_FILE=\"$RUNNER_TEMP/words.txt\" go tool mingos-test verdict HEAD\n  gate:\n"}, {"needs: [test]", "needs: [test, mac27]"}, {"needs.test.result }}\" = success ]", "needs.test.result }}\" = success ] && [ \"${{ needs.mac27.result }}\" = success ]"}}, "mac_no_version_check(mac27)"},
 		{"the machines as one runs-on list", []edit{{"runs-on: ${{ matrix.os }}", "runs-on: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]"}}, "runs_on_unreadable(test)"},
 		{"a plain step after the verdict", []edit{{"  gate:\n", "      - run: go env\n  gate:\n"}}, "test_job_steps"},
@@ -1591,15 +1576,15 @@ func TestWorkflowGatePassesGoodWorkflowsAndReportsEachBreach(t *testing.T) {
 		{"a shell tracing by option name", []edit{{"        shell: bash\n        env:\n          WORDS", "        shell: bash -o xtrace {0}\n        env:\n          WORDS"}}, "set_x(.jobs.test.steps[3].shell)"},
 		{"sh -x running a script", []edit{{"          got=\"$(sw_vers", "          sh -x ./check.sh\n          got=\"$(sw_vers"}}, "set_x(.jobs.test.steps[2].run)"},
 		{"the shell from the job's defaults, not bash", []edit{{"        shell: bash\n        env:\n          WORDS", "        env:\n          WORDS"}, {"    timeout-minutes: 45\n", "    timeout-minutes: 45\n    defaults:\n      run:\n        shell: pwsh\n"}}, "verdict_step_shape"},
-		{"test job on change requests too", []edit{{"    if: github.event_name == 'merge_group'\n", ""}}, "test_job_not_queue_only(test)"},
-		{"test job on change requests only", []edit{{"    if: github.event_name == 'merge_group'\n", "    if: github.event_name == 'pull_request'\n"}}, "test_job_not_queue_only(test)"},
-		{"test job skipped in the queue on one more condition", []edit{{"    if: github.event_name == 'merge_group'\n", "    if: github.event_name == 'merge_group' && vars.TESTS == 'on'\n"}}, "test_job_not_queue_only(test)"},
+		{"test job skipped by if", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    if: github.event_name == 'merge_group'\n"}}, "test_job_has_if(test)"},
 		{"verdict step skipped for forks", []edit{{"      - name: verdict\n", "      - name: verdict\n        if: github.event.pull_request.head.repo.fork == false\n"}}, "verdict_step_has_if(test.steps[3])"},
 		{"test job may fail", []edit{{"    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: true\n"}}, "continue_on_error(test)"},
 		{"the macOS check may fail", []edit{{"        if: runner.os == 'macOS'\n", "        if: runner.os == 'macOS'\n        continue-on-error: true\n"}}, "continue_on_error(test.steps[2])"},
 		{"gate needs nothing", []edit{{"needs: [test]", "needs: []"}}, "gate_needs_missing(test)"},
 		{"gate without if", []edit{{"    if: always()\n", ""}}, "gate_not_always(gate)"},
 		{"gate if narrowed", []edit{{"if: always()", "if: always() && github.event_name == 'merge_group'"}}, "gate_not_always(gate)"},
+		{"gate checks only for failure", []edit{{"= success ]", "!= failure ]"}}, "gate_no_success(gate)"},
+		{"gate does not read the result", []edit{{"\"${{ needs.test.result }}\"", "\"success\""}}, "gate_no_result_check(test)"},
 		{"no gate job", []edit{{"  gate:\n", "  summary:\n"}}, "gate_missing(jobs)"},
 		{"secret in the job's env", []edit{{"        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", ""}, {"    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n"}}, "secret_outside_verdict_env(.jobs.test.env.WORDS)"},
 		{"secret in the job's env leaves the verdict without it", []edit{{"        env:\n          WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n", ""}, {"    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}\n"}}, "verdict_env_no_secret(test.steps[3])"},
