@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -84,6 +84,7 @@ func actAPI(t *testing.T, w *world, token, endpoint string, extra ...string) ([]
 //
 //mingos:tier 2
 func TestFakeGitHubAnswersActionsChecksAndReleasesInGitHubsShapes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	tok := w.useRunToken()
 	head, parent := w.seed.head, w.seed.base

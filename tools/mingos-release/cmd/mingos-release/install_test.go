@@ -1,4 +1,4 @@
-//go:build (darwin && arm64) || (linux && (amd64 || arm64))
+//go:build (linux && (amd64 || arm64)) || (darwin && arm64 && releasetests)
 
 package main
 
@@ -26,6 +26,7 @@ import (
 //
 //mingos:tier 2
 func TestTheBuiltReleaseInstallsWithTheRealInstaller(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	w.run(w.env(), "build", w.seed.head).ok(t)
 	dir := w.releaseDir()

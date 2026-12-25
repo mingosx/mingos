@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -52,6 +52,7 @@ func bdFilesHolding(t *testing.T, root, s string) []string {
 // out here): the search finds the constant's own file — a known positive,
 // so a search that finds nothing is not read as a pass — and no other.
 func TestTheMachineLoginIsWrittenOutInOneFileOnly(t *testing.T) {
+	t.Parallel()
 	if github.MachineLogin == "" {
 		t.Fatal("github.MachineLogin is empty")
 	}

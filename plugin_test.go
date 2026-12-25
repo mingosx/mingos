@@ -2,13 +2,12 @@ package mingos
 
 // The Claude Code plugin luban@mingosx that this repository is also a
 // marketplace for (intent 2026-12-19「插件前门」): the marketplace and
-// plugin manifests, the one skill and its wording, that the way to install
-// mingos lives only in README (the skill names README's sections and does
-// not copy their steps), README's opening sentence and command, the full
+// plugin manifests, the one skill and its wording, that the one-line
+// commands of README (both languages) and the skill are the same, the full
 // names in every uninstall command, and the plugin's version against a
-// fingerprint of its directory. The full paths the skill and README give
-// are checked against the installer's own layout in
-// install/cmd/mingos-install, which can import the installer's packages.
+// fingerprint of its directory. The full paths the skill gives are checked
+// against the installer's own layout in install/cmd/mingos-install, which
+// can import the installer's packages.
 //
 // Each judge here is one function, run on samples (a good one passes, a
 // bad one is reported) and then on the real files, so a judge that has
@@ -29,8 +28,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	format "github.com/mingosx/mingos/install/contract"
 )
 
 const (
@@ -237,7 +234,7 @@ func TestPluginManifestNamesLubanWithA0xVersionAndTheRepoAsHomepage(t *testing.T
 // .claude-plugin and skills; .claude-plugin holds only plugin.json; skills
 // holds only mingos, and it only SKILL.md (review r2 H1: a script or a
 // reference file beside SKILL.md is a second place the way to install can
-// be written down; the one place is README). Names .DS_Store are left out.
+// be written down). Names .DS_Store are left out.
 func pluginTreeProblems(dir string) []string {
 	var p []string
 	only := func(sub string, allowed ...string) {
@@ -393,7 +390,9 @@ func unquote(v string) string {
 // that the new skill's description must not hold, so that "luban" and
 // these do not pull the model to the old skill or this one to the old
 // requests (他要什么「新插件的 skill 描述里写 mingos 与 `luban@mingosx`，不单写「luban」两个字」;
-// 怎么做「不写「环境、全新安装、更新」这类和旧 luban 抢的词」).
+// 怎么做「不写「环境、全新安装、更新」这类和旧 luban 抢的词」). 更新 and update left the
+// list with intent 2026-12-26「安装链重做」: 他要什么「在 Claude Code 里说「装 mingos」
+// 「更新 mingos」「卸载 mingos」都管用」, so the description may say 更新 mingos.
 // mingosWord is mingos as a word of its own: not part of mingosx, of a
 // path or of an address.
 var mingosWord = regexp.MustCompile(`(^|[^A-Za-z0-9@/._-])mingos([^A-Za-z0-9@/._-]|$)`)
@@ -402,7 +401,7 @@ var mingosWord = regexp.MustCompile(`(^|[^A-Za-z0-9@/._-])mingos([^A-Za-z0-9@/._
 // and describes it, and nothing that changes how it runs.
 var skillFields = []string{"name", "description", "when_to_use", "argument-hint", "license", "metadata"}
 
-var oldLubanWords = []string{"环境", "全新安装", "更新", "environment", "update"}
+var oldLubanWords = []string{"环境", "全新安装", "environment"}
 
 // skillProblems judges the skill's SKILL.md text.
 func skillProblems(text string) []string {
@@ -453,7 +452,7 @@ func skillProblems(text string) []string {
 
 // Intent 测什么「新插件的 skill 描述里写 mingos 与 `luban@mingosx`」:「frontmatter 从第 1 行起；描述含
 // `mingos` 与 `luban@mingosx`；去掉 `luban@mingosx` 后不再有 `luban`；没有 `disable-model-invocation`」;
-// 测什么「第一版只有一个 skill」:「frontmatter 里没有 `allowed-tools`」; 怎么做「不写「环境、全新安装、更新」
+// 测什么「第一版只有一个 skill」:「frontmatter 里没有 `allowed-tools`」; 怎么做「不写「环境、全新安装…」
 // 这类和旧 luban 抢的词」「装上后命令名 `luban:mingos`」.
 // Oracle: the intent's wording rules; Claude Code's skills page for the
 // fields that change what the model reads (when_to_use) and whether it
@@ -461,7 +460,7 @@ func skillProblems(text string) []string {
 // a skill's own hooks. Controls: the intent's own example
 // description passes; one bad in each way is reported.
 func TestSkillDescriptionNamesMingosAndLubanAtMingosxOnly(t *testing.T) {
-	good := "---\nname: mingos\ndescription: 查或装 mingos——luban@mingosx（github.com/mingosx/mingos）带的命令；装 mingos / mingos 装了没 / mingos 什么版本\n---\n\n# body\n"
+	good := "---\nname: mingos\ndescription: 查或装 mingos——luban@mingosx（github.com/mingosx/mingos）带的命令；装 mingos / 更新 mingos / 卸载 mingos / mingos 装了没\n---\n\n# body\n"
 	if p := skillProblems(good); len(p) != 0 {
 		t.Fatalf("the judge refuses the intent's example: %q", p)
 	}
@@ -478,13 +477,11 @@ func TestSkillDescriptionNamesMingosAndLubanAtMingosxOnly(t *testing.T) {
 		"luban in a folded line":              strings.Replace(folded, "带的命令", "luban 带的命令", 1),
 		"环境":                                  strings.Replace(good, "带的命令", "带的环境命令", 1),
 		"全新安装":                                strings.Replace(good, "带的命令", "全新安装", 1),
-		"更新":                                  strings.Replace(good, "带的命令", "更新", 1),
 		"disable-model-invocation":            strings.Replace(good, "name: mingos\n", "name: mingos\ndisable-model-invocation: false\n", 1),
 		"allowed-tools":                       strings.Replace(good, "name: mingos\n", "name: mingos\nallowed-tools: Bash\n", 1),
 		"paths":                               strings.Replace(good, "name: mingos\n", "name: mingos\npaths: \"**/*.go\"\n", 1),
 		"hooks":                               strings.Replace(good, "name: mingos\n", "name: mingos\nhooks:\n  PreToolUse:\n    - command: echo hi\n", 1),
 		"luban in when_to_use":                strings.Replace(good, "name: mingos\n", "name: mingos\nwhen_to_use: luban 装了没\n", 1),
-		"更新 in when_to_use":                   strings.Replace(good, "name: mingos\n", "name: mingos\nwhen_to_use: mingos 更新\n", 1),
 		"context fork":                        strings.Replace(good, "name: mingos\n", "name: mingos\ncontext: fork\nagent: general-purpose\n", 1),
 		"disallowed-tools":                    strings.Replace(good, "name: mingos\n", "name: mingos\ndisallowed-tools: Bash\n", 1),
 		"model":                               strings.Replace(good, "name: mingos\n", "name: mingos\nmodel: haiku\n", 1),
@@ -497,548 +494,6 @@ func TestSkillDescriptionNamesMingosAndLubanAtMingosxOnly(t *testing.T) {
 	}
 	for _, p := range skillProblems(string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))) {
 		t.Errorf("SKILL.md: %s", p)
-	}
-}
-
-// fencedBlocks returns the fenced code blocks of a Markdown text, each
-// with its info string and lines.
-type fenced struct {
-	info  string
-	lines []string
-}
-
-func fencedBlocks(text string) []fenced {
-	var out []fenced
-	var cur *fenced
-	for _, l := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		t := strings.TrimSpace(l)
-		switch {
-		case cur == nil && strings.HasPrefix(t, "```"):
-			cur = &fenced{info: strings.TrimSpace(strings.TrimPrefix(t, "```"))}
-		case cur != nil && t == "```":
-			out = append(out, *cur)
-			cur = nil
-		case cur != nil:
-			cur.lines = append(cur.lines, l)
-		}
-	}
-	if cur != nil {
-		out = append(out, *cur)
-	}
-	return out
-}
-
-// The judge of 「装法只有一份」 was reported twice (review r1 H2, r2 H1)
-// while it was a list of the tools README's steps happen to use: a skill
-// written with another tool went past it. It now stands on what any way
-// of installing a release must name — the release's own files, from the
-// release format (install/contract), the one place they are defined — and
-// on structure: the skill's directory holds SKILL.md and nothing else
-// (TestPluginHasExactlyTheMingosSkillAndNoHooksOrMCP), so there is no
-// script to keep a second copy in. What it still cannot see is a way of
-// installing that names no release file (a wildcard download); that is
-// left to review.
-
-// releaseFileWord matches any file of a release, as a word of its own:
-// the root's and the installer's for every platform, SHA256SUMS, FORMAT.
-var releaseFileWord = func() *regexp.Regexp {
-	var alts []string
-	for _, f := range format.Files() {
-		alts = append(alts, regexp.QuoteMeta(f))
-	}
-	return regexp.MustCompile(`(^|[^A-Za-z0-9_-])(` + strings.Join(alts, "|") + `)([^A-Za-z0-9_-]|$)`)
-}()
-
-// stepTokens are pieces of a step that no file name shows: a release's
-// download address, the installer started on a release directory.
-var stepTokens = []string{"releases/download/", "releases/latest/download", "install --from"}
-
-// squash collapses each run of white space in s to one space.
-func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-// readmeStepLines are the lines of the fenced blocks of README's install
-// and check sections that do something (not a brace, not a change of
-// directory, not a few characters), without the && | or \ that chains
-// them: what a copied step would repeat.
-func readmeStepLines(readme string) []string {
-	var steps []string
-	for _, sec := range strings.Split(readme, "\n## ") {
-		h, _, _ := strings.Cut(sec, "\n")
-		if "## "+h == frozenReadme[0].text || "## "+h == frozenReadme[1].text {
-			steps = append(steps, sec)
-		}
-	}
-	var out []string
-	for _, b := range fencedBlocks(strings.Join(steps, "\n")) {
-		for _, l := range b.lines {
-			t := squash(strings.TrimRight(strings.TrimSpace(l), "&|\\ "))
-			if len(t) < 16 || strings.HasPrefix(t, "cd ") || strings.HasPrefix(t, "Set-Location ") {
-				continue
-			}
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// skillCopyProblems judges a SKILL.md text against README and the release
-// format: it names no release file, holds no step token, and repeats no
-// step line of README (white space squashed on both sides), in whatever
-// Markdown form.
-func skillCopyProblems(skill, readme string) []string {
-	var p []string
-	// A line that uninstalls may name the installer of the download
-	// directory: on Windows it is the one that can uninstall (AGENTS.md,
-	// the release smoke's installed(); review r3 M4).
-	for _, l := range strings.Split(skill, "\n") {
-		if regexp.MustCompile(`\buninstall\b`).MatchString(l) {
-			continue
-		}
-		for _, m := range releaseFileWord.FindAllStringSubmatch(l, -1) {
-			p = append(p, fmt.Sprintf("the skill names the release file %s; README is where the release's files are named", m[2]))
-		}
-	}
-	for _, w := range stepTokens {
-		if strings.Contains(skill, w) {
-			p = append(p, fmt.Sprintf("the skill holds %q, a piece of README's steps", w))
-		}
-	}
-	flat := squash(skill)
-	for _, l := range readmeStepLines(readme) {
-		if strings.Contains(flat, l) {
-			p = append(p, fmt.Sprintf("the skill repeats README's step %q", l))
-		}
-	}
-	return p
-}
-
-// Intent 他要什么「装法只有一份，就是 README；skill 里不抄步骤，只写照 README 那一段做」; 测什么「装法只有一份」:
-// 「SKILL.md 里没有 `curl`、`Invoke-WebRequest`、`shasum` 这类步骤代码块」; 怎么做「skill 里没有下载、核对、安装
-// 的代码块」「用 `curl` 取那个标签上的 raw README」「核不过要卸时先跑已装的 `mingos-install uninstall`、再删
-// `~/mingos-download`」.
-// Oracle: the release format's file list and README's own blocks; a skill
-// naming a release file or holding a piece of README's steps, in any form,
-// has written down a way to install. Controls: a skill that fetches the
-// tag's README in a code block, points at README's sections, names
-// `gh attestation verify` in running text and removes the download
-// directory passes; a step copied as a fenced, a ~~~, an indented block,
-// inline code, a README line pasted with its && dropped, and a way of
-// installing written with other tools (gh release download, sha256sum
-// --check) are reported.
-func TestSkillCopiesNoInstallOrCheckStepFromReadme(t *testing.T) {
-	readme := string(readRepoFile(t, "README.md"))
-	good := "---\nname: mingos\ndescription: d\n---\n\nFind the latest tag and fetch its README:\n\n```sh\ncurl -fsSI https://github.com/mingosx/mingos/releases/latest | grep -i '^location:'\ncurl -fsSL \"https://raw.githubusercontent.com/mingosx/mingos/$tag/README.md\"\n```\n\nRun, as written, the block after your system's label in \"Install without the plugin\"; 核法那段里的 gh attestation verify 失败时卸掉：先用根的完整路径 uninstall，再 `cd ~/mingos-download` 之外删掉 `~/mingos-download`。\n\n```sh\n\"$HOME/.local/bin/mingos\" --version\n```\n"
-	if p := skillCopyProblems(good, readme); len(p) != 0 {
-		t.Fatalf("the judge refuses a skill that fetches README and points at it: %q", p)
-	}
-	if p := skillCopyProblems(good+"\nOn Windows: `& \"$HOME\\mingos-download\\mingos-install_windows_amd64.exe\" uninstall`\n", readme); len(p) != 0 {
-		t.Errorf("the judge refuses the download directory's installer on an uninstall line: %q", p)
-	}
-	lines := readmeStepLines(readme)
-	if len(lines) < 10 {
-		t.Fatalf("README yields only %d step lines; the reading of it is broken", len(lines))
-	}
-	for name, bad := range map[string]string{
-		"a fenced download":                good + "\n```sh\ncurl -fsSLO https://github.com/mingosx/mingos/releases/download/v0.1.0/x\n```\n",
-		"an inline download":               good + "\nThen `curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/x`.\n",
-		"a release file in ~~~":            good + "\n~~~powershell\nInvoke-WebRequest -Uri $u -OutFile mingos-install_windows_amd64.exe\n~~~\n",
-		"an indented check":                good + "\n    shasum -a 256 -c --ignore-missing SHA256SUMS\n",
-		"an inline check":                  good + "\nCheck with `sha256sum --check --ignore-missing SHA256SUMS`.\n",
-		"another tool's download":          good + "\n    gh release download --repo mingosx/mingos --pattern 'mingos_darwin_arm64' --pattern FORMAT\n",
-		"an installer step":                good + "\n    ./x install --from \"$PWD\"\n",
-		"a README line without its &&":     good + "\nThen: " + lines[1] + "\n",
-		"a README line spread over spaces": good + "\nThen:  " + strings.ReplaceAll(lines[len(lines)-1], " ", "   ") + "\n",
-	} {
-		if p := skillCopyProblems(bad, readme); len(p) == 0 {
-			t.Errorf("the judge accepts a skill with %s", name)
-		}
-	}
-	for _, p := range skillCopyProblems(string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md")), readme) {
-		t.Errorf("SKILL.md: %s", p)
-	}
-}
-
-// frozenReadme are the README headings and system labels the skill may
-// name: only added to, never removed (怎么做「冻结表只增不删」). A plugin does
-// not update itself by default, so a skill already installed keeps
-// naming them in every later README it fetches. A heading is a whole
-// line; a label is the start of a line (Windows' runs on to the next line
-// in README).
-var frozenReadme = []struct {
-	heading bool
-	text    string
-}{
-	{true, "## Install without the plugin / 不经插件安装"},
-	{true, "## Check where the files come from / 核对文件从哪来"},
-	{false, "macOS (Apple silicon)"},
-	{false, "Linux (x86-64)"},
-	{false, "Linux (ARM64)"},
-	{false, "Windows (x86-64)"},
-}
-
-// readmeLines splits README into lines.
-func readmeLines(readme string) []string {
-	return strings.Split(strings.ReplaceAll(readme, "\r\n", "\n"), "\n")
-}
-
-// frozenMissing returns the frozen items README no longer holds: a heading
-// not a whole line of it, a label no line starts with.
-func frozenMissing(readme string) []string {
-	lines := readmeLines(readme)
-	var miss []string
-	for _, f := range frozenReadme {
-		found := slices.ContainsFunc(lines, func(l string) bool {
-			if f.heading {
-				return l == f.text
-			}
-			return strings.HasPrefix(l, f.text)
-		})
-		if !found {
-			miss = append(miss, f.text)
-		}
-	}
-	return miss
-}
-
-// readmeHeadings maps each way a skill can name a README "## " heading —
-// the heading without "## ", and each half around " / " — to its line.
-func readmeHeadings(readme string) map[string]string {
-	names := map[string]string{}
-	for _, l := range readmeLines(readme) {
-		if h, ok := strings.CutPrefix(l, "## "); ok {
-			names[h] = l
-			for _, half := range strings.Split(h, " / ") {
-				names[strings.TrimSpace(half)] = l
-			}
-		}
-	}
-	return names
-}
-
-var (
-	// quotedSpans are the ways a skill quotes a name: backticks, straight
-	// and curly double quotes, corner brackets.
-	quotedSpans = regexp.MustCompile("`([^`\n]+)`|\"([^\"\n]+)\"|“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』")
-	// labelShaped is a system label as README writes them: a system's name
-	// and something in brackets after it.
-	labelShaped = regexp.MustCompile(`(?i)(macOS|Linux|Windows) ?[(（][^)）\n]{1,40}[)）]`)
-)
-
-// frozenHas says whether item, a README heading line or label, is frozen.
-func frozenHas(item string) bool {
-	return slices.ContainsFunc(frozenReadme, func(f struct {
-		heading bool
-		text    string
-	}) bool {
-		return f.text == item
-	})
-}
-
-// skillNamesProblems judges a skill against README, from the skill's side
-// (review r1 H3: a name README does not hold must count too, a misspelt
-// label first of all):
-//   - everything the skill writes in the shape of a system label — a
-//     system's name and something in brackets after it — is a frozen
-//     label, character for character. This judge was reported three
-//     times (review r1 H3, r2 M3, r3 M1): telling a misspelt label
-//     (Linux (amd64)) from a remark (Windows (PowerShell)) by its text is
-//     not possible, so it is held in the plainest form, and a remark about
-//     a system is written in another shape ("in PowerShell on Windows",
-//     "Intel Macs");
-//   - every quoted name in the skill that is a README heading (whole or a
-//     half), or starts with "## ", is a frozen heading — a word that only
-//     happens to be a heading's half, in running text, is not a name
-//     (review r1 M3);
-//   - the skill names the install section and the check section.
-func skillNamesProblems(skill, readme string) []string {
-	var p []string
-	for _, l := range labelShaped.FindAllString(skill, -1) {
-		if !slices.ContainsFunc(frozenReadme, func(f struct {
-			heading bool
-			text    string
-		}) bool {
-			return !f.heading && f.text == l
-		}) {
-			p = append(p, fmt.Sprintf("the skill writes %q, shaped like a system label but not a frozen one", l))
-		}
-	}
-	headings := readmeHeadings(readme)
-	for _, m := range quotedSpans.FindAllStringSubmatch(skill, -1) {
-		q := strings.TrimSpace(strings.Join(m[1:], ""))
-		if line, ok := headings[strings.TrimPrefix(q, "## ")]; ok {
-			if !frozenHas(line) {
-				p = append(p, fmt.Sprintf("the skill names %q (README's %q), which the frozen table does not hold", q, line))
-			}
-		} else if strings.HasPrefix(q, "## ") {
-			p = append(p, fmt.Sprintf("the skill names the heading %q, which README does not hold", q))
-		}
-	}
-	for _, h := range []string{frozenReadme[0].text, frozenReadme[1].text} {
-		named := false
-		for n, line := range headings {
-			if line == h && len(n) >= 4 && strings.Contains(skill, n) {
-				named = true
-			}
-		}
-		if !named {
-			p = append(p, fmt.Sprintf("the skill does not name README's %q", h))
-		}
-	}
-	sort.Strings(p)
-	return p
-}
-
-// smokeLabels are the labels .github/smoke.sh finds README's install blocks
-// by, each with the kind of fenced block it takes (its label='…' and
-// fence=… on one line).
-func smokeLabels(script string) map[string]string {
-	out := map[string]string{}
-	for _, m := range regexp.MustCompile(`label='([^']+)'[^\n]*fence=(\w+)`).FindAllStringSubmatch(script, -1) {
-		out[m[1]] = m[2]
-	}
-	return out
-}
-
-// smokeHeadings are the literal arguments of the smoke script's block calls.
-func smokeHeadings(script string) []string {
-	var out []string
-	for _, m := range regexp.MustCompile(`block ['"]([^'"$]+)['"]`).FindAllStringSubmatch(script, -1) {
-		out = append(out, m[1])
-	}
-	return out
-}
-
-// blockAfterLabel says whether README holds, after the line starting with
-// label and before the next "## " heading or the next line starting with
-// another of labels, a fenced block of kind fence (review r1 L2: the label
-// is not enough, the skill runs the block after it).
-func blockAfterLabel(readme, label, fence string, labels []string) bool {
-	lines := readmeLines(readme)
-	for i, l := range lines {
-		if !strings.HasPrefix(l, label) {
-			continue
-		}
-		for _, n := range lines[i+1:] {
-			if strings.HasPrefix(n, "## ") || slices.ContainsFunc(labels, func(o string) bool { return o != label && strings.HasPrefix(n, o) }) {
-				break
-			}
-			if n == "```"+fence {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// Intent 测什么「装法只有一份，就是 README」:「它点名的标题与系统标签全在冻结表里、冻结表每项都在 README 里（系统标签
-// 按行首前缀认）、冻结表包含发版冒烟认的那几个标签；删掉 README 里冻结表的任一项 → 红」.
-// Oracle: README itself for what is there; .github/smoke.sh for the labels
-// the release smoke finds blocks by, and the kind of block each takes
-// (they are what was proven to install). Controls: README with any one
-// frozen item's line removed is reported; README with a label's block
-// removed is reported; a skill naming a README heading that is not frozen,
-// a misspelt label, a heading README does not hold, or neither section is
-// reported; a word that is a heading's half, in running text, is not.
-func TestSkillNamesOnlyFrozenReadmeHeadingsAndLabels(t *testing.T) {
-	readme := string(readRepoFile(t, "README.md"))
-	if miss := frozenMissing(readme); len(miss) != 0 {
-		t.Errorf("README no longer holds the frozen %q", miss)
-	}
-	for _, f := range frozenReadme {
-		var kept []string
-		for _, l := range readmeLines(readme) {
-			if (f.heading && l == f.text) || (!f.heading && strings.HasPrefix(l, f.text)) {
-				continue
-			}
-			kept = append(kept, l)
-		}
-		if miss := frozenMissing(strings.Join(kept, "\n")); !slices.Contains(miss, f.text) {
-			t.Errorf("README without %q is not reported", f.text)
-		}
-	}
-	script := string(readRepoFile(t, ".github/smoke.sh"))
-	labels, heads := smokeLabels(script), smokeHeadings(script)
-	if len(labels) < 4 || len(heads) < 1 {
-		t.Fatalf("the smoke script yields labels %q and headings %q; the reading of it is broken", labels, heads)
-	}
-	var names []string
-	for l := range labels {
-		names = append(names, l)
-	}
-	sort.Strings(names)
-	for _, l := range names {
-		if !frozenHas(l) {
-			t.Errorf("the release smoke finds README's blocks by %q, which the frozen table does not hold", l)
-		}
-		if !blockAfterLabel(readme, l, labels[l], names) {
-			t.Errorf("README has no ```%s block after %q", labels[l], l)
-		}
-	}
-	for _, h := range heads {
-		if !slices.ContainsFunc(frozenReadme, func(f struct {
-			heading bool
-			text    string
-		}) bool {
-			return f.heading && strings.HasPrefix(f.text, h)
-		}) {
-			t.Errorf("the release smoke finds README's block by %q, which no frozen heading starts with", h)
-		}
-	}
-	// The check section holds a block of each kind the labels take: the
-	// smoke runs the first of that kind after its heading (review r2 L3).
-	kinds := map[string]bool{}
-	for _, k := range labels {
-		kinds[k] = true
-	}
-	for k := range kinds {
-		if !blockAfterLabel(readme, frozenReadme[1].text, k, nil) {
-			t.Errorf("README has no ```%s block in %q", k, frozenReadme[1].text)
-		}
-	}
-	// Control for blockAfterLabel: the first label's block cut out.
-	cut := readme
-	if i := strings.Index(cut, names[0]); i >= 0 {
-		if j := strings.Index(cut[i:], "```"+labels[names[0]]); j >= 0 {
-			cut = cut[:i+j] + strings.Replace(cut[i+j:], "```"+labels[names[0]], "```text", 1)
-		}
-	}
-	if blockAfterLabel(cut, names[0], labels[names[0]], names) {
-		t.Errorf("README with the block after %q changed to text is not reported", names[0])
-	}
-
-	good := "---\nname: mingos\ndescription: d\n---\nIn \"Install without the plugin\", run the block after `macOS (Apple silicon)`; then the block of 「核对文件从哪来」. 等他回一句许可; 问题反馈给他. In PowerShell on Windows save it as .ps1; on Intel Macs and on Windows on ARM there is no release: stop.\n"
-	if p := skillNamesProblems(good, readme); len(p) != 0 {
-		t.Fatalf("the judge refuses a skill naming frozen items: %q", p)
-	}
-	for name, bad := range map[string]string{
-		"README's \"Running the tests\"":       good + "See \"Running the tests\".\n",
-		"a misspelt label":                     good + "On Linux, the block after `Linux (x86_64)`.\n",
-		"a label in another case":              good + "On `linux (arm64)` run it.\n",
-		"a label in full-width brackets":       good + "On `Linux（x86-64）` run it.\n",
-		"Linux (amd64)":                        good + "On `Linux (amd64)` run it.\n",
-		"Linux (x64)":                          good + "On Linux (x64) run it.\n",
-		"a remark in a label's shape":          good + "On Windows (PowerShell) run it.\n",
-		"a heading README does not hold":       good + "See \"## Install in Claude Code\".\n",
-		"the quoted half 许可, a heading's half": good + "See 「许可」.\n",
-	} {
-		if p := skillNamesProblems(bad, readme); len(p) == 0 {
-			t.Errorf("the judge accepts a skill naming %s", name)
-		}
-	}
-	if p := skillNamesProblems("---\nname: mingos\ndescription: d\n---\nFollow README.\n", readme); len(p) == 0 {
-		t.Errorf("the judge accepts a skill naming neither section")
-	}
-	for _, p := range skillNamesProblems(string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md")), readme) {
-		t.Errorf("SKILL.md: %s", p)
-	}
-}
-
-// smokeWindowsStart is how .github/smoke.sh starts README's Windows block:
-// the words from powershell.exe through -File on its line.
-func smokeWindowsStart(script string) string {
-	m := regexp.MustCompile(`powershell\.exe [^\n"]*?-File`).FindString(script)
-	return m
-}
-
-// Intent 怎么做「Windows 把代码块存成 `.ps1`，逐字照发版冒烟的起法 `powershell.exe -NoProfile
-// -NonInteractive -ExecutionPolicy Bypass -File` 起（桌面版 Windows 默认禁止跑脚本）」.
-// Oracle: the release smoke script, which ran README's Windows block that
-// way on the hosted Windows; the skill holds the same words.
-func TestSkillStartsTheWindowsBlockTheWayTheReleaseSmokeDoes(t *testing.T) {
-	start := smokeWindowsStart(string(readRepoFile(t, ".github/smoke.sh")))
-	if !strings.Contains(start, "-ExecutionPolicy Bypass") {
-		t.Fatalf("the smoke script's start of the Windows block reads %q; the reading of it is broken", start)
-	}
-	skill := string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))
-	if !strings.Contains(skill, start) {
-		t.Errorf("SKILL.md does not start the Windows block with %q", start)
-	}
-	if !strings.Contains(skill, ".ps1") {
-		t.Errorf("SKILL.md does not have the Windows block saved as a .ps1 file")
-	}
-}
-
-// Intent 他要什么「他说装，报结果时写明「来源证明没核」，不许说成核过」.
-// Oracle: the intent's phrase. The skill is the only place that tells the
-// AI what to report; it must hold the phrase it is to report.
-func TestSkillTellsToReportTheAttestationAsNotChecked(t *testing.T) {
-	skill := string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))
-	if !strings.Contains(skill, "来源证明没核") {
-		t.Errorf("SKILL.md does not hold 「来源证明没核」, what the AI reports when it installs on the checksum alone")
-	}
-}
-
-const (
-	openingSentence = "装 mingos，插件在 mingosx/mingos"
-	installCommand  = "claude plugin install luban --marketplace mingosx/mingos"
-	renameSentence  = "暂名 mingos，以后改名 luban"
-	// What to do when the install command fails because a marketplace named
-	// mingosx is already there from another source ([裁] 2026-12-19 13:02:
-	// beside the command, in README's two languages; in session 1 the
-	// skill is not there yet, and Claude Code's own error suggests removing
-	// that marketplace, which would remove every plugin of it).
-	nameTakenEN = "If it fails with name_taken (a marketplace named mingosx is already there from another source), stop: do not remove that marketplace"
-	nameTakenZH = "报 name_taken（已有一个叫 mingosx 的市场来自别处）就停下，不去摘那个市场"
-)
-
-// readmeTopProblems judges README's opening: the sentence and the command
-// stand before the install-without-the-plugin section, and the rename
-// sentence is somewhere in README.
-func readmeTopProblems(readme string) []string {
-	var p []string
-	top, _, ok := strings.Cut(readme, "\n"+frozenReadme[0].text+"\n")
-	if !ok {
-		return []string{fmt.Sprintf("README has no %q line", frozenReadme[0].text)}
-	}
-	// Backticks and line breaks are how README sets its text, not what it
-	// says (review r2 M5, r3 M2): white space and backticks are dropped on
-	// both sides before comparing.
-	bare := func(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "")), "") }
-	top, whole := bare(top), bare(readme)
-	for _, s := range []string{openingSentence, installCommand, nameTakenEN, nameTakenZH} {
-		if !strings.Contains(top, bare(s)) {
-			p = append(p, fmt.Sprintf("README does not hold %q before %q", s, frozenReadme[0].text))
-		}
-	}
-	if !strings.Contains(whole, bare(renameSentence)) {
-		p = append(p, fmt.Sprintf("README does not hold %q", renameSentence))
-	}
-	return p
-}
-
-// Intent 测什么「README 加两段」「开口那一句带上插件地址」:「README 里有「装 mingos，插件在 mingosx/mingos」那句、
-// `claude plugin install luban --marketplace mingosx/mingos` 原文、「暂名 mingos，以后改名 luban」那句」;
-// 他要什么「README 最上面写同一句和对应的命令」; 他要什么「插件市场名 `mingosx` 已被别的来源登记时停下告诉他，
-// 绝不顺手摘掉那个市场」with [裁] 2026-12-19 13:02 (README beside the command says so).
-// Oracle: the intent's words, exactly. Control: the same README with the
-// sentence moved below the first install section is reported.
-func TestReadmeOpensWithTheSentenceAndTheInstallCommand(t *testing.T) {
-	readme := string(readRepoFile(t, "README.md"))
-	for _, p := range readmeTopProblems(readme) {
-		t.Errorf("%s", p)
-	}
-	// Controls, each wrong in one way only (review r2 M1): all of it below
-	// the section; one sentence missing; the same with names in backticks
-	// passes.
-	all := openingSentence + "\n\n    " + installCommand + "\n\n" + nameTakenEN + " " + nameTakenZH + "\n\n" + renameSentence + "\n"
-	right := "# mingos\n\n" + all + "\n" + frozenReadme[0].text + "\n"
-	if p := readmeTopProblems(right); len(p) != 0 {
-		t.Fatalf("the judge refuses a right README: %q", p)
-	}
-	if p := readmeTopProblems(strings.ReplaceAll(right, "name_taken", "`name_taken`")); len(p) != 0 {
-		t.Errorf("the judge refuses name_taken in backticks: %q", p)
-	}
-	wrapped := strings.Replace(strings.Replace(right, "from another source", "from another\nsource", 1), "就停下，", "就停下，\n", 1)
-	if p := readmeTopProblems(wrapped); len(p) != 0 {
-		t.Errorf("the judge refuses the sentences wrapped over lines: %q", p)
-	}
-	if p := readmeTopProblems("# mingos\n\n" + frozenReadme[0].text + "\n\n" + all); len(p) == 0 {
-		t.Errorf("the judge accepts the sentences and command placed below %q", frozenReadme[0].text)
-	}
-	for _, missing := range []string{openingSentence, installCommand, nameTakenEN, nameTakenZH, renameSentence} {
-		if p := readmeTopProblems(strings.Replace(right, missing, "", 1)); len(p) == 0 {
-			t.Errorf("the judge accepts a README without %q", missing)
-		}
 	}
 }
 
@@ -1557,129 +1012,70 @@ func TestSkillRunsMingosOnlyByItsFullPath(t *testing.T) {
 	}
 }
 
-// Intent 怎么做「先跟 `releases/latest` 的跳转拿到最新发布的标签，用 `curl` 取那个标签上的 raw README」; 弃了的
-// 「引主干上的 README（可能领先于还没发的版本，冒烟证过能装上那一版的是发版那个提交上的那份）」(review r2 拿不准 3).
-// Oracle: the intent. Judged: the skill names the latest-release address
-// and the raw README address of the repository on a line that fetches it
-// with curl (怎么做「用 `curl` 取…（不用网页摘要工具，它会转述命令）」), and no address of the
-// README on a branch, a written-out tag or a commit. Controls: those
-// spellings are reported; the tag in a variable is not.
-func TestSkillReadsTheReadmeOfTheLatestReleasesTag(t *testing.T) {
-	// A branch's README, or one release's written out (review r3 L1): the
-	// skill outlives the release it was written at.
-	branchReadme := regexp.MustCompile(`raw\.githubusercontent\.com/mingosx/mingos/(main/|master/|HEAD/|refs/|v[0-9]+\.[0-9]+\.[0-9]+/|[0-9a-f]{7,40}/)|github\.com/mingosx/mingos/blob/`)
-	for _, bad := range []string{
-		"https://raw.githubusercontent.com/mingosx/mingos/main/README.md",
-		"https://raw.githubusercontent.com/mingosx/mingos/HEAD/README.md",
-		"https://github.com/mingosx/mingos/blob/main/README.md",
-		"https://raw.githubusercontent.com/mingosx/mingos/v0.1.0/README.md",
-		"https://raw.githubusercontent.com/mingosx/mingos/refs/tags/v0.1.0/README.md",
-		"https://raw.githubusercontent.com/mingosx/mingos/fa7a71e0123456789abcdef0123456789abcdef0/README.md",
-	} {
-		if !branchReadme.MatchString(bad) {
-			t.Errorf("the judge accepts %q", bad)
-		}
-	}
-	if branchReadme.MatchString("https://raw.githubusercontent.com/mingosx/mingos/$tag/README.md") {
-		t.Errorf("the judge reports the tag's README")
-	}
-	skill := string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))
-	for _, want := range []string{"github.com/mingosx/mingos/releases/latest", "raw.githubusercontent.com/mingosx/mingos/"} {
-		if !strings.Contains(skill, want) {
-			t.Errorf("SKILL.md does not name %s", want)
-		}
-	}
-	// Fetched with curl, as written (review r4 M2): a web summary tool
-	// retells commands. Judged: a line of the skill holds both curl and
-	// the raw README address.
-	if !slices.ContainsFunc(strings.Split(skill, "\n"), func(l string) bool {
-		return strings.Contains(l, "curl ") && strings.Contains(l, "raw.githubusercontent.com/mingosx/mingos/")
-	}) {
-		t.Errorf("SKILL.md has no line fetching the raw README with curl")
-	}
-	if m := branchReadme.FindString(skill); m != "" {
-		t.Errorf("SKILL.md names the README of a branch: %q", m)
-	}
+// gtLines are the four one-line commands, written out from intent
+// 2026-12-26「安装链重做」他要什么: install on macOS and Linux, on Windows,
+// uninstall on macOS and Linux, on Windows.
+var gtLines = []string{
+	"curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh",
+	"irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex",
+	"curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh",
+	"irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex",
 }
 
-// Intent 怎么做「核不过要卸时先跑已装的 `mingos-install uninstall`、再删 `~/mingos-download`」; 测什么「核来源证明照
-// README 现在的顺序」:「核法那一段失败 → AI 卸掉刚装的并告诉他」(review r4 M1, r5 M1).
-// Oracle: where the programs are. The installed installer's place moves
-// with XDG_DATA_HOME, so a skill does not spell it out: on macOS and Linux
-// the root, at its full path, uninstalls — it hands uninstall to the
-// installed installer (the root's own tests and the release smoke uninstall
-// that way); on Windows the root cannot delete a running program
-// (AGENTS.md), so the installer of the download directory does — the
-// directory README's Windows block makes, the file name the release format
-// gives. This judge was reported twice (r4 M1, r5 M1): it is held in the
-// plainest form — the two lines, each written one way, both there, and
-// nothing else uninstalls: no root's uninstall on Windows, no installed
-// installer's place; and the download directory, which is removed after,
-// named. Controls: the right text passes; each line missing, the Windows
-// root's uninstall, another download directory, another file name and the
-// installed installer's place are reported.
-func TestSkillUninstallsWithProgramsThatAreThere(t *testing.T) {
-	readme := string(readRepoFile(t, "README.md"))
-	dir := regexp.MustCompile(`"(\$HOME\\[A-Za-z0-9_.-]+)"`).FindStringSubmatch(readme)
-	if dir == nil {
-		t.Fatalf(`README's Windows block makes no "$HOME\…" download directory; the reading of it is broken`)
+// gtLineProblems judges one text: it holds each of the four lines as they
+// are, and with those taken out no other address of the repository's raw
+// files or of a release's files is left — a second way to install or
+// uninstall, or one of the lines spelled differently.
+func gtLineProblems(text string) []string {
+	var p []string
+	rest := text
+	for _, l := range gtLines {
+		if !strings.Contains(text, l) {
+			p = append(p, fmt.Sprintf("does not hold %q", l))
+		}
+		rest = strings.ReplaceAll(rest, l, "")
 	}
-	unixRoot := regexp.MustCompile("`~/([^`\\s]+/mingos)`").FindStringSubmatch(readme)
-	if unixRoot == nil {
-		t.Fatalf("README gives no `~/…/mingos` place for the root; the reading of it is broken")
-	}
-	var winInstaller string
-	for _, pl := range format.Platforms {
-		if pl.GOOS == "windows" {
-			winInstaller = dir[1] + `\` + format.FileName(format.InstallerName, pl.GOOS, pl.GOARCH)
+	for _, addr := range []string{"raw.githubusercontent.com/mingosx/mingos", "releases/latest/download"} {
+		if strings.Contains(rest, addr) {
+			p = append(p, fmt.Sprintf("holds %s outside the four lines", addr))
 		}
 	}
-	if winInstaller == "" {
-		t.Fatal("the release format has no Windows platform")
+	return p
+}
+
+// Intent 2026-12-26「安装链重做」测什么「两份内容一样」:「两份 README 与 skill 里的安装、卸载各行
+// 逐字相同」; 他要什么「安装在 macOS 与 Linux 上是…，Windows 上是…」「卸载是…」.
+// Oracle: the intent's own lines, character for character, in each of the
+// three texts; what stands around them (wording, headings, the links
+// between the languages) is not judged. Controls: a text holding the four
+// passes; one without a line, one with a line spelled another way beside
+// it, and one with a download address of its own are reported.
+func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T) {
+	good := "# x\n\n```sh\n" + gtLines[0] + "\n```\n\n`" + gtLines[1] + "`\n\n" + gtLines[2] + "\n" + gtLines[3] + "\n"
+	if p := gtLineProblems(good); len(p) != 0 {
+		t.Fatalf("the judge refuses a text with the four lines: %q", p)
 	}
-	unixLine := `"$HOME/` + unixRoot[1] + `" uninstall`
-	winLine := `& "` + winInstaller + `" uninstall`
-	judge := func(skill string) []string {
-		var p []string
-		for _, want := range []string{unixLine, winLine, "~/mingos-download"} {
-			if !strings.Contains(skill, want) {
-				p = append(p, fmt.Sprintf("does not hold %s", want))
-			}
+	for _, l := range gtLines {
+		if p := gtLineProblems(strings.Replace(good, l, "", 1)); len(p) == 0 {
+			t.Errorf("the judge accepts a text without %q", l)
 		}
-		for _, l := range strings.Split(skill, "\n") {
-			if regexp.MustCompile(`(?i)programs[/\\]mingos-install`).MatchString(l) {
-				p = append(p, fmt.Sprintf("names the installed installer's place, which moves with XDG_DATA_HOME: %q", strings.TrimSpace(l)))
-			}
-			if !regexp.MustCompile(`\buninstall\b`).MatchString(l) {
-				continue
-			}
-			if strings.Contains(l, "mingos-install") && !strings.Contains(l, winLine) {
-				p = append(p, fmt.Sprintf("uninstalls with an installer other than %s: %q", winLine, strings.TrimSpace(l)))
-			}
-			if regexp.MustCompile(`mingos\.exe["']?\s+uninstall`).MatchString(l) {
-				p = append(p, fmt.Sprintf("uninstalls through the root on Windows, which cannot delete a running program: %q", strings.TrimSpace(l)))
-			}
-		}
-		return p
 	}
-	good := "Then `" + unixLine + "`; on Windows `" + winLine + "`; then remove ~/mingos-download.\n"
-	if p := judge(good); len(p) != 0 {
-		t.Fatalf("the judge refuses the two uninstall lines: %q", p)
-	}
-	for _, bad := range []string{
-		"Then `" + unixLine + "`; then remove ~/mingos-download.\n",
-		"On Windows `" + winLine + "`; then remove ~/mingos-download.\n",
-		"Then `" + unixLine + "`; on Windows `" + winLine + "`.\n",
-		good + "Or `& \"$env:LOCALAPPDATA\\Programs\\mingos\\mingos.exe\" uninstall`.\n",
-		good + "Or `& \"" + strings.Replace(winInstaller, "mingos-download", "Downloads", 1) + "\" uninstall`.\n",
-		good + "Or `& \"" + strings.Replace(winInstaller, "windows_amd64", "windows_arm64", 1) + "\" uninstall`.\n",
-		good + "Or `\"$HOME/.local/share/mingos/programs/mingos-install\" uninstall`.\n",
+	for _, more := range []string{
+		"curl -sSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | bash",
+		"curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS",
 	} {
-		if p := judge(bad); len(p) == 0 {
-			t.Errorf("the judge accepts %q", bad)
+		if p := gtLineProblems(good + more + "\n"); len(p) == 0 {
+			t.Errorf("the judge accepts %q beside the four lines", more)
 		}
 	}
-	for _, p := range judge(string(readRepoFile(t, "plugins/luban/skills/mingos/SKILL.md"))) {
-		t.Errorf("SKILL.md %s", p)
+	for _, f := range []string{"README.md", "README.zh-CN.md", "plugins/luban/skills/mingos/SKILL.md"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(f)))
+		if err != nil {
+			t.Errorf("%s cannot be read: %v", f, err)
+			continue
+		}
+		for _, p := range gtLineProblems(string(data)) {
+			t.Errorf("%s %s", f, p)
+		}
 	}
 }

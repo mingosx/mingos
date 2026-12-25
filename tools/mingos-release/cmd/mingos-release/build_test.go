@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -38,6 +38,7 @@ import (
 //
 //mingos:tier 2
 func TestBuildCompilesTheNamedCommitInACloneWhateverTheMainCheckoutHolds(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	marker := "UNTRACKED-" + "MARKER-" + "d41c"
 	mainGo := filepath.Join(w.local, "root", "cmd", "mingos", "main.go")
@@ -104,6 +105,7 @@ func TestBuildCompilesTheNamedCommitInACloneWhateverTheMainCheckoutHolds(t *test
 //
 //mingos:tier 2
 func TestBuildReplacesTheWholeReleaseDirectory(t *testing.T) {
+	t.Parallel()
 	for _, xdg := range []bool{false, true} {
 		t.Run(map[bool]string{false: "HOME", true: "XDG_CACHE_HOME"}[xdg], func(t *testing.T) {
 			w := newWorld(t, "plain")
@@ -150,6 +152,7 @@ func TestBuildReplacesTheWholeReleaseDirectory(t *testing.T) {
 //
 //mingos:tier 2
 func TestBuildRefusesProductsHoldingAListedWordOrAHomePath(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		variant string
 		out     bool
@@ -232,6 +235,7 @@ func r2PrintsNothingPrivate(t *testing.T, w *world, r result) {
 //
 //mingos:tier 2
 func TestBuildWithoutTheWordListRefusesAndLeavesTheReleaseDirectory(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	w.write(filepath.Join(w.releaseDir(), "mingos_darwin_arm64"), "an earlier release\n")
 	before := dirFiles(t, w.releaseDir())
@@ -301,6 +305,7 @@ func bdCheckRelease(t *testing.T, dir, c string) {
 //
 //mingos:tier 2
 func TestBuildWithOutPutsTheReleaseThereAndLeavesTheFixedDirectoryAlone(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		name        string
 		joined      bool // --out=<dir>
@@ -361,6 +366,7 @@ func TestBuildWithOutPutsTheReleaseThereAndLeavesTheFixedDirectoryAlone(t *testi
 //
 //mingos:tier 2
 func TestBuildIgnoresTheCallersGOFLAGS(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	w.run(w.env("GOFLAGS=-tags=x"), "build", w.seed.head).ok(t)
 	bdCheckRelease(t, w.releaseDir(), w.seed.head)
@@ -428,6 +434,7 @@ func bdAppeared(before, after []string) []string {
 //
 //mingos:tier 2
 func TestBuildThatFailsPartWayLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
 	t.Run("the judge sees a leftover", func(t *testing.T) {
 		dir := t.TempDir()
 		before := bdEntries(t, dir)
@@ -509,20 +516,22 @@ func TestBuildThatFailsPartWayLeavesNothingBehind(t *testing.T) {
 // Intent 测什么「这一版就是 v0.1.0」:「标签是 `v` 加两个程序的 `--version`，没有后缀；两个不一致 → 拒」;
 // 他要什么「每次发版抬中间那位、只修错抬最后一位，不加 -beta 后缀」. The tag is what build reports
 // (the release workflow hands it to the step that makes the draft).
-// Oracle: the plain module (both programs 0.1.0) builds with tag v0.1.0;
-// variant v020 (both 0.2.0) with tag v0.2.0 — the tag follows the version
-// the programs carry, not a constant; variant bdbeta (both 0.1.0-beta) is
-// refused with build_failed; variant bdsplit (the root 0.1.0, the
-// installer 0.2.0) is refused with build_failed. A refused build leaves the
+// Oracle: the plain module builds with tag v and the version its source
+// carries; variant rtnext (both programs another version) with that one's
+// tag — the tag follows the version the programs carry, not a constant;
+// variant bdbeta (both with a -beta suffix) is refused with build_failed;
+// variant bdsplit (the installer's version not the root's) is refused with
+// build_failed. A refused build leaves the
 // fixed release directory, which holds an earlier release, as before.
 //
 //mingos:tier 2
 func TestBuildTagIsVPlusTheProgramsVersionWithoutASuffix(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		variant, tag, code string
 	}{
-		{"plain", "v0.1.0", ""},
-		{"v020", "v0.2.0", ""},
+		{"plain", "v" + rtVersion(t), ""},
+		{"rtnext", "v" + rtNextVersion, ""},
 		{"bdbeta", "", "build_failed"},
 		{"bdsplit", "", "build_failed"},
 	} {

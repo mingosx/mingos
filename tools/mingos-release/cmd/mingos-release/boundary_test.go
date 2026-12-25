@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -30,6 +30,7 @@ var fixedCodes = []string{"usage", "unknown_commit", "no_word_list", "no_token",
 //
 //mingos:tier 2
 func TestReleaseToolVersionNamesTheToolAndTouchesNothing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	refs, checkout := w.remoteRefs(), w.tree(w.local)
 	for name, env := range map[string][]string{
@@ -66,6 +67,7 @@ func TestReleaseToolVersionNamesTheToolAndTouchesNothing(t *testing.T) {
 //
 //mingos:tier 2
 func TestReleaseToolHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	refs, checkout := w.remoteRefs(), w.tree(w.local)
 	head := w.seed.head
@@ -139,6 +141,7 @@ func TestReleaseToolHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(
 //
 //mingos:tier 2
 func TestReleaseToolRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	refs, checkout := w.remoteRefs(), w.tree(w.local)
 	head := w.seed.head
@@ -195,6 +198,7 @@ func TestReleaseToolRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) 
 //
 //mingos:tier 2
 func TestReleaseToolBrokenPipeAndAnUnattendedStdinDoNotChangeTheResult(t *testing.T) {
+	t.Parallel()
 	closed := func(t *testing.T) *os.File {
 		r, wr, err := os.Pipe()
 		if err != nil {
@@ -233,6 +237,7 @@ func TestReleaseToolBrokenPipeAndAnUnattendedStdinDoNotChangeTheResult(t *testin
 //
 //mingos:tier 2
 func TestGoToolStartsTheReleaseTool(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	r := w.runWith(runOpts{bin: goBin()}, w.env(), "tool", "mingos-release", "--version")
 	r.ok(t)

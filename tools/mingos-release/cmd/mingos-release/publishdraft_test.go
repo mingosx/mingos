@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -131,6 +131,7 @@ func pdOnePublishingWrite(w *world, n int) {
 //
 //mingos:tier 2
 func TestPublishDraftMakesTheDraftHeSawPublicWithOneCallAndJudgesItByTheReleaseReadBack(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	p := pdMakeReady(w, w.seed.head)
 	n := len(w.calls())
@@ -161,6 +162,7 @@ func TestPublishDraftMakesTheDraftHeSawPublicWithOneCallAndJudgesItByTheReleaseR
 //
 //mingos:tier 2
 func TestPublishDraftPreviewsWithDryRunAndWithoutYesPublishesNothing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	p := pdMakeReady(w, w.seed.head)
 	before := mustJSON(w.gh().Releases)
@@ -283,6 +285,7 @@ func pdEditDraft(w *world, id int64, edit func(s *ghState, r *ghRelease)) {
 //
 //mingos:tier 2
 func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head, parent := base.seed.head, base.seed.base
 	for _, row := range []struct {
@@ -553,6 +556,7 @@ func TestPublishDraftRefusesBeforeAnyWriteUnlessEveryPremiseHolds(t *testing.T) 
 //
 //mingos:tier 2
 func TestPublishDraftTakesItsOutcomeFromTheReleaseReadBackAfterThePublishingCall(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	for _, row := range []struct {
@@ -658,6 +662,7 @@ func TestPublishDraftTakesItsOutcomeFromTheReleaseReadBackAfterThePublishingCall
 //
 //mingos:tier 2
 func TestPublishIsRetiredAndTheCommandsAreBuildGuardDraftAndPublishDraft(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	w.run(w.env(), "publish", w.seed.head, "--dry-run").errorObject(t, "usage")
 	w.run(w.env(), "publish", w.seed.head, "--yes").errorObject(t, "usage")
