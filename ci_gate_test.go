@@ -270,7 +270,8 @@ func TestTheGateIsGreenOnlyForAWholeQueueRunAndSaysAChangeRequestWasNotTested(t 
 		{"a deleted head repository is green", goodWorkflow, `[ "$HEAD_REPO" = "$REPO" ]`, `[ -z "$HEAD_REPO" ] || [ "$HEAD_REPO" = "$REPO" ]`},
 		{"a change request is green without a word", goodWorkflow, `echo "not tested here: the merge queue runs the six machines"`, `echo ok`},
 		{"a change request is red", goodWorkflow, "            exit 0\n", "            exit 1\n"},
-		{"a fork is told by comparing a boolean with a string, which lets every fork through", goodWorkflow, `${{ github.repository }}`, `${{ github.event.pull_request.head.repo.fork != 'true' }}`},
+		{"a boolean is compared with a string, which GitHub never finds equal", strings.Replace(goodWorkflow, `[ "$HEAD_REPO" = "$REPO" ]`, `[ "$HEAD_REPO" = true ]`, 1),
+			`${{ github.event.pull_request.head.repo.full_name }}`, `${{ github.event.pull_request.head.repo.fork == 'false' }}`},
 		{"an expression nobody here knows", goodWorkflow, `${{ github.repository }}`, `${{ vars.REPO }}`},
 	} {
 		if !strings.Contains(r.src, r.old) {
