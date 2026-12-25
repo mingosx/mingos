@@ -128,19 +128,29 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 }
 
 // Intent 2026-12-26 测什么「没有记录、根还在 → 报失败，说出程序在哪」, 他要什么「程序还在盘上，卸载就不许报「早就卸了」」.
-// Oracle: a root in its place and no record: record_missing, details.path
-// the root, which is left; the lock is not (怎么做「卸载删锁文件挂在拿到锁之后的每一条返回路上」).
-func TestAnUninstallThatFindsARootAndNoRecordFailsAndSaysWhereItIs(t *testing.T) {
-	h := newHome(t)
-	h.write(t, h.places.Root, "a root")
-	f := h.fails(t, realClock, "uninstall")
-	if f.Code != "record_missing" || f.Details.Path != h.places.Root {
-		t.Errorf("code %q, details.path %q; want record_missing and %q", f.Code, f.Details.Path, h.places.Root)
+// Oracle: no record, and one of the two programs in its place — the root,
+// or the installer alone, as when the root was deleted by hand:
+// record_missing, details.path that program, which is left; the lock is
+// not (怎么做「卸载删锁文件挂在拿到锁之后的每一条返回路上」).
+func TestAnUninstallThatFindsAProgramAndNoRecordFailsAndSaysWhereItIs(t *testing.T) {
+	for name, at := range map[string]func(layout.Places) string{
+		"the root":      func(p layout.Places) string { return p.Root },
+		"the installer": func(p layout.Places) string { return p.Installer },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			program := at(h.places)
+			h.write(t, program, "a program")
+			f := h.fails(t, realClock, "uninstall")
+			if f.Code != "record_missing" || f.Details.Path != program {
+				t.Errorf("code %q, details.path %q; want record_missing and %q", f.Code, f.Details.Path, program)
+			}
+			if data, err := os.ReadFile(program); err != nil || string(data) != "a program" {
+				t.Errorf("the program was touched: %q, %v", data, err)
+			}
+			h.noLock(t)
+		})
 	}
-	if data, err := os.ReadFile(h.places.Root); err != nil || string(data) != "a root" {
-		t.Errorf("the root was touched: %q, %v", data, err)
-	}
-	h.noLock(t)
 }
 
 // Intent 2026-12-26 怎么做「卸载的失败一律指向卸载那一行」「卸载删锁文件挂在拿到锁之后的每一条返回路上」. Oracle:

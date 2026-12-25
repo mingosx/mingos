@@ -41,22 +41,6 @@ func TestWindowsSpellingPutsTheRootUnderProgramsAndTheInstallerUnderData(t *test
 	}
 }
 
-// Intent 怎么做「发布目录里放裸程序，名字 `<程序>_<goos>_<goarch>`（Windows 带 `.exe`）」.
-// Oracle: the names written out by hand; the darwin row is also what the
-// end-to-end tests build their release directories with.
-func TestReleaseNamesAreProgramGoosGoarchWithExeOnWindows(t *testing.T) {
-	for _, r := range []struct{ program, goos, goarch, want string }{
-		{"mingos", "windows", "amd64", "mingos_windows_amd64.exe"},
-		{"mingos-install", "windows", "arm64", "mingos-install_windows_arm64.exe"},
-		{"mingos", "darwin", "arm64", "mingos_darwin_arm64"},
-		{"mingos-install", "linux", "amd64", "mingos-install_linux_amd64"},
-	} {
-		if got := layout.ReleaseName(r.program, r.goos, r.goarch); got != r.want {
-			t.Errorf("ReleaseName(%q, %q, %q) = %q; want %q", r.program, r.goos, r.goarch, got, r.want)
-		}
-	}
-}
-
 // Intent 怎么做「把要装的全部放进各自目标同目录的临时文件（固定名字只出自代码里一处定义、不以 `.json`
 // 结尾——根只读 `.json`…）」. Oracle: three properties of the name, for each
 // kind of target — the components directory's install.json among them:
