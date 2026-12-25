@@ -10,7 +10,6 @@ package layout
 import (
 	"path/filepath"
 
-	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 )
@@ -43,12 +42,6 @@ func Windows() Spelling {
 		Receipt:   []string{"mingos", "install", "receipt.json"},
 		Lock:      []string{"mingos", "install.lock"},
 	}
-}
-
-// ReleaseName is the file name of program built for goos and goarch in a
-// release directory, as the release format (install/contract) names it.
-func ReleaseName(program, goos, goarch string) string {
-	return format.FileName(program, goos, goarch)
 }
 
 // TempName is the one temporary file the installer writes next to target

@@ -37,8 +37,9 @@ var uninstallOrder = []receipt.Role{receipt.RoleManifest, receipt.RoleRoot, rece
 // manifest, the root, the installer, the record, then the directories it
 // made while they are empty — and nothing else. A file changed since it
 // was installed is left and reported. It needs no release directory. No
-// record and no root: nothing to do; a root without a record is a failure,
-// since nothing says whose it is. However it ends, the lock file goes last.
+// record and neither program: nothing to do; a program without a record is a
+// failure, since nothing says whose it is. However it ends, the lock file
+// goes last.
 //
 // The installed installer cannot do this on a system that removes no
 // running program: it refuses before it touches anything.
@@ -66,7 +67,7 @@ func (r *UninstallResult) uninstall(c Config) error {
 		return err
 	}
 	if !found {
-		return noRoot(c.Places)
+		return noProgram(c.Places)
 	}
 	r.Outcome = Uninstalled
 	owned := rec.Owned()
@@ -93,18 +94,20 @@ func (r *UninstallResult) uninstall(c Config) error {
 	return nil
 }
 
-// noRoot fails when something is at the root's place, which no record
-// names.
-func noRoot(p layout.Places) error {
-	st, err := stateOf(p.Root)
-	switch {
-	case err != nil:
-		return err
-	case st.kind == kindAbsent:
-		return nil
+// noProgram fails when something is at the root's place or the
+// installer's, which no record names; the root is told of first.
+func noProgram(p layout.Places) error {
+	for _, path := range []string{p.Root, p.Installer} {
+		st, err := stateOf(path)
+		if err != nil {
+			return err
+		}
+		if st.kind != kindAbsent {
+			return program.Fail(program.CodeRecordMissing, map[string]string{"path": path, "record": p.Receipt},
+				"nothing was uninstalled: there is no install record %s, and yet %s is there", p.Receipt, path)
+		}
 	}
-	return program.Fail(program.CodeRecordMissing, map[string]string{"path": p.Root, "record": p.Receipt},
-		"nothing was uninstalled: there is no install record %s, and yet %s is there", p.Receipt, p.Root)
+	return nil
 }
 
 // removeLock ends an uninstall: the lock file goes, and its directory when
