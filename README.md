@@ -2,7 +2,7 @@ English | [简体中文](README.zh-CN.md)
 
 # mingos
 
-mingos is the code of MingOS from Ming Studio: a set of command-line components, written in Go, that make up a working environment for AI coding tools.
+A working environment for AI coding tools.
 
 ## Install
 
