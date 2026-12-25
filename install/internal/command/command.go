@@ -89,7 +89,7 @@ var Options = []Option{
 	{Name: optVersion, Words: []string{},
 		Description: "print the installer's identity (program, version, commit, modified) and exit 0; before or after a word"},
 	{Name: optFrom, Value: "DIR", Words: []string{WordInstall},
-		Description: "the release directory to install from, once; relative to the working directory; without it the one the install record names. --from=DIR is the same"},
+		Description: "the release directory to install from, needed, once; relative to the working directory. --from=DIR is the same"},
 	{Name: optDryRun, Words: []string{WordInstall},
 		Description: "write nothing, take no lock: report what the install would write and what it would say now (a snapshot; the run's own result counts)"},
 	{Name: optEnd, Words: []string{},

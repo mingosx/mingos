@@ -4,6 +4,7 @@ package lock
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 	"time"
@@ -12,27 +13,28 @@ import (
 // hold opens the lock file and keeps it open while it waits for flock:
 // the lock belongs to that open file and ends with it. Once taken, the file
 // held is checked to be the one at path: one removed or replaced while this
-// process waited would lock nothing anyone else looks at, so it opens path
-// again.
+// process waited would lock nothing anyone else looks at, and counts as not
+// there.
 func hold(path string, until time.Time, c Clock) (*os.File, error) {
-	for {
-		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
-		if err != nil {
-			return nil, err
-		}
-		if err := flock(f, until, c); err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		same, err := isAt(f, path)
-		if same {
-			return f, nil
-		}
-		_ = f.Close()
-		if err != nil {
-			return nil, err
-		}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, err
 	}
+	if err = flock(f, until, c); err == nil {
+		err = isAt(f, path)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// Remove removes the lock file and lets go of the lock, in this order:
+// while the lock is held, the file at its path is this one.
+func (l *Lock) Remove() error {
+	defer l.Release()
+	return os.Remove(l.f.Name())
 }
 
 func flock(f *os.File, until time.Time, c Clock) error {
@@ -50,19 +52,18 @@ func flock(f *os.File, until time.Time, c Clock) error {
 	}
 }
 
-// isAt reports whether f is the file now at path; a path with nothing at
-// it is not f.
-func isAt(f *os.File, path string) (bool, error) {
+// isAt returns fs.ErrNotExist unless f is the file now at path.
+func isAt(f *os.File, path string) error {
 	held, err := f.Stat()
 	if err != nil {
-		return false, err
+		return err
 	}
 	now, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
 	if err != nil {
-		return false, err
+		return err
 	}
-	return os.SameFile(held, now), nil
+	if !os.SameFile(held, now) {
+		return fs.ErrNotExist
+	}
+	return nil
 }

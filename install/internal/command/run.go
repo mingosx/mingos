@@ -49,13 +49,18 @@ func Run(in Input) int {
 	case req.Version:
 		return o.read(in.Identity)
 	}
+	if req.Word == WordUninstall {
+		// An uninstall that failed half way has taken its word off the root
+		// already: what the caller typed may no longer be there to run.
+		o.instead = program.UninstallLine
+	}
 	places, err := layout.Resolve(in.Base)
 	if err != nil {
 		return o.fail(program.Fail(program.CodeBaseDirUnknown, map[string]string{"error": err.Error()}, "no base directory: %v", err))
 	}
 	c := install.Config{
 		Places: places, Want: install.Want(in.Module, in.GOOS, in.GOARCH), Self: in.Identity,
-		Words: ManifestWords(), Child: in.Child, PathList: in.PathList, Forwarded: in.Forwarded, Clock: in.Clock,
+		Words: ManifestWords(), Child: in.Child, PathList: in.PathList, Forwarded: in.Forwarded, Program: in.Self, Clock: in.Clock,
 	}
 	if req.Word == WordUninstall {
 		r, err := install.Uninstall(c)
@@ -98,11 +103,11 @@ func helpCommand(in Input, word string) string {
 	return ""
 }
 
-// sourceDir is --from as an absolute path; "" when it was not given.
+// sourceDir is --from as an absolute path.
 func sourceDir(from, cwd string) (string, error) {
 	switch {
 	case from == "":
-		return "", nil
+		return "", program.Fail(program.CodeNoSource, nil, "no release directory: --from was not given")
 	case filepath.IsAbs(from):
 		return filepath.Clean(from), nil
 	case cwd == "":
@@ -116,9 +121,10 @@ func sourceDir(from, cwd string) (string, error) {
 
 // output writes the installer's one JSON object.
 type output struct {
-	id   program.Identity
-	w    io.Writer // stdout
-	errw io.Writer // stderr, only for a result that could not be written
+	id      program.Identity
+	w       io.Writer // stdout
+	errw    io.Writer // stderr, only for a result that could not be written
+	instead string    // the command a hint ends in, for a word that has one of its own; "" for the code's
 }
 
 // read writes the result of a read-only call: a reader gone away ends the
@@ -154,7 +160,7 @@ func (o output) fail(err error) int {
 	if e.Code == program.CodeUsage {
 		exit = cli.ExitUsage
 	}
-	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, program.HintFor(e), e.Details), o.id})
+	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, program.HintFor(e, o.instead), e.Details), o.id})
 }
 
 func (o output) emit(readOnly bool, exit int, v any) int {

@@ -17,6 +17,10 @@ import (
 // holding its own file open.
 const rootWaits = true
 
+// removesRunning says whether the system removes the file of a program that
+// is running.
+const removesRunning = false
+
 // runnable: on Windows a file runs by name by its extension, which the
 // name looked for already carries (mingos.exe).
 func runnable(fs.FileInfo) bool { return true }

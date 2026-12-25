@@ -1,12 +1,13 @@
-// Package lock is the installer's side lock: one file, never renamed or
-// removed by the installer, held by an open file the system lets go of
-// when its holder dies. Whether the lock is taken is whether a living
-// process holds it now — not whether the file is there, and not what it
-// holds.
+// Package lock is the installer's side lock: one file, held by an open file
+// the system lets go of when its holder dies. Whether the lock is taken is
+// whether a living process holds it now — not whether the file is there, and
+// not what it holds. Only an uninstall removes the file (Remove); whoever
+// waits for the lock meanwhile makes it anew.
 package lock
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -28,16 +29,24 @@ var ErrBusy = errors.New("lock: held by another process for the whole wait")
 type Lock struct{ f *os.File }
 
 // Acquire takes the lock at path, making its directory when needed, and
-// tries again until wait has passed; then it returns ErrBusy.
+// tries again until wait has passed; then it returns ErrBusy. An uninstall
+// may remove the file and its directory at any moment before the lock is
+// taken: hold then says fs.ErrNotExist, and both are made again.
 func Acquire(path string, wait time.Duration, c Clock) (*Lock, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
+	until := c.Now().Add(wait)
+	for {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, err
+		}
+		f, err := hold(path, until, c)
+		switch {
+		case err == nil:
+			return &Lock{f: f}, nil
+		case !errors.Is(err, fs.ErrNotExist) || !c.Now().Before(until):
+			return nil, err
+		}
+		c.Sleep(poll)
 	}
-	f, err := hold(path, c.Now().Add(wait), c)
-	if err != nil {
-		return nil, err
-	}
-	return &Lock{f: f}, nil
 }
 
 // Release lets go of the lock.

@@ -14,6 +14,10 @@ import (
 // program it forwarded to: on Unix it has become that program.
 const rootWaits = false
 
+// removesRunning says whether the system removes the file of a program that
+// is running.
+const removesRunning = true
+
 // runnable reports whether the file info describes would run by name:
 // any execute bit set.
 func runnable(info fs.FileInfo) bool { return info.Mode().Perm()&0o111 != 0 }

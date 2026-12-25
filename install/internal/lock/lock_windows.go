@@ -36,3 +36,12 @@ func hold(path string, until time.Time, c Clock) (*os.File, error) {
 		c.Sleep(poll)
 	}
 }
+
+// Remove lets go of the lock and removes its file, in this order: Windows
+// does not remove a file held open without sharing. One that cannot be
+// removed is held by the next process already, and is left to it.
+func (l *Lock) Remove() error {
+	l.Release()
+	_ = os.Remove(l.f.Name())
+	return nil
+}

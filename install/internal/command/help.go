@@ -27,7 +27,7 @@ type HelpDoc struct {
 	Release      string             `json:"release"`
 	Limits       limitsOut          `json:"limits"`
 	Places       placesOut          `json:"places"`
-	FirstInstall string             `json:"first_install"` // how a machine with no release directory gets one and installs from it
+	FirstInstall string             `json:"first_install"` // the line that installs or updates mingos on this system
 }
 
 type formatOut struct {
@@ -56,24 +56,23 @@ type placesOut struct {
 func help(in Input) HelpDoc {
 	h := HelpDoc{
 		Identity:    in.Identity,
-		Usage:       program.Name + " [--help | --version] | " + program.Name + " install [--from DIR] [--dry-run] | " + program.Name + " uninstall",
+		Usage:       program.Name + " [--help | --version] | " + program.Name + " install --from DIR [--dry-run] | " + program.Name + " uninstall",
 		Description: "the installer, a component of mingos: puts the root mingos where PATH finds it and itself beside it off PATH, registers install and uninstall with the root (mingos install, mingos uninstall), and takes them away again; it touches no file it did not put there and changes no shell start-up file",
 		Relation:    "--help, -h, install --help and uninstall --help all print this document",
 		Words:       Words,
 		Options:     Options,
-		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), dry_run, source {path, from: option | receipt}, installed_commit, writes, on_path, path_hint, shadowed_by, still_running_old, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept, kept_dirs, source, source_present, restore. An error: type error, code, message, hint, details",
+		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), dry_run, source {path, from: option}, installed_commit, writes, on_path, path_hint, shadowed_by, still_running_old, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept, kept_dirs. An error: type error, code, message, hint, details",
 		ExitCodes:   Codes,
 		ErrorCodes:  program.CodeTable(),
 		Formats: []formatOut{
 			{Name: "release", Version: format.FormatVersion,
 				Description: "the release directory it installs from, read only: " + format.FormatName + " first — one number, the lowest reader version; a release whose number is higher than this version is refused (release_too_new), one without it is damaged — then " + release.SumsName + ", which must vouch for " + format.FormatName + " and this system's two programs (install/contract)"},
 			{Name: "receipt", Version: receipt.FormatVersion,
-				Description: "the install record (places.receipt): source, commit, files {role, path, sha256}, dirs it made, and the install in flight (pending); read and written by this installer only"}},
-		Release: "a release directory holds " + format.FormatName + ", the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
-		Limits:  limitsOut{LockWait: install.LockWait.String(), VersionLimit: install.VersionLimit.String()},
+				Description: "the install record (places.receipt): commit, files {role, path, sha256}, dirs it made, the install in flight (pending), and source, empty since 0.2.0; read and written by this installer only"}},
+		Release:      "a release directory holds " + format.FormatName + ", the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
+		Limits:       limitsOut{LockWait: install.LockWait.String(), VersionLimit: install.VersionLimit.String()},
+		FirstInstall: program.InstallLine,
 	}
-	c := install.Config{Want: install.Want(in.Module, in.GOOS, in.GOARCH)}
-	h.FirstInstall = install.GetRelease(c)
 	p, err := layout.Resolve(in.Base)
 	if err != nil {
 		h.Places = placesOut{Error: err.Error()}
