@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/mingosx/mingos/install/internal/layout"
+	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/receipt"
 )
@@ -22,13 +23,10 @@ type Kept struct {
 
 // UninstallResult is what an uninstall did.
 type UninstallResult struct {
-	Outcome       Outcome  `json:"outcome"`
-	Removed       []string `json:"removed"`   // files and directories removed
-	Kept          []Kept   `json:"kept"`      // installed files left because they were changed
-	KeptDirs      []string `json:"kept_dirs"` // directories it made, left because something else is in them
-	Source        string   `json:"source"`    // the release directory the record named; "" when there was no record
-	SourcePresent bool     `json:"source_present"`
-	Restore       string   `json:"restore"` // how to install it again
+	Outcome  Outcome  `json:"outcome"`
+	Removed  []string `json:"removed"`   // files and directories removed, the lock file aside
+	Kept     []Kept   `json:"kept"`      // installed files left because they were changed
+	KeptDirs []string `json:"kept_dirs"` // the installer's directories left because something else is in them
 }
 
 // uninstallOrder is the order the installed files go: the manifest first,
@@ -38,109 +36,94 @@ var uninstallOrder = []receipt.Role{receipt.RoleManifest, receipt.RoleRoot, rece
 // Uninstall removes what the record says the installer put down — the
 // manifest, the root, the installer, the record, then the directories it
 // made while they are empty — and nothing else. A file changed since it
-// was installed is left and reported. No record: nothing to do. It needs no
-// release directory; one that is gone is said so, since installing again
-// then needs it built again.
-func Uninstall(c Config) (r UninstallResult, err error) {
-	source := "" // until the record names one
-	defer func() { err = reachable(c, source, err) }()
+// was installed is left and reported. It needs no release directory. No
+// record and neither program: nothing to do; a program without a record is a
+// failure, since nothing says whose it is. However it ends, the lock file
+// goes last.
+//
+// The installed installer cannot do this on a system that removes no
+// running program: it refuses before it touches anything.
+func Uninstall(c Config) (UninstallResult, error) {
+	if !removesRunning && sameFile(c.Program, c.Places.Installer) {
+		return UninstallResult{}, program.Fail(program.CodeSelfUninstall, map[string]string{"path": c.Places.Installer},
+			"%s is running and cannot remove itself", c.Places.Installer)
+	}
 	l, err := acquire(c)
 	if err != nil {
 		return UninstallResult{}, err
 	}
-	defer l.Release()
+	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
+	err = r.uninstall(c)
+	if lockErr := r.removeLock(l, c.Places.Lock); err == nil {
+		err = lockErr
+	}
+	return r, err
+}
+
+// uninstall is what an uninstall does while it holds the lock.
+func (r *UninstallResult) uninstall(c Config) error {
 	rec, found, err := readRecord(c.Places.Receipt)
 	if err != nil {
-		return UninstallResult{}, err
+		return err
 	}
-	r = UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
 	if !found {
-		return r, nil
+		return noProgram(c.Places)
 	}
-	r.Outcome, r.Source = Uninstalled, rec.Source
-	if rec.Source != "" {
-		source = rec.Source
-	}
+	r.Outcome = Uninstalled
 	owned := rec.Owned()
 	for _, f := range ordered(rec.AllFiles()) {
 		if err := r.removeFile(f, owned); err != nil {
-			return r, err
+			return err
 		}
 	}
 	if err := clearLeftovers(c.Places.Receipt); err != nil {
-		return r, err
+		return err
 	}
 	if err := os.Remove(c.Places.Receipt); err != nil {
-		return r, program.IOFailed("removing", c.Places.Receipt, err)
+		return program.IOFailed("removing", c.Places.Receipt, err)
 	}
 	r.Removed = append(r.Removed, c.Places.Receipt)
 	for _, d := range slices.Backward(union(rec.AllDirs(), nil)) {
+		if d == filepath.Dir(c.Places.Lock) {
+			continue // on Windows the lock lies among the data: removeLock's
+		}
 		if err := r.removeDir(d); err != nil {
-			return r, err
+			return err
 		}
 	}
-	r.SourcePresent, r.Restore = restore(c, rec.Source)
-	return r, nil
+	return nil
 }
 
-// restore says whether the release directory dir ("" when the record
-// named none) is there and how to install from it again: from dir, or
-// else from a release got as README says.
-func restore(c Config, dir string) (present bool, how string) {
-	if dir == "" {
-		return false, GetRelease(c)
+// noProgram fails when something is at the root's place or the
+// installer's, which no record names; the root is told of first.
+func noProgram(p layout.Places) error {
+	for _, path := range []string{p.Root, p.Installer} {
+		st, err := stateOf(path)
+		if err != nil {
+			return err
+		}
+		if st.kind != kindAbsent {
+			return program.Fail(program.CodeRecordMissing, map[string]string{"path": path, "record": p.Receipt},
+				"nothing was uninstalled: there is no install record %s, and yet %s is there", p.Receipt, path)
+		}
 	}
-	problem := releaseProblem(dir)
-	run := "run " + FirstInstall(c, dir)
-	if problem == "" {
-		return true, run
-	}
-	return false, "the release directory " + dir + " " + problem + ": build it again there (or make it readable), then " + run + "; or " + GetRelease(c)
+	return nil
 }
 
-// releaseProblem is what keeps the release directory dir from being
-// used: "" when it is a directory, else what was found.
-func releaseProblem(dir string) string {
-	info, err := os.Stat(dir)
-	switch {
-	case err == nil && info.IsDir():
-		return ""
-	case err == nil:
-		return "is not a directory"
-	case errors.Is(err, fs.ErrNotExist):
-		return "is gone"
+// removeLock ends an uninstall: the lock file goes, and its directory when
+// nothing else is in it. An install that waited for the lock may be making
+// both anew by then, so a directory that does not go is no failure.
+func (r *UninstallResult) removeLock(l *lock.Lock, path string) error {
+	if err := l.Remove(); err != nil {
+		return program.IOFailed("removing", path, err)
 	}
-	return "cannot be looked at (" + err.Error() + ")"
-}
-
-// reachable fills in the command a failed uninstall's next step runs
-// again, when the one the caller typed no longer works: the root forwarded
-// this uninstall, and the manifest is gone, so the root forwards it no
-// more. Each code keeps its own next step; only the command changes — the
-// installer in the release directory dir ("" while the record names none),
-// or else the installed one while it is still there, or else the
-// installer of a release got as README says.
-func reachable(c Config, dir string, err error) error {
-	var e *program.Error
-	if !c.Forwarded || exists(c.Places.Manifest) || !errors.As(err, &e) {
-		return err
+	dir := filepath.Dir(path)
+	if err := os.Remove(dir); err != nil {
+		r.KeptDirs = append(r.KeptDirs, dir)
+		return nil
 	}
-	name := layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH)
-	problem := "is not named by the install record"
-	if dir != "" {
-		problem = releaseProblem(dir)
-	}
-	switch {
-	case problem == "":
-		e.Again = Quote(filepath.Join(dir, name)) + " uninstall"
-	case exists(c.Places.Installer):
-		e.Again = Quote(c.Places.Installer) + " uninstall"
-	case dir != "":
-		e.Again = Quote(filepath.Join(dir, name)) + " uninstall once the release directory, which " + problem + ", is built again"
-	default:
-		e.Again = name + " uninstall in a release downloaded as README says, " + program.Readme
-	}
-	return e
+	r.Removed = append(r.Removed, dir)
+	return nil
 }
 
 // ordered is each path of files once, in uninstallOrder.

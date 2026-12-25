@@ -1,12 +1,12 @@
 # The release of mingos, started by hand only, as the studio's machine
 # account (AGENTS.md, 已知依赖与缺口: the release). Two stages of one run each:
 #   draft   — the gate, the build and its scan, the draft, the proof, the
-#             README's steps on four machines from the run's own files, and
+#             README's lines on four machines from the run's own files, and
 #             the draft's id handed over (artifact draft-id) once all four
 #             passed; nothing is made public;
 #   publish — the gate, then the draft he was shown made public with one
 #             call (its outcome is read off the release itself), then the
-#             README's steps on four machines from the release page.
+#             README's lines on four machines as they are.
 # Every job of a stage runs only when every job it needs succeeded (no
 # status function anywhere); the key steps are one line each, the command
 # first, in the runner's default shell, and print their result into the log.
@@ -162,7 +162,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -170,13 +169,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release
-          path: ${{ runner.temp }}/page
-      - name: README's steps for this system, from the run's files
+          path: ${{ runner.temp }}/release
+      - name: README's lines for this system, from the run's files
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
-        run: bash .github/smoke.sh page "$RUNNER_TEMP/page"
+        run: bash .github/smoke.sh page "$RUNNER_TEMP/release"
 
   summary:
     needs: [draft, smoke]
@@ -236,14 +234,12 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: README's steps for this system, from the release page
+      - name: README's lines for this system, as they are
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
         run: bash .github/smoke.sh latest

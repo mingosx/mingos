@@ -64,12 +64,11 @@ func (s *survey) apply(c Config) (err error) {
 
 // inFlight is the record written before any file: what is installed now —
 // every file at its path that is the installer's, whichever install put it
-// there — and this install in flight. Its source is this install's, so a
-// rerun without --from finishes this install.
+// there — and this install in flight.
 func (s *survey) inFlight() receipt.Receipt {
 	r := receipt.Receipt{
 		MinReaderVersion: receipt.FormatVersion, MinWriterVersion: receipt.FormatVersion,
-		Source: s.source.Path, Commit: s.record.Commit, Dirs: s.record.AllDirs(),
+		Commit: s.record.Commit, Dirs: s.record.AllDirs(),
 		Pending: &receipt.Pending{Commit: s.rel.Commit, Files: files(s.targets), Dirs: s.dirs},
 	}
 	for _, t := range s.targets {

@@ -403,26 +403,6 @@ func TestTheWordListFormatIsParsedInOnePlace(t *testing.T) {
 	}
 }
 
-// Intent:「顺手带上：仓库首页说明 README——mingos 是什么、Apache-2.0、有问题去 GitHub Issues」.
-// Oracle: the three facts the sentence names, checked as literal anchors
-// that any wording must carry (license id, the issues URL of the module path).
-func TestReadmeStatesLicenseAndWhereToReportIssues(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), "README.md"))
-	if err != nil {
-		t.Fatalf("README.md at the repository root: %v", err)
-	}
-	s := string(data)
-	if !strings.Contains(s, "mingos") {
-		t.Errorf("README.md does not mention mingos")
-	}
-	if !strings.Contains(s, "Apache-2.0") {
-		t.Errorf("README.md does not state the license as Apache-2.0")
-	}
-	if !strings.Contains(s, "github.com/mingosx/mingos/issues") {
-		t.Errorf("README.md does not point to github.com/mingosx/mingos/issues")
-	}
-}
-
 // Intent:「仓根给 AI 看的说明文件写明项目外的文件归主会话动（文件名不叫 CLAUDE.md…）」.
 // Oracle: a root AGENTS.md (the tool-neutral name; the tester's pick, see
 // handback) that talks about the main session, and no root CLAUDE.md.

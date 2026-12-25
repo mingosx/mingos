@@ -164,8 +164,7 @@ func IsReleaseTag(tag string) bool {
 
 // FixedDir is where the development machine keeps its release directory,
 // as path elements below the cache base directory (shared/basedir.Cache):
-// the release tool's build writes it when given no other directory, and
-// the install records of the development machine name it as their source.
+// the release tool's build writes it when given no other directory.
 func FixedDir() []string { return []string{"mingos", "release"} }
 
 // FixedReleaseDir is the fixed release directory below the cache base

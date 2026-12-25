@@ -60,6 +60,8 @@ const (
 	CodeBusy              Code = "busy"
 	CodeRecordUnreadable  Code = "record_unreadable"
 	CodeRecordTooNew      Code = "record_too_new"
+	CodeRecordMissing     Code = "record_missing"
+	CodeSelfUninstall     Code = "self_uninstall"
 	CodeIOFailed          Code = "io_failed"
 	CodeInternal          Code = "internal"
 )
@@ -72,50 +74,54 @@ type CodeInfo struct {
 	Hint    string `json:"hint"`
 }
 
-// row is one code's line of the table: its meaning, what to fix, and
-// whether the next step ends by running the command again. That last
-// command is a slot: "the same command" unless the error names the one that
-// still reaches the installer (Error.Again).
+// row is one code's line of the table: its meaning, what to fix, and the
+// command that ends the next step.
 type row struct {
 	code    Code
 	meaning string
-	fix     string
-	again   bool
+	fix     string // "" when running the command is the whole step
+	run     string // "" when there is none to run
 }
+
+// sameCommand is the command the caller typed.
+const sameCommand = "the same command"
 
 // codeTable is the one table of the error codes: every Code has its row.
 var codeTable = []row{
 	{CodeUsage, "the command line is wrong (exit 2)",
-		"--help lists the words and their options; the error's own hint names the command where it was typed", false},
+		"--help lists the words and their options; the error's own hint names the command where it was typed", ""},
 	{CodeBaseDirUnknown, "a base directory cannot be found: " + basedir.VarHome + " is unset or not an absolute path (" + basedir.VarLocalAppData + " on Windows); nothing was written",
-		"set " + basedir.VarHome + " to an absolute path (" + basedir.VarLocalAppData + " on Windows)", true},
-	{CodeNoSource, "no release directory to install from: --from was not given and the install record names none, or the one given or recorded is not a directory; nothing was written but the lock",
-		"get a release as README says, " + Readme + ", and install from it with its own installer; the error's own hint says how on this machine", false},
+		"set " + basedir.VarHome + " to an absolute path (" + basedir.VarLocalAppData + " on Windows)", sameCommand},
+	{CodeNoSource, "no release directory to install from: --from was not given, or what it names is not a directory; nothing was written but the lock",
+		"", InstallLine},
 	{CodeReleaseTooNew, "the release's FORMAT names a release format newer than this installer reads (details: format, the release's lowest reader version, and supported, this installer's); nothing else of the release was read, nothing was written but the lock",
-		"install that release with its own installer; the error's own hint names the command", false},
+		"", InstallLine},
 	{CodeReleaseDamaged, "SHA256SUMS does not vouch for FORMAT or a program of this platform: a byte changed, its line missing, the file cut short, FORMAT missing or not one number, or SHA256SUMS itself missing or unreadable as shasum -a 256 output; nothing was written but the lock",
-		"build the release directory again", true},
+		"", InstallLine},
 	{CodeReleaseUnexpected, "a program's build information is not what is expected — another main package, another platform, no commit, built from a modified tree, the two programs from different commits — or the release holds no program for this platform; nothing was written but the lock",
-		"build both programs for this platform from one committed, clean checkout with -buildvcs=true", true},
+		"", InstallLine},
 	{CodeReleaseWontStart, "a program placed in its temporary file does not start right: its --version exits non-zero, does not end within the limit, or names another program or commit; the installed files are untouched and the install record is as it was",
-		"build the release directory again from a checkout whose programs start", true},
+		"", InstallLine},
 	{CodeTargetNotOurs, "a path the install takes holds something it did not install (details: path and kind); nothing was written but the lock",
-		"move away or remove what details.path names if it is not needed (the installer never replaces what it did not put there)", true},
+		"move away or remove what details.path names if it is not needed (the installer never replaces what it did not put there)", sameCommand},
 	{CodeWordClaimed, "another component's manifest claims install or uninstall (details: word and component); nothing was written but the lock",
-		"uninstall the component named in details.component", true},
+		"uninstall the component named in details.component", sameCommand},
 	{CodeBusy, "another install or uninstall holds the lock and did not end within the wait (details: lock and wait); nothing was written",
-		"wait until the other install or uninstall has ended", true},
-	{CodeRecordUnreadable, "the install record cannot be read, is not JSON, or holds what format version 1 does not know; nothing was written but the lock",
-		"look at the record named in details.path; the paths it lists are what the installer put down, which can be removed by hand", false},
-	{CodeRecordTooNew, "the install record was written by a newer installer (details: its versions and this one's); nothing was written but the lock",
-		"run the installer that wrote it: the one at the installed place, or a newer release's", false},
+		"wait until the other install or uninstall has ended", sameCommand},
+	{CodeRecordUnreadable, "the install record cannot be read, is not JSON, or holds what format version 1 does not know; nothing was installed or removed",
+		"remove by hand the paths the record named in details.path lists, which are what the installer put down, and the record itself", sameCommand},
+	{CodeRecordTooNew, "the install record was written by a newer installer (details: its versions and this one's); nothing was installed or removed",
+		"", InstallLine},
+	{CodeRecordMissing, "an uninstall found no install record, but something where the root or the installer goes (details: path); nothing was removed",
+		"no record says what is the installer's to remove: if details.path is mingos or its installer, remove it by hand", ""},
+	{CodeSelfUninstall, "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
+		"", UninstallLine},
 	{CodeIOFailed, "reading or writing the file system failed (details: path, error); an install stopped before its first rename is undone, one stopped after it is finished by running it again",
-		"fix what details.error says about details.path", true},
-	{CodeInternal, "a bug in the installer (exit 4)", CrashHint, false},
+		"fix what details.error says about details.path", sameCommand},
+	{CodeInternal, "a bug in the installer (exit 4)", CrashHint, ""},
 }
 
-// CodeTable is the table as --help lists it, each hint with the command to
-// run again written as "the same command".
+// CodeTable is the table as --help lists it.
 func CodeTable() []CodeInfo {
 	var out []CodeInfo
 	for _, r := range codeTable {
@@ -124,19 +130,21 @@ func CodeTable() []CodeInfo {
 	return out
 }
 
-func (r row) hint(again string) string {
-	if !r.again {
+// hint is the next step, with instead in place of the command to run, when
+// there is one, unless it is "".
+func (r row) hint(instead string) string {
+	run := r.run
+	if run != "" && instead != "" {
+		run = instead
+	}
+	switch {
+	case run == "":
 		return r.fix
+	case r.fix == "":
+		return "run " + run
 	}
-	if again == "" {
-		again = "the same command"
-	}
-	return r.fix + ", then run " + again
+	return r.fix + ", then run " + run
 }
-
-// Readme is where a machine with no release directory learns to get one:
-// the repository's README, whose steps download a release and install it.
-const Readme = "https://github.com/mingosx/mingos#readme"
 
 // CrashHint is the next step after a bug; the crash exit uses it as it is,
 // so a bug is reported the same way even when the table itself is wrong.
@@ -147,7 +155,6 @@ type Error struct {
 	Code    Code
 	Message string
 	Hint    string // the whole next step for this case; "" for the table's
-	Again   string // the command to run again when it is not the same one; "" for the same
 	Details any    // nil when there are none
 }
 
@@ -163,15 +170,15 @@ func IOFailed(op, path string, err error) *Error {
 	return Fail(CodeIOFailed, map[string]string{"op": op, "path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
 }
 
-// HintFor is the hint of e: its own, else its code's row with the command
-// to run again filled in.
-func HintFor(e *Error) string {
+// HintFor is the hint of e: its own, else its code's row, ending in the
+// command instead when that is not "" and the row ends in one.
+func HintFor(e *Error, instead string) string {
 	if e.Hint != "" {
 		return e.Hint
 	}
 	for _, r := range codeTable {
 		if r.code == e.Code {
-			return r.hint(e.Again)
+			return r.hint(instead)
 		}
 	}
 	panic("program: error code without a row in the table: " + string(e.Code))

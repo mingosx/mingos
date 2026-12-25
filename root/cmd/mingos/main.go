@@ -15,7 +15,7 @@ import (
 )
 
 // version is the root's program version, carried by every machine output.
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	command.Codes.Check()

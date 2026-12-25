@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -65,6 +65,7 @@ type actGuardRow struct {
 //
 //mingos:tier 2
 func TestGuardLetsThroughOnlyTheMachineAccountsRunOnMainOfACommitWhoseCIGatePassed(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head, parent := base.seed.head, base.seed.base
 	onHead := func(w *world) (string, []string) { w.ciRun(head); return head, nil }

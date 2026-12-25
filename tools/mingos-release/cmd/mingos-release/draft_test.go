@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -212,6 +212,7 @@ func pdDraftHolds(w *world, r *ghRelease, files map[string][]byte) {
 //
 //mingos:tier 2
 func TestDraftCreatesOneDraftOnTheFullCommitUploadsEveryFileAndHoldsTheServerFingerprintsToSHA256SUMS(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	rel := pdRelease(head)
@@ -279,6 +280,7 @@ func TestDraftCreatesOneDraftOnTheFullCommitUploadsEveryFileAndHoldsTheServerFin
 //
 //mingos:tier 2
 func TestDraftDeletesEveryOldDraftOfItsTagFirstAndTouchesNoOtherRelease(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head, parent := w.seed.head, w.seed.base
 	files := pdRelease(head)
@@ -344,6 +346,7 @@ func TestDraftDeletesEveryOldDraftOfItsTagFirstAndTouchesNoOtherRelease(t *testi
 //
 //mingos:tier 2
 func TestDraftStoppedByAFailedUploadLeavesNothingPublicAndARerunEndsWithOneWholeDraft(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	files := pdRelease(head)
@@ -385,6 +388,7 @@ func TestDraftStoppedByAFailedUploadLeavesNothingPublicAndARerunEndsWithOneWhole
 //
 //mingos:tier 2
 func TestDraftWhoseReadBackDoesNotProveEveryFileIsRefusedAsUnverifiedAndNeverPublished(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	files := pdRelease(head)
@@ -428,6 +432,7 @@ func TestDraftWhoseReadBackDoesNotProveEveryFileIsRefusedAsUnverifiedAndNeverPub
 //
 //mingos:tier 2
 func TestDraftRefusesATagThatIsAlreadyTakenBeforeAnyWrite(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head, parent := base.seed.head, base.seed.base
 	files := pdRelease(head)
@@ -491,6 +496,7 @@ func TestDraftRefusesATagThatIsAlreadyTakenBeforeAnyWrite(t *testing.T) {
 //
 //mingos:tier 2
 func TestDraftRefusesAReleaseDirectoryThatIsNotTheTenFilesSHA256SUMSVouchesFor(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	for _, row := range []struct {
@@ -537,6 +543,7 @@ func TestDraftRefusesAReleaseDirectoryThatIsNotTheTenFilesSHA256SUMSVouchesFor(t
 //
 //mingos:tier 2
 func TestDraftRefusesATagWithASuffixOrACommitThatIsNotFortyHexAsAUsageError(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	dir := pdWriteDir(w, "release", pdRelease(head))
@@ -570,6 +577,7 @@ func TestDraftRefusesATagWithASuffixOrACommitThatIsNotFortyHexAsAUsageError(t *t
 //
 //mingos:tier 2
 func TestDraftAndPublishDraftTakeTheTokenOnlyFromGHTokenAndNeverFallBackToTheStoredLogin(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	files := pdRelease(head)

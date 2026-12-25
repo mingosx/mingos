@@ -103,8 +103,8 @@ func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t 
 			if rc.MinReaderVersion != receipt.FormatVersion || rc.MinWriterVersion != receipt.FormatVersion {
 				t.Errorf("install record versions %d, %d; want %d, %d", rc.MinReaderVersion, rc.MinWriterVersion, receipt.FormatVersion, receipt.FormatVersion)
 			}
-			if !sameDir(rc.Source, src) || rc.Commit != rel.commit || rc.Pending != nil {
-				t.Errorf("install record source %q, commit %q, pending %+v; want %q, %q and nothing in flight", rc.Source, rc.Commit, rc.Pending, src, rel.commit)
+			if rc.Source != "" || rc.Commit != rel.commit || rc.Pending != nil { // intent 2026-12-26「安装记录里的来源字段留着、永远写空」
+				t.Errorf("install record source %q, commit %q, pending %+v; want no source, %q and nothing in flight", rc.Source, rc.Commit, rc.Pending, rel.commit)
 			}
 			roles := map[receipt.Role]receipt.File{}
 			for _, f := range rc.Files {
@@ -172,57 +172,17 @@ func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t 
 	}
 }
 
-// Intent 测什么「提交一行根的改动、编好再敲 `mingos install`」:「固定发布目录换成新提交编的那一份后，经根
-// 跑不带 `--from` 的 `mingos install` → 两个程序都换新、目标文件身份变了（改名替换、不是原地写）、安装记
-// 录写新版、回显来源」; 怎么做「升级由已装的旧代码执行」.
-// Oracle: release B's bytes and commit; the files' identity (device and
-// inode) before and after; the record; the source echoed as the fixed
-// directory, taken from the record. The installer that answers is the one
-// installed from A, so the output carries A's commit.
-//
-//mingos:tier 2
-func TestInstallWithoutFromTakesTheRecordedSourceAndReplacesBothPrograms(t *testing.T) {
-	a, b := built(t, "A"), built(t, "B")
-	w := newWorld(t)
-	w.furnish()
-	copyDir(t, a.dir, w.fixedRelease())
-	w.firstInstall(w.fixedRelease())
-	rootID, installerID := ident(t, w.rootPath()), ident(t, w.installerPath())
-
-	if err := os.RemoveAll(w.fixedRelease()); err != nil {
-		t.Fatal(err)
-	}
-	copyDir(t, b.dir, w.fixedRelease())
-	obj := w.rootRun(w.env(), "install").outcome(t, "installed")
-	identity(t, obj, a.commit)
-	src := field[struct {
-		Path string `json:"path"`
-		From string `json:"from"`
-	}](t, obj, "source")
-	if !sameDir(src.Path, w.fixedRelease()) || src.From != "receipt" {
-		t.Errorf("source echoed as %+v; want path %s from the receipt", src, w.fixedRelease())
-	}
-	w.hasVersion(b)
-	if ident(t, w.rootPath()) == rootID || ident(t, w.installerPath()) == installerID {
-		t.Errorf("a program kept its identity across the upgrade: it was written in place, not renamed into place")
-	}
-	if rc := w.readReceipt(); !sameDir(rc.Source, w.fixedRelease()) {
-		t.Errorf("install record source %q; want %q", rc.Source, w.fixedRelease())
-	}
-	w.noTempFiles()
-}
-
-// Intent 测什么「提交一行根的改动…」:「`--from` 另一个目录时装它并改记来源；装一个更早的提交也换上」; 怎么做
-// 「换不换只看提交号与已装的同不同，不分新旧」.
+// Intent 测什么「提交一行根的改动…」:「装一个更早的提交也换上」; 怎么做「换不换只看提交号与已装的同不同，
+// 不分新旧」; intent 2026-12-26 不做的「拒绝装旧版（留着会堵死退回旧版的路）」,
+// 「安装记录里的来源字段留着、永远写空」.
 // Oracle: release A's bytes and commit after B was installed; the source
-// echoed as given on the command line and recorded.
+// echoed as given on the command line, and none in the record.
 //
 //mingos:tier 2
-func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommitAndRecordsIt(t *testing.T) {
+func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommit(t *testing.T) {
 	a, b := built(t, "A"), built(t, "B")
 	w := newWorld(t)
-	copyDir(t, b.dir, w.fixedRelease())
-	w.firstInstall(w.fixedRelease())
+	w.firstInstall(copyRelease(t, b))
 	other := copyRelease(t, a)
 
 	obj := w.rootRun(w.env(), "install", "--from", other).outcome(t, "installed")
@@ -234,92 +194,71 @@ func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommitAndRecordsIt(t 
 		t.Errorf("source echoed as %+v; want path %s from the option", src, other)
 	}
 	w.hasVersion(a)
-	if rc := w.readReceipt(); !sameDir(rc.Source, other) {
-		t.Errorf("install record source %q; want the new source %q", rc.Source, other)
+	if rc := w.readReceipt(); rc.Source != "" {
+		t.Errorf("install record source %q; want none", rc.Source)
 	}
 }
 
-// Intent 测什么「提交一行根的改动…」:「没记录又没给 `--from` 时报运行期错」; this intent
-// (2026-12-18) 他要什么「安装程序里写死的开发机路径（首装、卸载后的提示指向开发机缓存里的固定发布目
-// 录）在 v0.1.0 公开前改成指向 README 那条路」, 测什么「首装失败、卸载后的提示与 `--help` 里只出现
-// README 的地址，不出现缓存下的固定发布目录、不出现 `/Users/`」.
-// 改判定 (the requirement changed): this test used to want the hint to hold
-// the first install command from the fixed release directory; a customer's
-// machine has no such directory, so the hint now points at the README.
-// Oracle: the code no_source; the hint holds the README's address, spelled
-// out here, and neither this world's fixed release directory (the cache
-// base's mingos/release), nor the home, nor /Users/; nothing is written but
-// the lock.
+// Intent 2026-12-26 怎么做「这是唯一入口」「不带 `--from`、发布目录坏了的提示指向安装那一行」: an
+// install that has nothing sound to install from says how to get it, and
+// that is README's install line — nothing about a directory to build.
+// Oracle: by hand per row, the code and README's line in the hint; the
+// world as before but the side lock. The row over an install that 0.1.0
+// recorded has its release directory still there, whole: the record's
+// source is read and not used.
 //
 //mingos:tier 2
-func TestInstallWithNoRecordAndNoFromIsARuntimeErrorPointingAtTheReadme(t *testing.T) {
-	rel := built(t, "A")
-	w := newWorld(t)
-	w.furnish()
-	src := copyRelease(t, rel)
-	before := w.snapStrict()
-	obj := w.run(installerIn(src), w.env(), "install").errorObject(t, "no_source")
-	h := str(t, obj, "hint")
-	fmPointsAtTheReadme(t, w, "the no_source hint", h)
-	if strings.Contains(h, w.home) {
-		t.Errorf("hint %q names a path in the home %s; want only the README's address", h, w.home)
-	}
-	w.sameButLock(before, w.snapStrict(), "an install refused for want of a source wrote")
-}
-
-// holdsCommand reports whether s holds parts in this order; how the paths
-// are quoted is left open.
-func holdsCommand(s string, parts ...string) bool {
-	at := 0
-	for _, part := range parts {
-		i := strings.Index(s[at:], part)
-		if i < 0 {
-			return false
-		}
-		at += i + len(part)
-	}
-	return true
-}
-
-// Code review r1 低3, 开发标准「3.4」(a hint holds runtime values; following it ends
-// somewhere); 怎么做「不带 `--from` 时用安装记录里的来源」. Oracle: a release
-// directory that is not there — the recorded one, deleted, reached by
-// `mingos install` without --from; or one named by --from that never
-// existed — is refused for want of a source (no_source), and the hint holds
-// no template and names that very directory (the one to build again; the
-// fixed release directory does not exist in this world, so a hint naming
-// only that one fails here). That the hint also says to build it first is
-// wording, which this test does not read (测试标准「1.1」: no anchoring on
-// message text).
-//
-//mingos:tier 2
-func TestInstallFromAReleaseDirectoryThatIsNotThereNamesItInTheHint(t *testing.T) {
-	rel := built(t, "A")
-	for _, how := range []string{"the recorded source deleted", "--from a directory that never existed"} {
-		t.Run(how, func(t *testing.T) {
+func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T) {
+	a, b := built(t, "A"), built(t, "B")
+	for _, r := range []struct {
+		name, code string
+		run        func(t *testing.T, w *world) func() result
+	}{
+		{"no --from on a fresh home", "no_source", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, a)
+			return func() result { return w.run(installerIn(src), w.env(), "install") }
+		}},
+		{"no --from over an install 0.1.0 recorded", "no_source", func(t *testing.T, w *world) func() result {
+			w.firstInstall(copyRelease(t, a))
+			w.recordedBy010(copyRelease(t, b))
+			return func() result { return w.rootRun(w.env(), "install") }
+		}},
+		{"--from a directory that is not there", "no_source", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, a)
+			return func() result {
+				return w.run(installerIn(src), w.env(), "install", "--from", filepath.Join(w.aux, "no-such-release"))
+			}
+		}},
+		{"a release with a byte changed", "release_damaged", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, a)
+			root := filepath.Join(src, relName(rootProg))
+			w.writeBytes(root, flipLast(w.read(root)), 0o755)
+			return func() result { return w.run(installerIn(src), w.env(), "install", "--from", src) }
+		}},
+		{"a release without this system's root", "release_unexpected", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, a)
+			if err := os.Remove(filepath.Join(src, relName(rootProg))); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeSums(src); err != nil {
+				t.Fatal(err)
+			}
+			return func() result { return w.run(installerIn(src), w.env(), "install", "--from", src) }
+		}},
+		{"a release whose root does not start", "release_wont_start", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, built(t, "root-exit"))
+			return func() result { return w.run(installerIn(src), w.env(), "install", "--from", src) }
+		}},
+	} {
+		t.Run(r.name, func(t *testing.T) {
 			w := newWorld(t)
-			src := copyRelease(t, rel)
-			var r result
-			if how == "the recorded source deleted" {
-				w.firstInstall(src)
-				if err := os.RemoveAll(src); err != nil {
-					t.Fatal(err)
-				}
-				r = w.rootRun(w.env(), "install")
-			} else {
-				src = filepath.Join(w.aux, "no-such-release")
-				r = w.run(installerIn(copyRelease(t, rel)), w.env(), "install", "--from", src)
+			run := r.run(t, w)
+			before := w.snap()
+			obj := run().errorObject(t, r.code)
+			if h := str(t, obj, "hint"); !strings.Contains(h, installLine) {
+				t.Errorf("hint %q; want it to hold README's install line %q", h, installLine)
 			}
-			h := str(t, r.errorObject(t, "no_source"), "hint")
-			if strings.ContainsAny(h, "<>$") {
-				t.Errorf("hint %q holds a template to fill in", h)
-			}
-			if !strings.Contains(h, src) {
-				t.Errorf("hint %q does not name %s, the release directory to build again", h, src)
-			}
-			// This intent (2026-12-18) 他要什么「…改成指向 README 那条路」: the other way
-			// back is the README, not the fixed release directory.
-			fmPointsAtTheReadme(t, w, "the no_source hint for a release directory that is not there", h)
+			w.sameButLock(before, w.snap(), "a refused install wrote")
 		})
 	}
 }
@@ -330,23 +269,26 @@ func TestInstallFromAReleaseDirectoryThatIsNotThereNamesItInTheHint(t *testing.T
 // files with it — with TMPDIR and the working directory unchanged in
 // identity, time and content, directory times included, so a file written
 // and removed again shows (the lock file, and directories made for it by
-// this run, are left out). Both ways in: the release's installer with
-// --from, and the installed root without it.
+// this run, are left out). Whichever directory holds the release.
 //
 //mingos:tier 2
 func TestInstallingTheSameVersionAgainTouchesNothing(t *testing.T) {
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
-	copyDir(t, rel.dir, w.fixedRelease())
-	w.firstInstall(w.fixedRelease())
+	src, again := copyRelease(t, rel), copyRelease(t, rel)
+	w.firstInstall(src)
 	for name, run := range map[string]func() result{
 		"release installer with --from": func() result {
-			return w.run(installerIn(w.fixedRelease()), w.env(), "install", "--from", w.fixedRelease())
+			return w.run(installerIn(src), w.env(), "install", "--from", src)
 		},
-		"installed root without --from": func() result { return w.rootRun(w.env(), "install") },
+		// Intent 2026-12-26「同一版再跑一次，一个字节不动」: the install line downloads
+		// into a new directory each time.
+		"the same release in another directory": func() result {
+			return w.run(installerIn(again), w.env(), "install", "--from", again)
+		},
 		"dry run of the installed version": func() result {
-			return w.run(installerIn(w.fixedRelease()), w.env(), "install", "--dry-run", "--from", w.fixedRelease())
+			return w.run(installerIn(src), w.env(), "install", "--dry-run", "--from", src)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

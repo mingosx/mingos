@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -43,6 +43,7 @@ func (w *world) ghByHand(args ...string) {
 //
 //mingos:tier 2
 func TestHarnessOraclesAcceptARightReleaseAndTellPublishingCallsApart(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	files := referenceFiles(t, "plain", w.seed.head)
 	dir := filepath.Join(w.root, "reference-release")

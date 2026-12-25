@@ -54,7 +54,7 @@ type Pending struct {
 type Receipt struct {
 	MinReaderVersion int      `json:"min_reader_version"`
 	MinWriterVersion int      `json:"min_writer_version"`
-	Source           string   `json:"source"` // the release directory installed from, absolute
+	Source           string   `json:"source"` // written empty: 0.1.0 named the release directory here, and its records are still read
 	Commit           string   `json:"commit"` // the installed version; "" before a first install completes
 	Files            []File   `json:"files"`
 	Dirs             []string `json:"dirs"`    // directories the installer created, absolute
@@ -134,9 +134,6 @@ func Decode(data []byte) (Receipt, error) {
 }
 
 func (r Receipt) check() error {
-	if r.Source != "" && !filepath.IsAbs(r.Source) {
-		return fmt.Errorf("source %q is not an absolute path", r.Source)
-	}
 	for _, f := range r.AllFiles() {
 		switch {
 		case f.Role != RoleInstaller && f.Role != RoleManifest && f.Role != RoleRoot:

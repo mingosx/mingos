@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
@@ -70,6 +70,7 @@ func (w *world) r4RunnerCheckout(sha string) string {
 //
 //mingos:tier 2
 func TestTheRunnersCheckoutHoldsOneCommitSoOnlyGitHubCanTellWhatIsOnMain(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	before := w.mainHead()
 	after := w.pushFromElsewhere("moved-on.md")
@@ -109,6 +110,7 @@ func TestTheRunnersCheckoutHoldsOneCommitSoOnlyGitHubCanTellWhatIsOnMain(t *test
 //
 //mingos:tier 2
 func TestDraftAndPublishDraftRefuseARunAnotherAccountTriggered(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	// The actor another account, empty, or not set at all (review r4 低2;
@@ -176,6 +178,7 @@ func TestDraftAndPublishDraftRefuseARunAnotherAccountTriggered(t *testing.T) {
 //
 //mingos:tier 2
 func TestPublishDraftTakesNoDraftRunOneAttemptOfWhichAnotherAccountTriggered(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	ready := func(w *world, attempts []r4Attempt) pdReady {
@@ -253,6 +256,7 @@ func TestPublishDraftTakesNoDraftRunOneAttemptOfWhichAnotherAccountTriggered(t *
 //
 //mingos:tier 2
 func TestBuildReadsTheWordListFromStandardInputWhenItsVariableNamesDevStdin(t *testing.T) {
+	t.Parallel()
 	for _, row := range []struct {
 		variant string
 		want    string // "": builds
@@ -309,6 +313,7 @@ func TestBuildReadsTheWordListFromStandardInputWhenItsVariableNamesDevStdin(t *t
 //
 //mingos:tier 2
 func TestDraftTakesItsReleaseDirectoryRelativeToTheWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	files := pdRelease(head)
@@ -334,6 +339,7 @@ func TestDraftTakesItsReleaseDirectoryRelativeToTheWorkingDirectory(t *testing.T
 //
 //mingos:tier 2
 func TestPublishDraftTakesAnOlderGreenDraftRunWhenANewerOneWentRed(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	t.Run("an older green run, a newer red one", func(t *testing.T) {
@@ -377,6 +383,7 @@ func TestPublishDraftTakesAnOlderGreenDraftRunWhenANewerOneWentRed(t *testing.T)
 //
 //mingos:tier 2
 func TestPublishDraftRefusesADraftARedRunMadeAfterAnOlderGreenOne(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	for _, handed := range []bool{true, false} {
@@ -426,6 +433,7 @@ func TestPublishDraftRefusesADraftARedRunMadeAfterAnOlderGreenOne(t *testing.T) 
 //
 //mingos:tier 2
 func TestPublishDraftTakesTheGreenRunThatMadeTheCurrentDraftOnMainOnly(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	t.Run("two green runs, the newer one made the current draft", func(t *testing.T) {
@@ -478,6 +486,7 @@ func TestPublishDraftTakesTheGreenRunThatMadeTheCurrentDraftOnMainOnly(t *testin
 //
 //mingos:tier 2
 func TestPublishDraftPublishesTheDraftThatDraftWrote(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	files := pdRelease(head)
@@ -518,6 +527,7 @@ func TestPublishDraftPublishesTheDraftThatDraftWrote(t *testing.T) {
 //
 //mingos:tier 2
 func TestPublishDraftJudgesPublishingByTheFourFactsAloneAndReportsTheRest(t *testing.T) {
+	t.Parallel()
 	base := newWorld(t, "plain")
 	head := base.seed.head
 	t.Run("renamed and not the latest right after the call: published, reported", func(t *testing.T) {
@@ -585,6 +595,7 @@ func TestPublishDraftJudgesPublishingByTheFourFactsAloneAndReportsTheRest(t *tes
 //
 //mingos:tier 2
 func TestPublishDraftWhoseTagIsNotThereYetIsIndeterminateAndARerunSettlesIt(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	p := pdMakeReady(w, head)
@@ -621,6 +632,7 @@ func TestPublishDraftWhoseTagIsNotThereYetIsIndeterminateAndARerunSettlesIt(t *t
 //
 //mingos:tier 2
 func TestDraftWhoseNotesGitHubStoredOtherwiseIsRefusedAsUnverified(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, "plain")
 	head := w.seed.head
 	dir := pdWriteDir(w, "release-trimmed", pdRelease(head))

@@ -1,7 +1,19 @@
-//go:build unix
+//go:build linux || (unix && releasetests)
 
 package main
 
+// Where these tests run. The release tool runs on GitHub's hosted Linux
+// machines only (release.yml: guard, build, draft and publish-draft), so
+// that is where the verdict runs its tests (intent 2026-12-26「安装链重做」怎么做
+// 「发版工具的测试只在它真运行的 Linux 上进托管判决，Mac 上写测试的人带一个构建标签照样跑得了；这个包另
+// 加并行」). On a Mac, with the build tag, from the repository root:
+//
+//	GOFLAGS=-tags=releasetests go tool mingos-test TestBuildIgnoresTheCallersGOFLAGS
+//
+// Without the tag they are listed there as excluded by the platform. Every
+// test runs in parallel with the others: each has a world of its own, and
+// what they share is made once (setup, seedFor, reference).
+//
 // Harness for the command-boundary tests of the release tool,
 // mingos-release. It was built for intent 2026-12-16 (怎么做「发版工具住
 // `tools/mingos-release`……两个子命令：`build <提交>` 与 `publish <提交>
@@ -91,6 +103,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -212,7 +225,6 @@ var shared struct {
 	mu       sync.Mutex
 	seeds    map[string]*seedOnce
 	refs     map[string]*refOnce
-	readme   []byte
 	toolHelp map[string]json.RawMessage
 }
 
@@ -226,9 +238,6 @@ func setup(t testing.TB) {
 		}
 		root := projectRoot(t)
 		if shared.files, shared.err = moduleSources(root); shared.err != nil {
-			return
-		}
-		if shared.readme, shared.err = os.ReadFile(filepath.Join(root, "README.md")); shared.err != nil {
 			return
 		}
 		quietGo(t, filepath.Join(shared.dir, "toolhome"))
@@ -377,7 +386,6 @@ func TestFixture(t *testing.T) {%s}
 type seed struct {
 	dir        string // work tree with its own .git
 	base, head string // full shas
-	version    string // the version constant both programs carry
 }
 
 type seedOnce struct {
@@ -389,8 +397,8 @@ type seedOnce struct {
 // variants are the module copies the tests use, each made once.
 //   - plain: the module as it is.
 //   - red: the fixture's test, of tier 3, fails (the verdict does not pass).
-//   - v020: every "0.1.0" in the non-test Go sources of root/, install/ and
-//     shared/ — the version constants, wherever they live — reads "0.2.0".
+//   - rtnext: both programs' version constants, whatever they read, read
+//     rtNextVersion.
 //   - tainted: each of the eight programs keeps, in a string of its own
 //     (a file whose name picks that one system), one thing no product may
 //     hold — a word of the list in mixed case (zORBwick, listed with
@@ -399,41 +407,30 @@ type seedOnce struct {
 var variants = map[string]struct {
 	failing bool
 	edit    func(files map[string][]byte) error
-	version string
 }{
-	"plain": {version: "0.1.0"},
-	"red":   {failing: true, version: "0.1.0"},
-	"v020": {version: "0.2.0", edit: func(files map[string][]byte) error {
-		n := 0
-		for p, data := range files {
-			if strings.HasSuffix(p, ".go") && (strings.HasPrefix(p, "root/") || strings.HasPrefix(p, "install/") || strings.HasPrefix(p, "shared/")) && bytes.Contains(data, []byte(`"0.1.0"`)) {
-				files[p] = bytes.ReplaceAll(data, []byte(`"0.1.0"`), []byte(`"0.2.0"`))
-				n++
-			}
-		}
-		if n == 0 {
-			return fmt.Errorf(`no Go source of root/, install/ or shared/ holds "0.1.0": the fixture no longer finds the version constants`)
-		}
-		return nil
+	"plain": {},
+	"red":   {failing: true},
+	"rtnext": {edit: func(files map[string][]byte) error {
+		return rtSetVersion(files, rtNextVersion, rtVersionFiles...)
 	}},
-	// bdbeta: as v020, every "0.1.0" reads "0.1.0-beta" — both programs carry
-	// a version with a suffix (intent「不加 -beta 后缀」).
-	"bdbeta": {version: "0.1.0-beta", edit: func(files map[string][]byte) error {
-		return bdSetVersion(files, "0.1.0-beta", "root/", "install/", "shared/")
+	// bdbeta: both programs carry a version with a suffix (intent「不加 -beta
+	// 后缀」).
+	"bdbeta": {edit: func(files map[string][]byte) error {
+		return rtSetVersion(files, rtNextVersion+"-beta", rtVersionFiles...)
 	}},
-	// bdsplit: only the installer's sources (install/) read "0.2.0": the root
-	// carries 0.1.0, the installer 0.2.0 (intent「两个不一致 → 拒」).
-	"bdsplit": {version: "", edit: func(files map[string][]byte) error {
-		return bdSetVersion(files, "0.2.0", "install/")
+	// bdsplit: only the installer reads rtNextVersion, the root what it
+	// carries (intent「两个不一致 → 拒」).
+	"bdsplit": {edit: func(files map[string][]byte) error {
+		return rtSetVersion(files, rtNextVersion, rtVersionFiles[1])
 	}},
 	// bdbrokenwin: the root does not compile for Windows (a file only that
 	// system builds holds a syntax error); every other program does — a
 	// build that fails part way (intent ⑤「构建中途失败后不留临时目录」).
-	"bdbrokenwin": {version: "0.1.0", edit: func(files map[string][]byte) error {
+	"bdbrokenwin": {edit: func(files map[string][]byte) error {
 		files["root/cmd/mingos/zz_broken_windows.go"] = []byte("package main\n\nfunc broken( {\n")
 		return nil
 	}},
-	"tainted": {version: "0.1.0", edit: func(files map[string][]byte) error {
+	"tainted": {edit: func(files map[string][]byte) error {
 		for prog, taint := range taints {
 			pkg, goos, goarch := programPackage(prog)
 			dir := strings.TrimPrefix(pkg, moduleImportPath+"/")
@@ -443,26 +440,37 @@ var variants = map[string]struct {
 	}},
 }
 
-// bdSetVersion turns every "0.1.0" of the non-test Go sources under the
-// given top-level directories into v; it is an error when none holds it.
-func bdSetVersion(files map[string][]byte, v string, tops ...string) error {
-	n := 0
-	for p, data := range files {
-		if !strings.HasSuffix(p, ".go") || !bytes.Contains(data, []byte(`"0.1.0"`)) {
-			continue
+// rtNextVersion is a version neither program carries.
+const rtNextVersion = "0.98.7"
+
+// rtVersionFiles hold the programs' version constants: the root's, the
+// installer's.
+var rtVersionFiles = []string{"root/cmd/mingos/main.go", "install/cmd/mingos-install/main.go"}
+
+var rtVersionConst = regexp.MustCompile(`(?m)^const version = "([^"]*)"`)
+
+// rtSetVersion makes the version constants in the given files read v; it is
+// an error when one is not found, so a fixture that no longer finds them
+// does not pass for a changed version.
+func rtSetVersion(files map[string][]byte, v string, in ...string) error {
+	for _, p := range in {
+		if !rtVersionConst.Match(files[p]) {
+			return fmt.Errorf("%s holds no line `const version = \"…\"`: the fixture no longer finds the version constant", p)
 		}
-		for _, top := range tops {
-			if strings.HasPrefix(p, top) {
-				files[p] = bytes.ReplaceAll(data, []byte(`"0.1.0"`), []byte(`"`+v+`"`))
-				n++
-				break
-			}
-		}
-	}
-	if n == 0 {
-		return fmt.Errorf(`no Go source under %v holds "0.1.0": the fixture no longer finds the version constants`, tops)
+		files[p] = rtVersionConst.ReplaceAll(files[p], []byte(`const version = "`+v+`"`))
 	}
 	return nil
+}
+
+// rtVersion is the version the module's root carries, read from its source.
+func rtVersion(t *testing.T) string {
+	t.Helper()
+	setup(t)
+	m := rtVersionConst.FindSubmatch(shared.files[rtVersionFiles[0]])
+	if m == nil {
+		t.Fatalf("%s holds no version constant", rtVersionFiles[0])
+	}
+	return string(m[1])
 }
 
 // taints is what each program of variant tainted keeps: every program one
@@ -493,14 +501,14 @@ func seedFor(t testing.TB, name string) seed {
 		shared.seeds[name] = o
 	}
 	shared.mu.Unlock()
-	o.once.Do(func() { o.s, o.err = makeSeed(name, v.failing, v.edit, v.version) })
+	o.once.Do(func() { o.s, o.err = makeSeed(name, v.failing, v.edit) })
 	if o.err != nil {
 		t.Fatalf("seed %s: %v", name, o.err)
 	}
 	return o.s
 }
 
-func makeSeed(name string, failing bool, edit func(map[string][]byte) error, version string) (seed, error) {
+func makeSeed(name string, failing bool, edit func(map[string][]byte) error) (seed, error) {
 	dir := filepath.Join(shared.dir, "seed-"+name)
 	files := map[string][]byte{}
 	for k, v := range shared.files {
@@ -529,7 +537,7 @@ func makeSeed(name string, failing bool, edit func(map[string][]byte) error, ver
 		return seed{}, fmt.Errorf("the copy %s already holds a .git; refusing to run git there", dir)
 	}
 	env := pinned(goEnv(filepath.Join(shared.dir, "toolhome")), dir)
-	s := seed{dir: dir, version: version}
+	s := seed{dir: dir}
 	steps := [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "base"}}
 	for _, args := range steps {
 		if _, err := gitIn(dir, env, args...); err != nil {
@@ -579,6 +587,9 @@ type refOnce struct {
 func reference(t testing.TB, name string, c string) []built {
 	t.Helper()
 	s := seedFor(t, name)
+	if name != "plain" || c != s.head {
+		warm(t)
+	}
 	key := name + "@" + c
 	shared.mu.Lock()
 	o, ok := shared.refs[key]
@@ -592,6 +603,17 @@ func reference(t testing.TB, name string, c string) []built {
 		t.Fatalf("reference build of %s: %v", key, o.err)
 	}
 	return o.files
+}
+
+// warm has everything a release is compiled from in the build cache before
+// any other release is built: the first caller builds one, the others wait.
+// go does not share what is still being compiled, so releases started
+// together on an empty cache each compile the standard library for all four
+// systems — four tests at once took 246 s of processor time that way, 17 s
+// on a full cache, and on a slow hosted machine ran one past its limit.
+func warm(t testing.TB) {
+	t.Helper()
+	reference(t, "plain", seedFor(t, "plain").head)
 }
 
 // referenceFiles is the release directory of the reference build of c:
@@ -878,6 +900,9 @@ func (w *world) runWith(o runOpts, env []string, args ...string) result {
 	if bin == "" {
 		bin = shared.tool
 	}
+	if bin == shared.tool && len(args) > 0 && args[0] == "build" {
+		warm(w.t) // before the clock below starts
+	}
 	if bin == shared.tool && exists(w.ghStatePath()) {
 		w.runs = append(w.runs, len(w.calls()))
 	}
@@ -1021,6 +1046,7 @@ func r3WordsIn(out []byte) []string {
 // Authorization header, the token in git's environment — and a clean one
 // they must not flag.
 func TestHarnessPrivacyChecksSeeATokenOrAListWordWhereverItShows(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w := &world{t: t, gitLog: filepath.Join(dir, "git-args.log"), gitEnv: filepath.Join(dir, "git-env.log")}
 	tok := "ghs_r3madeuptokenvalue0123456789"

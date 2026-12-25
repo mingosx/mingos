@@ -23,9 +23,8 @@
 //
 // A failure before the first rename undoes the run: temporary files gone,
 // the record as it was, the directories it made removed. Stopped after it,
-// the record still holds the install in flight, and the next run — the
-// same command, or the first install command — finishes it: a path that
-// holds a fingerprint of the record is its own.
+// the record still holds the install in flight, and the next run finishes
+// it: a path that holds a fingerprint of the record is its own.
 //
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.
@@ -92,6 +91,7 @@ type Config struct {
 	Child     []string         // the environment of the programs it starts
 	PathList  string           // PATH, to say whether the root is found by name
 	Forwarded bool             // the root started this process
+	Program   string           // this process's own file
 	Clock     Clock
 }
 
@@ -119,7 +119,7 @@ const (
 // came from.
 type Source struct {
 	Path string `json:"path"`
-	From string `json:"from"` // "option" (--from) or "receipt" (the install record)
+	From string `json:"from"` // "option": --from
 }
 
 // Running is a process that runs an older build than the one installed:
@@ -151,7 +151,7 @@ type places struct {
 	Receipt   string `json:"receipt"`
 }
 
-// Install installs the release in from ("" for the one the record names).
+// Install installs the release in from.
 // With dryRun it takes no lock and writes nothing: the result is a
 // snapshot of what a run now would do, the run's own result being what
 // counts.
@@ -203,7 +203,6 @@ func acquire(c Config) (*lock.Lock, error) {
 type survey struct {
 	record  receipt.Receipt
 	found   bool // a record is there
-	source  Source
 	rel     release.Release
 	targets []target // in commit order: installer, manifest, root
 	dirs    []string // directories to make, each before those below it
@@ -227,11 +226,8 @@ func look(c Config, from string) (*survey, error) {
 	if s.record, s.found, err = readRecord(c.Places.Receipt); err != nil {
 		return nil, err
 	}
-	if s.source, err = sourceOf(c, from, s.record); err != nil {
+	if s.rel, err = release.Take(from, c.Want); err != nil {
 		return nil, err
-	}
-	if s.rel, err = release.Take(s.source.Path, c.Want); err != nil {
-		return nil, withSourceHint(c, s.source.Path, err)
 	}
 	manifest, err := json.Marshal(contract.Manifest{
 		MinReaderVersion: contract.FormatVersion, MinWriterVersion: contract.FormatVersion,
@@ -268,7 +264,7 @@ func look(c Config, from string) (*survey, error) {
 	}
 	s.final = receipt.Receipt{
 		MinReaderVersion: receipt.FormatVersion, MinWriterVersion: receipt.FormatVersion,
-		Source: s.source.Path, Commit: s.rel.Commit, Files: files(s.targets),
+		Commit: s.rel.Commit, Files: files(s.targets),
 		Dirs: union(s.record.AllDirs(), s.dirs),
 	}
 	return s, nil
@@ -293,56 +289,10 @@ func readRecord(path string) (receipt.Receipt, bool, error) {
 	return r, found, nil
 }
 
-// sourceOf is the release directory to install from: --from, else the
-// record's.
-func sourceOf(c Config, from string, r receipt.Receipt) (Source, error) {
-	switch {
-	case from != "":
-		return Source{Path: from, From: "option"}, nil
-	case r.Source != "":
-		return Source{Path: r.Source, From: "receipt"}, nil
-	}
-	e := program.Fail(program.CodeNoSource, nil, "no release directory: --from was not given and %s names none", c.Places.Receipt)
-	e.Hint = GetRelease(c)
-	return Source{}, e
-}
-
-// withSourceHint fills in the next step when the release directory dir is
-// not there — build it again and install from it, or get a release as
-// README says — or when its release is newer than this installer reads:
-// install it with its own installer.
-func withSourceHint(c Config, dir string, err error) error {
-	var e *program.Error
-	switch {
-	case !errors.As(err, &e):
-	case e.Code == program.CodeNoSource:
-		e.Hint = "build the release directory again at " + dir + " and run " + FirstInstall(c, dir) + "; or " + GetRelease(c)
-	case e.Code == program.CodeReleaseTooNew:
-		e.Hint = "run " + FirstInstall(c, dir)
-	}
-	return err
-}
-
-// GetRelease is the way to a release for a machine that has none: README's
-// steps, which download one into a directory of its own and start its
-// installer there.
-func GetRelease(c Config) string {
-	return "get a release as README says, " + program.Readme + ": its steps download one into a directory of its own and start its installer, " +
-		layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH) + ", with install --from that directory"
-}
-
-// FirstInstall is the command that installs from the release directory
-// dir with that release's own installer — the first install, and the way
-// back from any state.
-func FirstInstall(c Config, dir string) string {
-	prog := filepath.Join(dir, layout.ReleaseName(program.Name, c.Want.GOOS, c.Want.GOARCH))
-	return Quote(prog) + " install --from " + Quote(dir)
-}
-
 // result is what the run reports, decided before it writes; where PATH
 // finds the root is added once the files are in place.
 func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
-	r := Result{Outcome: Installed, DryRun: dryRun, Source: s.source, InstalledCommit: s.rel.Commit, StillOld: []Running{},
+	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit, StillOld: []Running{},
 		Places: places{Root: c.Places.Root, Installer: c.Places.Installer, Manifest: c.Places.Manifest, Receipt: c.Places.Receipt}}
 	r.Writes = append([]string{}, lockWrites...) // a list even when empty
 	if s.done() {
@@ -495,10 +445,8 @@ func absentDirs(dir string) ([]string, error) {
 }
 
 // exists reports whether p is confirmed there; a path that cannot be
-// looked at is not. Its callers want just that: the lock is listed among
-// the writes unless it is known to be there already, and a failed
-// uninstall names the release's installer unless the manifest is known to
-// be there still (that command works either way).
+// looked at is not: the lock is listed among an install's writes unless it
+// is known to be there already.
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil

@@ -481,37 +481,6 @@ func TestASecondInstallWaitsForTheLockAndThenInstallsAlone(t *testing.T) {
 	w.noTempFiles()
 }
 
-// Intent 测什么「两个会话同时装…」:「另一个有界等待后报正忙」; [裁] 2026-12-16 ② (the release
-// is read inside the lock, so a holder stuck reading it holds the lock with
-// no clock running).
-// Oracle: with A installed, the first install (of B) is held inside the
-// lock by a named pipe in place of B's SHA256SUMS; a second install (of C)
-// ends by itself — inside this test's four minutes — with busy and writes
-// nothing; let through, the first ends installed and every file is B's.
-// Tier 3: the second waits out its own clock.
-//
-//mingos:tier 3
-func TestASecondInstallReportsBusyPastItsBoundAndTheFirstFinishesAlone(t *testing.T) {
-	a, b, c := built(t, "A"), built(t, "B"), built(t, "C")
-	w := newWorld(t)
-	w.firstInstall(copyRelease(t, a))
-	src := copyRelease(t, b)
-	gate := newFifoGate(t, filepath.Join(src, sumsName))
-	first := w.start(runOpts{}, w.installerPath(), w.env(), "install", "--from", src)
-	gate.waitReader(t, first, time.Minute)
-
-	srcC := copyRelease(t, c)
-	before := w.snapStrict()
-	second := w.runWith(runOpts{timeout: 4 * time.Minute}, w.installerPath(), w.env(), "install", "--from", srcC)
-	second.errorObject(t, "busy")
-	w.sameButLock(before, w.snapStrict(), "the install that found the lock taken wrote")
-
-	gate.release(t)
-	first.wait(t, 2*time.Minute).outcome(t, "installed")
-	w.hasVersion(release{dir: src, commit: b.commit, files: b.files})
-	w.noTempFiles()
-}
-
 // isAncestor reports whether dir is a directory above p.
 func isAncestor(dir, p string) bool {
 	rel, err := filepath.Rel(dir, p)

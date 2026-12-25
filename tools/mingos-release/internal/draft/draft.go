@@ -131,14 +131,14 @@ func free(ctx context.Context, gh github.GH, tag string) ([]int64, error) {
 }
 
 // Page is the release page of tag on commit: a fixed template — the
-// version, the commit, where to read how to install and check it. Nothing
+// version, the commit, where to read how to install it. Nothing
 // in it comes from the commit's author or message.
 func Page(tag, commit string) github.Page {
 	notes := fmt.Sprintf(`mingos %[1]s, built from commit %[2]s by this repository's release workflow.
 
-Every file comes with an attestation of the repository, workflow and commit it was built from. How to install without the plugin, and how to check the files: README, https://github.com/%[3]s#readme
+Every file comes with an attestation of the repository, workflow and commit it was built from. How to install, update and uninstall mingos: README, https://github.com/%[3]s#readme
 
-mingos %[1]s，由本仓库的发版工作流从提交 %[2]s 编出。每个文件都带来源证明（哪个仓库、哪个工作流、哪个提交编出）。不经插件怎么装、怎么核对文件，见 README：https://github.com/%[3]s#readme
+mingos %[1]s，由本仓库的发版工作流从提交 %[2]s 编出。每个文件都带来源证明（哪个仓库、哪个工作流、哪个提交编出）。怎么装、更新、卸载，见 README：https://github.com/%[3]s/blob/main/README.zh-CN.md
 `, tag, commit, github.Repo)
 	return github.Page{Title: tag, Notes: notes}
 }
