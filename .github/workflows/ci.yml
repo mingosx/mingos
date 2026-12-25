@@ -1,8 +1,6 @@
-# The gate: every merge-queue entry runs the whole verdict on each hosted
-# system; the required check is the job "gate" alone, green there only when
-# every test job succeeded. On a change request nothing is tested: the gate
-# reports and says so, which lets the request into the queue, and is red for
-# one from a fork.
+# The gate: every change request and every merge-queue entry runs the whole
+# verdict on each hosted system; the required check is the job "gate" alone,
+# green only when every test job succeeded.
 name: ci
 
 on:
@@ -20,7 +18,6 @@ concurrency:
 
 jobs:
   test:
-    if: github.event_name == 'merge_group'
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +45,8 @@ jobs:
           got="$(sw_vers -productVersion)"
           echo "macOS $got on $LABEL"
           [ "${got%%.*}" = "${LABEL##*-}" ] || { echo "::error::$LABEL runs macOS $got, not ${LABEL##*-}"; exit 1; }
-      # Without the secret the list is empty and the verdict is no pass.
+      # Without the secret (a fork's change request) the list is empty and
+      # the verdict is no pass.
       - name: verdict
         shell: bash
         env:
@@ -63,18 +61,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: every test job succeeded, or a change request of this repository
+      - name: every test job succeeded
         env:
-          EVENT: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          if [ "$EVENT" = pull_request ]; then
-            [ "$HEAD_REPO" = "$REPO" ] || { echo "::error::a change request from a fork is not taken"; exit 1; }
-            echo "not tested here: the merge queue runs the tests on every system"
-            exit 0
-          fi
           echo "results: $RESULTS"
           [ -n "$RESULTS" ] || exit 1
           for r in $RESULTS; do
