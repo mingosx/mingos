@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -124,11 +125,23 @@ func (w *winWorld) installer() string {
 }
 func (w *winWorld) lock() string { return filepath.Join(w.local, "mingos", "install.lock") }
 
+// giveSystemDrive puts SystemDrive back into this process, once. Windows
+// fills a default environment from the registry but takes SystemRoot and
+// SystemDrive from the process that asks (Wine's and ReactOS's
+// CreateEnvironmentBlock do; Microsoft does not document it), and the
+// sealing module keeps only the first. Without it the default environment
+// has none and PowerShell makes a directory named %SystemDrive% in the
+// working directory; every window a person opens has it.
+var giveSystemDrive = sync.OnceFunc(func() {
+	_ = os.Setenv("SystemDrive", filepath.VolumeName(os.Getenv("SystemRoot"))) // env looks whether it took
+})
+
 // env is the environment Windows gives a new process of this user — asked
 // of Windows, not of this process, which the sealing module strips — with
 // the user's own directories replaced by this world's.
 func (w *winWorld) env() []string {
 	w.t.Helper()
+	giveSystemDrive()
 	self, err := syscall.GetCurrentProcess()
 	if err != nil {
 		w.t.Fatal(err)
@@ -152,8 +165,8 @@ func (w *winWorld) env() []string {
 			return strings.EqualFold(k, name)
 		})
 	}
-	if !named(all, "PROCESSOR_ARCHITECTURE") {
-		w.t.Fatalf("Windows did not give this user's default environment (no PROCESSOR_ARCHITECTURE); got\n%s", tail(strings.Join(all, "\n")))
+	if !named(all, "PROCESSOR_ARCHITECTURE") || !named(all, "SystemDrive") || strings.Contains(strings.ToLower(strings.Join(all, "\n")), "%systemdrive%") {
+		w.t.Fatalf("Windows did not give this user's default environment (no PROCESSOR_ARCHITECTURE, no SystemDrive, or %%SystemDrive%% left unexpanded); got\n%s", tail(strings.Join(all, "\n")))
 	}
 	return append(slices.DeleteFunc(all, func(kv string) bool {
 		k, _, _ := strings.Cut(kv, "=")
