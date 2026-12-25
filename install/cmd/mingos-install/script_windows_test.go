@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,14 +60,47 @@ func (w *winWorld) installer() string {
 }
 func (w *winWorld) lock() string { return filepath.Join(w.local, "mingos", "install.lock") }
 
+// env is the environment Windows gives a new process of this user — asked
+// of Windows, not of this process, which the sealing module strips — with
+// the user's own directories replaced by this world's.
+func (w *winWorld) env() []string {
+	w.t.Helper()
+	self, err := syscall.GetCurrentProcess()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	var token syscall.Token
+	if err := syscall.OpenProcessToken(self, syscall.TOKEN_QUERY|syscall.TOKEN_DUPLICATE, &token); err != nil {
+		w.t.Fatalf("opening this process's token: %v", err)
+	}
+	defer token.Close()
+	// A command with a token and no Env of its own starts with that user's
+	// default environment (CreateEnvironmentBlock); Environ says which. When
+	// that fails it says this process's instead, silently: the variable
+	// looked for below is only in the default one.
+	all := (&exec.Cmd{SysProcAttr: &syscall.SysProcAttr{Token: token}}).Environ()
+	drive := filepath.VolumeName(w.home)
+	own := []string{"USERPROFILE=" + w.home, "HOMEDRIVE=" + drive, "HOMEPATH=" + strings.TrimPrefix(w.home, drive), // PowerShell 5.1's $HOME is the last two
+		"LOCALAPPDATA=" + w.local, "APPDATA=" + filepath.Join(w.home, "roaming"), "TEMP=" + w.tmp, "TMP=" + w.tmp}
+	named := func(env []string, name string) bool {
+		return slices.ContainsFunc(env, func(kv string) bool {
+			k, _, _ := strings.Cut(kv, "=")
+			return strings.EqualFold(k, name)
+		})
+	}
+	if !named(all, "PROCESSOR_ARCHITECTURE") {
+		w.t.Fatalf("Windows did not give this user's default environment (no PROCESSOR_ARCHITECTURE); got %q", all)
+	}
+	return append(slices.DeleteFunc(all, func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return named(own, k)
+	}), own...)
+}
+
 func (w *winWorld) run(bin string, args ...string) (code int, out string) {
 	w.t.Helper()
-	sys := os.Getenv("SystemRoot")
 	cmd := exec.Command(bin, args...)
-	cmd.Dir = w.cwd
-	cmd.Env = []string{"SystemRoot=" + sys, "windir=" + sys, "SystemDrive=" + filepath.VolumeName(sys), "ProgramData=" + filepath.VolumeName(sys) + `\ProgramData`, "ComSpec=" + filepath.Join(sys, "System32", "cmd.exe"),
-		"PATH=" + filepath.Join(sys, "System32") + ";" + sys, "PATHEXT=.COM;.EXE;.BAT;.CMD",
-		"USERPROFILE=" + w.home, "LOCALAPPDATA=" + w.local, "APPDATA=" + filepath.Join(w.home, "roaming"), "TEMP=" + w.tmp, "TMP=" + w.tmp}
+	cmd.Dir, cmd.Env = w.cwd, w.env()
 	var b bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &b, &b
 	cmd.WaitDelay = 5 * time.Second
