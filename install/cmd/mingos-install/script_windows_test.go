@@ -7,10 +7,12 @@ package main
 // addresses alone replaced by the test's page (script_test.go); and the
 // installed installer asked to remove itself. Only the hosted Windows
 // machine runs these, and what comes back from it is the last 4 KB of a
-// test's output (tools/mingos-test/internal/run). So a test goes by steps —
-// one start of a script and the checks on what it did: what is wrong is
-// said in short lines (bad), then what the script printed, once, its last
-// 2 KB, and the test ends there (end); later steps build on it.
+// test's output, without the names of its subtests
+// (tools/mingos-test/internal/run). So a test goes by steps — one start of
+// a script and the checks on what it did: what is wrong is said in short
+// lines (bad), and the test ends with that step (end); later ones build on
+// it. Wherever it ends, it says last which row and which script it was and
+// what that script printed, the end of it (tellIfFailed).
 
 import (
 	"bytes"
@@ -42,16 +44,31 @@ type winWorld struct {
 	t                *testing.T
 	home, local, tmp string
 	cwd              string
-	out              string // what the script of this step printed
-	said             int    // how much is wrong in this step
+	script, out      string // the script started last, and what it printed
+	said             int    // how much is wrong
+	told             bool   // a subtest failed and has said so
 }
 
+// with is w for a subtest.
 func (w *winWorld) with(t *testing.T) *winWorld {
-	return &winWorld{t: t, home: w.home, local: w.local, tmp: w.tmp, cwd: w.cwd}
+	sub := &winWorld{t: t, home: w.home, local: w.local, tmp: w.tmp, cwd: w.cwd}
+	sub.tellIfFailed(func() { w.told = true })
+	return sub
 }
 
-// bad says one thing wrong in this step, in one line of at most 200 bytes,
-// eight lines a step.
+// tellIfFailed has a failed test say, however it ended, its name, the last
+// script it started and what that printed.
+func (w *winWorld) tellIfFailed(then func()) {
+	w.t.Cleanup(func() {
+		if w.t.Failed() && !w.told {
+			w.t.Logf("%s, %d wrong; last started: %s; it printed:\n%s", w.t.Name(), w.said, w.script, tail(w.out))
+			then()
+		}
+	})
+}
+
+// bad says one thing wrong, in one line of at most 200 bytes, eight lines
+// at most.
 func (w *winWorld) bad(format string, args ...any) {
 	w.t.Helper()
 	if w.said++; w.said > 8 {
@@ -64,13 +81,23 @@ func (w *winWorld) bad(format string, args ...any) {
 
 // end ends a step: with anything wrong in it, the test.
 func (w *winWorld) end() {
-	w.t.Helper()
 	if w.t.Failed() {
-		w.t.Fatalf("%d wrong in this step; it printed:\n%s", w.said, tail(w.out))
+		w.t.FailNow()
 	}
 }
 
-func tail(out string) string { return out[max(0, len(out)-1800):] }
+// tail is the end of what a program printed, at most 1700 bytes once t.Log
+// has put its indent, nine bytes with the newline, before every line.
+func tail(out string) string {
+	at, room := len(out), 1700
+	for at > 0 && room > 0 {
+		at--
+		if room--; out[at] == '\n' {
+			room -= 8
+		}
+	}
+	return out[at:]
+}
 
 func newWinWorld(t *testing.T) *winWorld {
 	t.Helper()
@@ -81,7 +108,13 @@ func newWinWorld(t *testing.T) *winWorld {
 			t.Fatal(err)
 		}
 	}
+	w.tellIfFailed(func() {})
 	return w
+}
+
+// scriptOf is the script one of README's lines runs.
+func scriptOf(line string) string {
+	return strings.TrimSuffix(line[strings.LastIndex(line, "/")+1:], " | iex")
 }
 
 // The installer's places (layout.Windows), written out.
@@ -128,48 +161,51 @@ func (w *winWorld) env() []string {
 	}), own...)
 }
 
-func (w *winWorld) run(bin string, args ...string) (code int, out string) {
+// run starts a program and waits for it; whatever way that ends, what it
+// printed is in out.
+func (w *winWorld) run(out *string, bin string, args ...string) (code int) {
 	w.t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir, cmd.Env = w.cwd, w.env()
 	var b bytes.Buffer
+	defer func() { *out = b.String() }()
 	cmd.Stdout, cmd.Stderr = &b, &b
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
-		w.t.Fatalf("start %s: %v", bin, err)
+		w.t.Fatalf("start %s: %v", filepath.Base(bin), err)
 	}
 	late := time.AfterFunc(2*time.Minute, func() { _ = cmd.Process.Kill() })
 	err := cmd.Wait()
 	if !late.Stop() {
-		w.t.Fatalf("%s did not end within two minutes\n%s", filepath.Base(bin), tail(b.String()))
+		w.t.Fatalf("%s did not end within two minutes", filepath.Base(bin))
 	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
-		w.t.Fatalf("%s: %v\n%s", filepath.Base(bin), err, tail(b.String()))
+		w.t.Fatalf("%s: %v", filepath.Base(bin), err)
 	}
-	return cmd.ProcessState.ExitCode(), b.String()
+	return cmd.ProcessState.ExitCode()
 }
 
-// powershell runs command in Windows PowerShell 5.1, under the execution
-// policy a desktop has by default, which runs no script file; what it
-// prints is the step's output.
-func (w *winWorld) powershell(command string) (code int) {
+// powershell runs command, script by name, in Windows PowerShell 5.1,
+// under the execution policy a desktop has by default, which runs no script
+// file.
+func (w *winWorld) powershell(script, command string) (code int) {
 	w.t.Helper()
-	code, w.out = w.run(filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+	w.script, w.out = script, ""
+	return w.run(&w.out, filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", command)
-	return code
 }
 
 // done runs one of README's lines, which must succeed, leave the window
 // open and leave nothing in the profile, the working directory and the
 // temporary directory, which held something while SHA256SUMS was served.
-func (w *winWorld) done(p *page, line string) {
+func (w *winWorld) done(p *page, line, when string) {
 	w.t.Helper()
 	var during []os.DirEntry
 	p.onSums = func() { during, _ = os.ReadDir(w.tmp) }
-	code := w.powershell(p.local(line) + "; 'WINDOW STILL OPEN'")
+	code := w.powershell(scriptOf(line)+", "+when, p.local(line)+"; 'WINDOW STILL OPEN'")
 	if code != 0 || !strings.Contains(w.out, "WINDOW STILL OPEN") {
-		w.bad("it exited %d; want 0 and the window still open: %s", code, line)
+		w.bad("it exited %d; want 0 and the window still open", code)
 	}
 	if len(during) == 0 {
 		w.bad("%%TEMP%% was empty while the release was downloaded: it went somewhere this test does not see")
@@ -237,7 +273,8 @@ func (w *winWorld) answers(rel release) {
 		w.bad("no root is installed")
 		return
 	}
-	code, out := w.run(w.root(), "--version")
+	var out string
+	code := w.run(&out, w.root(), "--version")
 	var id struct{ Version, Commit string }
 	if err := json.Unmarshal([]byte(out), &id); err != nil || code != 0 || id.Version == "" || id.Commit != rel.commit {
 		w.bad("mingos --version exited %d; want a version and commit %s; it printed %s", code, rel.commit, out)
@@ -274,18 +311,18 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	empty := w.tree()
 	pa, pb := newPage(t, a.files, nil), newPage(t, b.files, nil)
 
-	w.done(pa, installLine)
+	w.done(pa, installLine, "on an empty home")
 	w.answers(a)
 	pa.onlyOwn(t)
 	w.end()
 	before := w.tree()
-	w.done(pa, installLine)
+	w.done(pa, installLine, "again")
 	if !strings.Contains(w.out, `"already_installed"`) {
 		w.bad("the second run does not say already_installed")
 	}
 	w.same(before)
 	w.end()
-	w.done(pb, installLine)
+	w.done(pb, installLine, "over an older release")
 	w.answers(b)
 	w.end()
 	for _, when := range []string{"over an install, others' files beside it", "over an install", "with nothing installed"} {
@@ -294,12 +331,11 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 				t.Fatal(err)
 			}
 			empty = w.tree()
-			w.done(pb, installLine)
+			w.done(pb, installLine, "on an empty home, the second time")
 			w.answers(b)
 			w.end()
 		}
-		t.Logf("the uninstall line %s", when)
-		w.done(pb, uninstallLine)
+		w.done(pb, uninstallLine, when)
 		if !slices.Contains(pb.askedFor(), "uninstall.ps1") {
 			w.bad("control: uninstall.ps1 was never asked for")
 		}
@@ -323,7 +359,7 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	w := newWinWorld(t)
-	w.done(newPage(t, a.files, nil), installLine)
+	w.done(newPage(t, a.files, nil), installLine, "on an empty home")
 	w.answers(a)
 	w.end()
 	before := w.tree()
@@ -347,7 +383,7 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 		{uninstallLine, "install.ps1", empty, b.files},
 		{uninstallLine, installer, missing, b.files},
 	} {
-		if !t.Run(r.line[strings.LastIndex(r.line, "/")+1:]+", "+r.file+" "+string(r.fault), func(t *testing.T) {
+		if !t.Run(scriptOf(r.line)+", "+r.file+" "+string(r.fault), func(t *testing.T) {
 			w := w.with(t)
 			p := newPage(t, r.files, map[string]fault{r.file: r.fault})
 			w.throws(p, r.line)
@@ -376,8 +412,8 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 func (w *winWorld) throws(p *page, line string) {
 	w.t.Helper()
 	const settings = `"$ErrorActionPreference $ProgressPreference $([Net.ServicePointManager]::SecurityProtocol) $PWD"`
-	w.powershell(`$was = ` + settings + `; try { ` + p.local(line) + `; 'WENT THROUGH' } catch { "THREW $_" }; ` +
-		`if ($was -eq ` + settings + `) { 'WINDOW AS BEFORE' } else { "WINDOW CHANGED from $was" }`)
+	w.powershell(scriptOf(line)+", to fail", `$was = `+settings+`; try { `+p.local(line)+`; 'WENT THROUGH' } catch { "THREW $_" }; `+
+		`if ($was -eq `+settings+`) { 'WINDOW AS BEFORE' } else { "WINDOW CHANGED from $was" }`)
 	for _, want := range []string{"THREW ", "WINDOW AS BEFORE"} {
 		if !strings.Contains(w.out, want) {
 			w.bad("it did not print %q (THREW: the line threw; WINDOW AS BEFORE: the window goes on, its settings as they were)", want)
@@ -399,7 +435,7 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")
 	w := newWinWorld(t)
-	w.done(newPage(t, a.files, nil), installLine)
+	w.done(newPage(t, a.files, nil), installLine, "on an empty home")
 	w.answers(a)
 	w.end()
 	before := w.tree()
@@ -410,10 +446,10 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 			if err != nil {
 				t.Fatalf("holding the lock: %v", err)
 			}
-			var code int
-			func() {
+			w.script = filepath.Base(program) + " uninstall"
+			code := func() int {
 				defer held.Release() // also when run ends the test
-				code, w.out = w.run(program, "uninstall")
+				return w.run(&w.out, program, "uninstall")
 			}()
 			var e struct{ Code, Hint string }
 			if err := json.Unmarshal([]byte(w.out), &e); err != nil || code == 0 || e.Code != "self_uninstall" {
@@ -452,7 +488,7 @@ func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 		if err := os.WriteFile(script, []byte(strings.TrimRight(p.local(string(data)), "\r\n")), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		w.powershell("$lines = @(Get-Content '" + script + "'); for ($n = 1; $n -lt $lines.Count; $n++) { try { ($lines[0..($n-1)] -join \"`n\") | iex } catch { } }; 'CUT EVERYWHERE'")
+		w.powershell(name+" cut short", "$lines = @(Get-Content '"+script+"'); for ($n = 1; $n -lt $lines.Count; $n++) { try { ($lines[0..($n-1)] -join \"`n\") | iex } catch { } }; 'CUT EVERYWHERE'")
 		if !strings.Contains(w.out, "CUT EVERYWHERE") {
 			w.bad("%s cut short closed the window", name)
 		}
@@ -462,7 +498,7 @@ func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 		w.same(before)
 		w.nothingLeft()
 		w.end()
-		w.powershell("@(Get-Content '" + script + "') -join \"`n\" | iex")
+		w.powershell(name+" whole", "@(Get-Content '"+script+"') -join \"`n\" | iex")
 		if !slices.Contains(p.askedFor(), sumsName) {
 			w.bad("control: %s whole asked for no release (%q)", name, p.askedFor())
 		}
