@@ -6,11 +6,13 @@ package main
 // 脚本用测试里的本机小服务器顶（能中途断开、能回 404）」「脚本里不留测试开关」). The page
 // serves the checkout's scripts with the two addresses replaced by its own
 // — so a script spells both out in full — and a release's files, these the
-// way GitHub does: by a redirect, as application/octet-stream. The
+// way GitHub does: by a redirect, as application/octet-stream, and with
+// the other systems' programs beside this one's (whole). The
 // scripts run by a shell are in script_unix_test.go, by Windows PowerShell
 // 5.1 in script_windows_test.go.
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,6 +56,7 @@ func (p *page) askedFor() []string {
 func newPage(t *testing.T, files map[string][]byte, faults map[string]fault) *page {
 	t.Helper()
 	p := &page{}
+	files = whole(files)
 	root := projectRoot(t)
 	s := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		dir, name, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
@@ -83,6 +86,7 @@ func newPage(t *testing.T, files map[string][]byte, faults map[string]fault) *pa
 		case f == cut:
 			rw.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			_, _ = rw.Write(data[:len(data)/2])
+			rw.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler) // the connection closes with half still owed
 		case f == empty:
 		default:
@@ -92,6 +96,36 @@ func newPage(t *testing.T, files map[string][]byte, faults map[string]fault) *pa
 	t.Cleanup(s.Close)
 	p.url = s.URL
 	return p
+}
+
+// whole is a release of this machine's two programs as the release page
+// holds it: both programs of all four systems, SHA256SUMS listing them all.
+// The other systems' are not programs; nobody here asks for them.
+func whole(files map[string][]byte) map[string][]byte {
+	out := maps.Clone(files)
+	sums := strings.SplitAfter(strings.TrimSuffix(string(files[sumsName]), "\n"), "\n")
+	sums[len(sums)-1] += "\n"
+	for _, system := range []string{"darwin_arm64", "linux_amd64", "linux_arm64", "windows_amd64.exe"} {
+		for _, program := range []string{rootProg, installerProg} {
+			if name := program + "_" + system; name != relName(program) {
+				out[name] = []byte(name + " of another system\n")
+				sums = append(sums, sha(out[name])+"  "+name+"\n")
+			}
+		}
+	}
+	slices.SortFunc(sums, func(a, b string) int { return strings.Compare(a[64:], b[64:]) })
+	out[sumsName] = []byte(strings.Join(sums, ""))
+	return out
+}
+
+// onlyOwn checks the page was asked for no program but this system's two.
+func (p *page) onlyOwn(t *testing.T) {
+	t.Helper()
+	for _, name := range p.askedFor() {
+		if strings.HasPrefix(name, rootProg) && name != relName(rootProg) && name != relName(installerProg) {
+			t.Errorf("%s was downloaded, another system's program", name)
+		}
+	}
 }
 
 // local is text with the two addresses replaced by the page's own.

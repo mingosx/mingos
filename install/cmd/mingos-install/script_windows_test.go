@@ -209,6 +209,7 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	pa, pb := newPage(t, a.files, nil), newPage(t, b.files, nil)
 
 	w.answers(a, w.done(pa, installLine))
+	pa.onlyOwn(t)
 	before := w.tree()
 	out := w.done(pa, installLine)
 	if !strings.Contains(out, `"already_installed"`) {
@@ -216,12 +217,13 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	}
 	w.same(before, "the second run wrote", out)
 	w.answers(b, w.done(pb, installLine))
-	for _, when := range []string{"over an install", "with nothing installed"} {
-		if when == "with nothing installed" { // and nobody else's file beside the lock: its directory goes too
+	for _, when := range []string{"over an install, others' files beside it", "over an install", "with nothing installed"} {
+		if when == "over an install" { // nobody else's file beside the lock: its directory goes too
 			if err := os.RemoveAll(filepath.Join(w.local, "mingos")); err != nil {
 				t.Fatal(err)
 			}
 			empty = w.tree()
+			w.answers(b, w.done(pb, installLine))
 		}
 		out := w.done(pb, uninstallLine)
 		if !slices.Contains(pb.askedFor(), "uninstall.ps1") {
@@ -236,6 +238,8 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 // 窗口）」. Oracle: release A installed, then a line against a page of B
 // that fails: the line, wrapped in try as its caller, throws; the window
 // goes on, its settings as they were; the tree and A's root as before.
+// Last, the uninstall line where the installer itself fails (the record
+// gone, the root there: 「没有记录、根还在 → 报失败」) throws too.
 // Whether 5.1 notices a file cut short is not known here: if it does not,
 // the installer refuses it. The lock is there from A's install.
 //
@@ -269,12 +273,7 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 		t.Run(r.line[strings.LastIndex(r.line, "/")+1:]+", "+r.file+" "+string(r.fault), func(t *testing.T) {
 			w := &winWorld{t: t, home: w.home, local: w.local, tmp: w.tmp, cwd: w.cwd}
 			p := newPage(t, r.files, map[string]fault{r.file: r.fault})
-			const settings = `"$ErrorActionPreference $ProgressPreference $([Net.ServicePointManager]::SecurityProtocol) $PWD"`
-			_, out := w.powershell(`$was = ` + settings + `; try { ` + p.local(r.line) + `; 'WENT THROUGH' } catch { "THREW $_" }; ` +
-				`if ($was -eq ` + settings + `) { 'WINDOW AS BEFORE' } else { "WINDOW CHANGED from $was" }`)
-			if !strings.Contains(out, "THREW ") || strings.Contains(out, "WENT THROUGH") || !strings.Contains(out, "WINDOW AS BEFORE") {
-				t.Errorf("want it to throw and leave the window as before; it printed\n%s", out)
-			}
+			out := w.throws(p, r.line)
 			if !slices.Contains(p.askedFor(), r.file) {
 				t.Errorf("control: %s was never asked for (%q)\n%s", r.file, p.askedFor(), out)
 			}
@@ -283,6 +282,25 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 			w.answers(a, out)
 		})
 	}
+	if err := os.Remove(filepath.Join(w.local, "mingos", "install", "receipt.json")); err != nil {
+		t.Fatal(err)
+	}
+	out := w.throws(newPage(t, a.files, nil), uninstallLine)
+	w.nothingLeft(out)
+	w.answers(a, out)
+}
+
+// throws runs one of README's lines wrapped in try, as its caller: it must
+// throw, and the window go on with its settings as they were.
+func (w *winWorld) throws(p *page, line string) string {
+	w.t.Helper()
+	const settings = `"$ErrorActionPreference $ProgressPreference $([Net.ServicePointManager]::SecurityProtocol) $PWD"`
+	_, out := w.powershell(`$was = ` + settings + `; try { ` + p.local(line) + `; 'WENT THROUGH' } catch { "THREW $_" }; ` +
+		`if ($was -eq ` + settings + `) { 'WINDOW AS BEFORE' } else { "WINDOW CHANGED from $was" }`)
+	if !strings.Contains(out, "THREW ") || strings.Contains(out, "WENT THROUGH") || !strings.Contains(out, "WINDOW AS BEFORE") {
+		w.t.Errorf("%s: want it to throw and leave the window as before; it printed\n%s", line, out)
+	}
+	return out
 }
 
 // Intent 2026-12-26 测什么「已装的那一份自己来卸 → 拒绝，什么都没动，提示里是卸载那一行」; 怎么做「卸载在取锁之前就拒绝…
@@ -319,7 +337,8 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 
 // Intent 2026-12-26 怎么做「下到一半的脚本什么都不跑」「`install.ps1`、`uninstall.ps1` 同理」.
 // Oracle: each script cut after every line but its last, one after another
-// in one window: the page is asked for nothing, nothing is written.
+// in one window: the page is asked for nothing, nothing is written. The
+// control: read the same way and whole, it asks for the release.
 //
 //mingos:tier 2
 func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
@@ -333,11 +352,11 @@ func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 		w := newWinWorld(t)
 		p := newPage(t, built(t, "A").files, nil)
 		before := w.tree()
-		whole := filepath.Join(w.home, "half.txt")
-		if err := os.WriteFile(whole, []byte(strings.TrimRight(p.local(string(data)), "\r\n")), 0o644); err != nil {
+		script := filepath.Join(w.home, "half.txt")
+		if err := os.WriteFile(script, []byte(strings.TrimRight(p.local(string(data)), "\r\n")), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, out := w.powershell("$lines = @(Get-Content '" + whole + "'); for ($n = 1; $n -lt $lines.Count; $n++) { try { ($lines[0..($n-1)] -join \"`n\") | iex } catch { } }; 'CUT EVERYWHERE'")
+		_, out := w.powershell("$lines = @(Get-Content '" + script + "'); for ($n = 1; $n -lt $lines.Count; $n++) { try { ($lines[0..($n-1)] -join \"`n\") | iex } catch { } }; 'CUT EVERYWHERE'")
 		if !strings.Contains(out, "CUT EVERYWHERE") {
 			t.Errorf("%s cut short closed the window\n%s", name, out)
 		}
@@ -346,5 +365,9 @@ func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 		}
 		w.same(before, name+" cut short wrote", out)
 		w.nothingLeft(out)
+		_, out = w.powershell("@(Get-Content '" + script + "') -join \"`n\" | iex")
+		if !slices.Contains(p.askedFor(), sumsName) {
+			t.Errorf("control: %s whole asked for no release (%q)\n%s", name, p.askedFor(), out)
+		}
 	}
 }

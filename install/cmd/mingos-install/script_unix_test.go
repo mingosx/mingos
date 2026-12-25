@@ -92,6 +92,7 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	p.onSums = func() { during, _ = os.ReadDir(w.tmp) }
 	w.done(p, installLine)
 	w.hasVersion(rel)
+	p.onlyOwn(t)
 	if len(during) == 0 {
 		t.Errorf("TMPDIR was empty while the release was downloaded: it went somewhere this test does not see")
 	}
@@ -216,6 +217,28 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Intent 2026-12-26 测什么「没有记录、根还在 → 报失败」, 怎么做「不论成败删临时目录、带回退出码」.
+// Oracle: an install whose record is gone; the uninstall line exits not 0,
+// as the installer it started does, and the root is still there.
+//
+//mingos:tier 2
+func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	p := newPage(t, built(t, "A").files, nil)
+	w.done(p, installLine)
+	if err := os.Remove(w.receiptPath()); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.line(p, uninstallLine); r.code == 0 {
+		t.Errorf("it exited 0 with the root still there\nstdout: %s\nstderr: %s", r.stdout, r.stderr)
+	}
+	if !exists(w.rootPath()) {
+		t.Errorf("the root is gone, though no record says it is the installer's")
+	}
+	w.nothingLeft()
 }
 
 // Intent 2026-12-26 测什么「任一程序换一个字节 → 拒装，除空锁文件外家目录不变」. Oracle: exit not 0;
