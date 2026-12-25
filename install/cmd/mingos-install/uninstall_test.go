@@ -8,19 +8,19 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/mingosx/mingos/install/internal/receipt"
 )
 
 // Intent 测什么「卸掉只删它自己装的东西」:「卸后假家目录与装前逐项相同（数据目录下的 `mingos` 不在、
 // `~/.local/bin` 只剩原有的）；假的 `agy`、假的 shell 配置、别的文件与链接字节和身份都不变…；原本就有的目
-// 录留着」; [裁] 2026-12-16 00:51 ②: the side lock alone may stay. 怎么做「卸载不需要来源」
-// 「不要 `--yes`」.
+// 录留着」; 怎么做「卸载不需要来源」「不要 `--yes`」; intent 2026-12-26「mingos 放过的东西卸完一样不剩
+// （含锁文件），别人的文件不碰」.
 // Oracle: the snapshot of the whole home before the install — every entry's
 // kind, permissions, identity, and for files time and content — against the
 // one after `mingos uninstall` (through the installed root, as he will type
-// it, unattended, without --yes). The release sits in the fixed release
-// directory as on the real machine. Three homes: one with nothing below
+// it, unattended, without --yes); the lock is gone too. Three homes: one with nothing below
 // .local, where every directory is the installer's own to remove; one of
 // the real machine's shape (agy in .local/bin, another program in
 // .local/share, no mingos directory); and that one with another
@@ -38,13 +38,12 @@ func TestUninstallRemovesOnlyWhatItInstalled(t *testing.T) {
 			if shape == "another component there first" {
 				w.otherComponent()
 			}
-			copyDir(t, rel.dir, w.fixedRelease())
 			s0 := w.snap()
-			w.firstInstall(w.fixedRelease())
+			w.firstInstall(copyRelease(t, rel))
 			outside := snapshotWith(true, w.tmp, w.cwd)
 			w.rootRun(w.env(), "uninstall").outcome(t, "uninstalled")
 			w.sameAs(outside, snapshotWith(true, w.tmp, w.cwd), "the uninstall wrote into its TMPDIR or working directory")
-			w.sameButLock(s0, w.snap(), "after uninstall the home differs from before the install")
+			w.sameAfterUninstall(s0, w.snap(), "after uninstall the home differs from before the install")
 		})
 	}
 }
@@ -164,47 +163,52 @@ func TestEveryPresetUninstallPrefixConvergesWithTheReleaseInstaller(t *testing.T
 	})
 }
 
-// Intent 测什么「卸掉只删它自己装的东西」:「什么都没了再卸 → 本已达成」. Oracle: on a home the
-// installer never touched, and again right after an uninstall, the outcome
-// is already_uninstalled, exit 0, and nothing but the lock is written.
+// Intent 测什么「卸掉只删它自己装的东西」:「什么都没了再卸 → 本已达成」; intent 2026-12-26 测什么「没装过
+// 时再卸一次，也不留锁文件」. Oracle: on a home the installer never touched, and
+// again right after an uninstall, the outcome is already_uninstalled, exit
+// 0, and the home is as it was, no lock in it.
 //
 //mingos:tier 2
-func TestUninstallWithNothingInstalledIsAlreadyDone(t *testing.T) {
+func TestUninstallWithNothingInstalledIsAlreadyDoneAndLeavesNoLock(t *testing.T) {
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
 	src := copyRelease(t, rel)
-	before := w.snapStrict()
+	before := w.snap()
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
-	w.sameButLock(before, w.snapStrict(), "uninstalling nothing wrote")
+	w.sameAfterUninstall(before, w.snap(), "uninstalling nothing left something")
 
 	w.firstInstall(src)
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "uninstalled")
-	before = w.snapStrict()
 	w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
-	w.sameButLock(before, w.snapStrict(), "uninstalling twice wrote the second time")
+	w.sameAfterUninstall(before, w.snap(), "uninstalling twice left something")
 }
 
-// Intent 测什么「卸掉只删它自己装的东西」:「来源已不在时输出写明复原要先重编」; 怎么做「能从发布目录重装复原，
-// 不算破坏性操作…安装记录里的来源已不在时，输出写明复原要先重编」. Oracle: source_present false
-// once the recorded release directory is deleted; the control in the same
-// test, with it still there, says true.
+// Intent 2026-12-26 怎么做「卸载删掉目录会让正在等的安装失败」「等锁的一方重试时重新建目录」, 测什么「卸载放锁时有安装在
+// 等 → 那个安装照样装成」.
+// Oracle: an uninstall held inside the lock by a named pipe in place of the
+// record it reads; an install seen waiting on the lock; the uninstall let
+// through takes everything away, lock included, and the install still ends
+// installed, whole.
 //
 //mingos:tier 2
-func TestUninstallSaysWhetherTheRecordedSourceIsStillThere(t *testing.T) {
-	rel := built(t, "A")
-	for _, present := range []bool{true, false} {
-		w := newWorld(t)
-		src := copyRelease(t, rel)
-		w.firstInstall(src)
-		if !present {
-			if err := os.RemoveAll(src); err != nil {
-				t.Fatal(err)
-			}
+func TestAnInstallWaitingOutAnUninstallStillInstalls(t *testing.T) {
+	a, b := built(t, "A"), built(t, "B")
+	w := newWorld(t)
+	src, next := copyRelease(t, a), copyRelease(t, b)
+	w.firstInstall(src)
+	gate := newFifoGate(t, w.receiptPath())
+	un := w.start(runOpts{}, installerIn(src), w.env(), "uninstall")
+	gate.waitReader(t, un, time.Minute)
+	in := w.start(runOpts{}, installerIn(next), w.env(), "install", "--from", next)
+	for deadline := time.Now().Add(30 * time.Second); !hasOpen(t, in.cmd.Process.Pid, w.lockPath()); {
+		if in.exited() || time.Now().After(deadline) {
+			t.Fatalf("the install was not seen waiting for the lock the uninstall holds (ended: %v)", in.exited())
 		}
-		obj := w.rootRun(w.env(), "uninstall").outcome(t, "uninstalled")
-		if got := flag(t, obj, "source_present"); got != present {
-			t.Errorf("source still there: %v; uninstall says source_present %v", present, got)
-		}
+		time.Sleep(20 * time.Millisecond) // polling for an event, bounded
 	}
+	gate.release(t)
+	un.wait(t, time.Minute).outcome(t, "uninstalled")
+	in.wait(t, time.Minute).outcome(t, "installed")
+	w.hasVersion(b)
 }

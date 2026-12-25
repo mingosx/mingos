@@ -2,23 +2,19 @@
 
 package main
 
-// The full paths the plugin's skill and README give for the root, against
-// the place the installer itself puts it (intent 2026-12-19「插件前门」).
+// The full path the plugin's skill gives for the root, against the place
+// the installer itself puts it (intent 2026-12-19「插件前门」).
 // The Windows half is plugin_path_windows_test.go: the Windows spelling of
 // the base directories compiles only there, so the hosted Windows machine
 // is its witness; here it is listed as excluded by the platform.
 
 import (
 	"fmt"
-	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 )
 
@@ -38,14 +34,14 @@ func ppUnixPathProblems(text string, want ...string) []string {
 // Intent 测什么「AI 一律用完整路径调 mingos」:「SKILL.md 与 README 写的 Unix、Windows 两条完整路径，逐字等于安装
 // 组件按给定 HOME、`LOCALAPPDATA` 算出的落点」; 怎么做「测试里不写死 `.local`，从代码算」.
 // Oracle: the installer's layout (layout.Resolve) for a given HOME; the
-// part below HOME is spelled $HOME/… in the skill (what a shell expands)
-// and ~/… or $HOME/… in README (README already writes ~/…). Every path to
-// the root the two give is judged, not only that the right one is there
-// (review r1 M1). Controls: a text with the right path and a wrong one
+// part below HOME is spelled $HOME/… in the skill (what a shell expands);
+// README names no place any more (intent 2026-12-26). Every path to the
+// root it gives is judged, not only that the right one is there (review r1
+// M1). Controls: a text with the right path and a wrong one
 // beside it is reported; the right one with a name that only starts with
 // mingos, the repository, the release address, a relative path and a
 // Windows directory ending in mingos beside it passes.
-func TestSkillAndReadmeGiveTheRootAtTheInstallersUnixPlace(t *testing.T) {
+func TestSkillGivesTheRootAtTheInstallersUnixPlace(t *testing.T) {
 	const home = "/sample-home"
 	pl, err := layout.Resolve(basedir.Env{Home: home})
 	if err != nil {
@@ -55,7 +51,7 @@ func TestSkillAndReadmeGiveTheRootAtTheInstallersUnixPlace(t *testing.T) {
 	if !ok || below == "" {
 		t.Fatalf("the root's place %q is not below HOME %q", pl.Root, home)
 	}
-	skillPath, readmePath := "$HOME/"+below, "~/"+below
+	skillPath := "$HOME/" + below
 	ok1 := "Run `" + skillPath + " --version`; files in ~/mingos-download, the installer ./mingos-install_darwin_arm64, " +
 		"the repository github.com/mingosx/mingos, https://github.com/mingosx/mingos/releases/latest, " +
 		"the skill in skills/mingos, on Windows the directory %LOCALAPPDATA%\\Programs\\mingos."
@@ -71,57 +67,11 @@ func TestSkillAndReadmeGiveTheRootAtTheInstallersUnixPlace(t *testing.T) {
 			t.Errorf("the judge accepts %q", bad)
 		}
 	}
-	skill, readme := ppRepoFile(t, ppSkill), ppRepoFile(t, "README.md")
+	skill := ppRepoFile(t, ppSkill)
 	if !strings.Contains(skill, skillPath) {
 		t.Errorf("SKILL.md does not give the root's full path %s", skillPath)
 	}
-	if !strings.Contains(readme, readmePath) {
-		t.Errorf("README does not give the root's full path %s", readmePath)
-	}
 	for _, p := range ppUnixPathProblems(skill, skillPath) {
 		t.Errorf("SKILL.md %s", p)
-	}
-	for _, p := range ppUnixPathProblems(readme, readmePath, skillPath) {
-		t.Errorf("README %s", p)
-	}
-}
-
-// ppTag is the JSON name of field of the struct type of v.
-func ppTag(t *testing.T, v any, field string) string {
-	t.Helper()
-	f, ok := reflect.TypeOf(v).FieldByName(field)
-	if !ok {
-		t.Fatalf("%T has no field %s", v, field)
-	}
-	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-	if name == "" {
-		t.Fatalf("%T.%s has no JSON name", v, field)
-	}
-	return name
-}
-
-// Intent 怎么做「先用完整路径…跑 `--version`——回 JSON 就报 version、commit、modified」「装完读安装程序输出的
-// `places.root`、`on_path`」.
-// Oracle: the JSON names in the types the root's --version and the
-// installer's install print (contract.Identity, install.Result), so a
-// skill naming a field the programs do not print is caught, and so is a
-// rename of the field that leaves the skill behind.
-func TestSkillNamesTheFieldsTheRootAndTheInstallerPrint(t *testing.T) {
-	var res install.Result
-	places := ppTag(t, res, "Places")
-	fields := []string{
-		ppTag(t, res, "OnPath"),
-		places + "." + ppTag(t, res.Places, "Root"),
-		ppTag(t, contract.Identity{}, "Version"),
-		ppTag(t, contract.Identity{}, "Commit"),
-		ppTag(t, contract.Identity{}, "Modified"),
-	}
-	skill := ppRepoFile(t, ppSkill)
-	for _, f := range fields {
-		// The name as a word of its own, however it is set (review r1 L3):
-		// `on_path`, .places.root, plain text.
-		if !regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(f) + `([^A-Za-z0-9_]|$)`).MatchString(skill) {
-			t.Errorf("SKILL.md does not name the field %s", f)
-		}
 	}
 }

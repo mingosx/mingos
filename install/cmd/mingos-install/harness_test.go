@@ -49,19 +49,17 @@ package main
 //     error_codes[{code,meaning,hint}], formats[{name,version}]
 //   - install: outcome "installed" | "already_installed"; writes[] (as
 //     for --dry-run; [] when this version is installed already);
-//     source{path, from: "option" | "receipt"}; on_path (bool); path_hint
+//     source{path, from: "option"}; on_path (bool); path_hint
 //     (string, non-empty when on_path is false); shadowed_by (absolute path
 //     of a mingos earlier on PATH, absent or "" when none)
 //   - install --dry-run: the outcome the real run would report, dry_run
 //     true, writes[] (absolute paths it would write: files, the lock, and
 //     every directory it would create)
 //   - uninstall: outcome "uninstalled" | "already_uninstalled";
-//     kept[{path,…}] (installed files left because they were changed);
-//     source_present (bool: the recorded release directory still exists)
+//     kept[{path,…}] (installed files left because they were changed)
 //   - errors: type "error", code, message, hint, details. Codes, grouped
 //     by what the caller does next ([裁] 2026-12-16 00:51 ④): usage;
-//     no_source (no record and no --from, or the release directory to take
-//     from is not there; the hint names the directory to build);
+//     no_source (no --from, or the directory it names is not there);
 //     release_damaged (SHA256SUMS does
 //     not vouch for a file: a byte changed, its line missing, cut short);
 //     release_unexpected (the build information is not what is expected,
@@ -70,11 +68,15 @@ package main
 //     target_not_ours (a path to take holds something it did not install);
 //     word_claimed (another manifest claims install or uninstall); busy
 //     (another install holds the lock past the bounded wait). Exit 2 for
-//     usage, a code from help's exit_codes in 3–125 for the others. The
-//     installer defines more codes of its own; the tests read one of them:
-//     io_failed (a file it should write or remove could not be), whose
-//     hint, once the manifest is gone, is the release directory's
-//     installer with uninstall.
+//     usage, a code from help's exit_codes in 3–125 for the others. More
+//     of the installer's own that the tests read: io_failed (a file it
+//     should write or remove could not be), record_unreadable,
+//     record_missing (an uninstall that finds no record but a root still
+//     in its place; details.path is that root) and self_uninstall (Windows
+//     only: the installed installer asked to remove itself). A refused
+//     install's next step is README's install line (installLine), a failed
+//     uninstall's its uninstall line (uninstallLine), intent 2026-12-26
+//     「不带 `--from`、发布目录坏了的提示指向安装那一行，卸载的失败一律指向卸载那一行」.
 //     target_not_ours carries details{path, kind: "file" | "symlink"}: the
 //     path in the way and what it is; word_claimed carries
 //     details{word, component}: the word and the component claiming it.
@@ -91,13 +93,12 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,300 +113,7 @@ import (
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/receipt"
-	"github.com/mingosx/mingos/shared/testseal"
 )
-
-func TestMain(m *testing.M) {
-	code := testseal.Run(m, testseal.Seal)
-	if shared.dir != "" {
-		_ = os.RemoveAll(shared.dir)
-	}
-	os.Exit(code)
-}
-
-const moduleImportPath = "github.com/mingosx/mingos"
-
-// plat is this machine's platform as release names spell it.
-var plat = runtime.GOOS + "_" + runtime.GOARCH
-
-// relName is program's file name in a release directory, for this machine
-// (written out here, not taken from layout.ReleaseName).
-func relName(program string) string { return program + "_" + plat }
-
-const (
-	rootProg      = "mingos"
-	installerProg = "mingos-install"
-	sumsName      = "SHA256SUMS"
-	fmFormatName  = "FORMAT" // the release format's version, written out here
-)
-
-func projectRoot(t testing.TB) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	dir := filepath.Dir(file)
-	for {
-		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-		if err == nil && strings.Contains(string(data), "module "+moduleImportPath+"\n") {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatalf("no go.mod for %s above %s", moduleImportPath, filepath.Dir(file))
-		}
-		dir = parent
-	}
-}
-
-func lookTool(name string, fallbacks ...string) string {
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	for _, f := range fallbacks {
-		if _, err := os.Stat(f); err == nil {
-			return f
-		}
-	}
-	return name
-}
-
-func goBin() string  { return lookTool("go", filepath.Join(runtime.GOROOT(), "bin", "go")) }
-func gitBin() string { return lookTool("git", "/usr/bin/git") }
-
-// shared holds what is built once per test binary.
-var shared struct {
-	once    sync.Once
-	dir     string
-	files   map[string][]byte // the module's non-test sources, by slash path
-	err     error
-	mu      sync.Mutex
-	builds  map[string]*buildOnce
-	counter int
-}
-
-type buildOnce struct {
-	once sync.Once
-	rel  release
-	err  error
-}
-
-// release is a built release directory, read-only by convention: tests
-// copy it (copyRelease) before they change or use it.
-type release struct {
-	dir    string
-	commit string // the commit both programs were built from
-	files  map[string][]byte
-	tree   *tree // the committed copy it was built from
-}
-
-func setup(t testing.TB) {
-	t.Helper()
-	shared.once.Do(func() {
-		shared.builds = map[string]*buildOnce{}
-		shared.dir, shared.err = os.MkdirTemp("", "mingos-install-e2e-")
-		if shared.err != nil {
-			return
-		}
-		shared.files, shared.err = moduleSources(projectRoot(t))
-	})
-	if shared.err != nil {
-		t.Fatalf("harness setup: %v", shared.err)
-	}
-}
-
-// moduleSources reads every regular file of the working tree but test
-// files and hidden entries (a .git file may point at the real repository).
-func moduleSources(root string) (map[string][]byte, error) {
-	files := map[string][]byte{}
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		if rel != "." && strings.HasPrefix(d.Name(), ".") {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() || strings.HasSuffix(rel, "_test.go") || !d.Type().IsRegular() {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		files[filepath.ToSlash(rel)] = data
-		return nil
-	})
-	return files, err
-}
-
-// goEnv is the environment of the go and git children of the harness.
-func goEnv(dir string) []string {
-	cache := os.Getenv("GOCACHE")
-	if cache == "" {
-		cache = filepath.Join(shared.dir, "gocache")
-	}
-	return []string{
-		"PATH=" + filepath.Dir(goBin()) + ":" + filepath.Dir(gitBin()) + ":/usr/bin:/bin",
-		"HOME=" + filepath.Join(dir, "gohome"),
-		"GOCACHE=" + cache,
-		"GOMODCACHE=" + filepath.Join(shared.dir, "modcache"),
-		"GOTOOLCHAIN=local", "GOPROXY=off", "GOFLAGS=-buildvcs=false",
-		"TMPDIR=" + os.TempDir(),
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-	}
-}
-
-// tree is one copy of the module in a throw-away git repository.
-type tree struct {
-	src    string
-	env    []string
-	commit string
-}
-
-// newTree writes the module's sources plus extra (slash path → content;
-// for an existing path the content is appended when append is set) into a
-// fresh directory and commits it, git pinned to that directory.
-func newTree(name string, extra map[string]string, appendTo map[string]string) (*tree, error) {
-	dir := filepath.Join(shared.dir, name)
-	src := filepath.Join(dir, "src")
-	for rel, data := range shared.files {
-		target := filepath.Join(src, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return nil, err
-		}
-		content := slices.Clone(data)
-		if a, ok := appendTo[rel]; ok {
-			content = append(content, a...)
-		}
-		if err := os.WriteFile(target, content, 0o644); err != nil {
-			return nil, err
-		}
-	}
-	for rel, content := range extra {
-		target := filepath.Join(src, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "gohome"), 0o755); err != nil {
-		return nil, err
-	}
-	tr := &tree{src: src, env: goEnv(dir)}
-	if _, err := os.Lstat(filepath.Join(src, ".git")); err == nil {
-		return nil, fmt.Errorf("the copy %s already holds a .git; refusing to run git there", src)
-	}
-	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-q", "-m", "release " + name}} {
-		if _, err := tr.git(args...); err != nil {
-			return nil, err
-		}
-	}
-	c, err := tr.git("rev-parse", "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	tr.commit = c
-	return tr, nil
-}
-
-func (tr *tree) git(args ...string) (string, error) {
-	cmd := exec.Command(gitBin(), append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-	cmd.Dir = tr.src
-	cmd.Env = append(slices.Clone(tr.env), "GIT_DIR="+filepath.Join(tr.src, ".git"), "GIT_WORK_TREE="+tr.src)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// build compiles pkg (./root/cmd/mingos or ./install/cmd/mingos-install)
-// into out, with -buildvcs=true unless vcs is false; extraEnv sets GOOS,
-// GOARCH for a cross build. git stays pinned to the copy.
-func (tr *tree) build(pkg, out string, vcs bool, extraEnv ...string) error {
-	flag := "-buildvcs=true"
-	if !vcs {
-		flag = "-buildvcs=false"
-	}
-	cmd := exec.Command(goBin(), "build", flag, "-o", out, pkg)
-	cmd.Dir = tr.src
-	cmd.Env = append(append(slices.Clone(tr.env), "GIT_DIR="+filepath.Join(tr.src, ".git"), "GIT_WORK_TREE="+tr.src), extraEnv...)
-	if o, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build %s %s: %v\n%s", flag, pkg, err, o)
-	}
-	return nil
-}
-
-const (
-	rootPkg      = "./root/cmd/mingos"
-	installerPkg = "./install/cmd/mingos-install"
-)
-
-// writeSums writes SHA256SUMS for every other file in dir, sorted, in the
-// format of shasum -a 256.
-func writeSums(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	var b strings.Builder
-	for _, e := range entries {
-		if e.Name() == sumsName {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(&b, "%x  %s\n", sha256.Sum256(data), e.Name())
-	}
-	return os.WriteFile(filepath.Join(dir, sumsName), []byte(b.String()), 0o644)
-}
-
-func readDirFiles(dir string) (map[string][]byte, error) {
-	files := map[string][]byte{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return nil, err
-		}
-		files[e.Name()] = data
-	}
-	return files, nil
-}
-
-// releaseFromTree builds both programs of tr into a release directory.
-func releaseFromTree(name string, tr *tree) (release, error) {
-	dir := filepath.Join(shared.dir, name, "release")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return release{}, err
-	}
-	if err := tr.build(rootPkg, filepath.Join(dir, relName(rootProg)), true); err != nil {
-		return release{}, err
-	}
-	if err := tr.build(installerPkg, filepath.Join(dir, relName(installerProg)), true); err != nil {
-		return release{}, err
-	}
-	if err := os.WriteFile(filepath.Join(dir, fmFormatName), []byte("1\n"), 0o644); err != nil {
-		return release{}, err
-	}
-	if err := writeSums(dir); err != nil {
-		return release{}, err
-	}
-	files, err := readDirFiles(dir)
-	return release{dir: dir, commit: tr.commit, files: files, tree: tr}, err
-}
 
 // clone copies the committed tree, its own .git directory with it, so that
 // the clone sits at the same commit and can be changed without touching tr.
@@ -481,29 +189,10 @@ func probeCommit() string {
 }
 `
 
-// variants: name → how to make its release.
-var variants = map[string]func(name string) (release, error){
-	"A": func(name string) (release, error) {
-		tr, err := newTree(name, nil, nil)
-		if err != nil {
-			return release{}, err
-		}
-		return releaseFromTree(name, tr)
-	},
-	"B": func(name string) (release, error) {
-		tr, err := newTree(name, nil, map[string]string{"root/cmd/mingos/main.go": "\n// One line changed for release B.\n"})
-		if err != nil {
-			return release{}, err
-		}
-		return releaseFromTree(name, tr)
-	},
-	"C": func(name string) (release, error) {
-		tr, err := newTree(name, nil, map[string]string{"root/cmd/mingos/main.go": "\n// One line changed for release C.\n"})
-		if err != nil {
-			return release{}, err
-		}
-		return releaseFromTree(name, tr)
-	},
+func init() { maps.Copy(variants, unixVariants) }
+
+// unixVariants are the releases only the Unix tests ask for.
+var unixVariants = map[string]func(name string) (release, error){
 	"probe-env": func(name string) (release, error) {
 		probe := func(who string) string {
 			body := fmt.Sprintf("\t\tif f, err := os.OpenFile(%q, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {\n\t\t\t_, _ = f.WriteString(%q + probeRawEnv() + \"\\n\")\n\t\t\t_ = f.Close()\n\t\t}", probeLog(name), who+": ")
@@ -552,28 +241,6 @@ func takeover(dir, body string, imports ...string) func(string) (release, error)
 		}
 		return releaseFromTree(name, tr)
 	}
-}
-
-// built returns the master release of a variant, building it on first use.
-func built(t testing.TB, name string) release {
-	t.Helper()
-	setup(t)
-	mk, ok := variants[name]
-	if !ok {
-		t.Fatalf("harness: no release variant %q", name)
-	}
-	shared.mu.Lock()
-	b := shared.builds[name]
-	if b == nil {
-		b = &buildOnce{}
-		shared.builds[name] = b
-	}
-	shared.mu.Unlock()
-	b.once.Do(func() { b.rel, b.err = mk(name) })
-	if b.err != nil {
-		t.Fatalf("building release %s: %v", name, b.err)
-	}
-	return b.rel
 }
 
 // single builds one program from a tree of A's sources in a way of its own
@@ -715,7 +382,6 @@ func (w *world) manifestPath() string { return filepath.Join(w.components(), "in
 func (w *world) receiptPath() string  { return filepath.Join(w.dataDir(), "install", "receipt.json") }
 func (w *world) cacheDir() string     { return filepath.Join(w.home, ".cache", "mingos") }
 func (w *world) lockPath() string     { return filepath.Join(w.cacheDir(), "install.lock") }
-func (w *world) fixedRelease() string { return filepath.Join(w.cacheDir(), "release") }
 
 // installed lists the three installed files, by role.
 func (w *world) installed() map[receipt.Role]string {
@@ -1154,11 +820,6 @@ func (w *world) rootHelp() ([]helpWord, []json.RawMessage) {
 
 // ---------- files ----------
 
-func sha(data []byte) string {
-	h := sha256.Sum256(data)
-	return hex.EncodeToString(h[:])
-}
-
 func (w *world) read(p string) []byte {
 	w.t.Helper()
 	data, err := os.ReadFile(p)
@@ -1341,6 +1002,19 @@ func hasOpen(t *testing.T, pid int, p string) bool {
 		}
 	}
 	return false
+}
+
+// sameAfterUninstall compares the home before an install and after the
+// uninstall: the same entry for entry, the lock file and its directory gone
+// with the rest (intent 2026-12-26「mingos 放过的东西卸完一样不剩（含锁文件）」). Only the cache
+// base itself, which every program shares, may stay behind, empty.
+func (w *world) sameAfterUninstall(before, after map[string]string, what string) {
+	w.t.Helper()
+	base := filepath.Join(w.home, ".cache")
+	if _, was := before[base]; !was {
+		after = without(after, base)
+	}
+	w.sameAs(before, after, what)
 }
 
 // withoutLock drops the lock file and the directories above it up to the
