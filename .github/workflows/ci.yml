@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   test:
-    if: github.event_name == 'merge_group'
+    if: github.event_name == 'merge_group' || github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +46,12 @@ jobs:
         run: |
           printf '%s\n' "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/forbidden-words.txt"
           MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" bash .github/test.sh ./...
+      - name: probe only, names a sealed Windows would leave behind
+        if: always()
+        shell: bash
+        run: |
+          echo "found: $(find . "$RUNNER_TEMP" -name '%*' -not -path './.git/*' 2>/dev/null | head)"
+          git status --porcelain --ignored
 
   gate:
     needs: [test]
