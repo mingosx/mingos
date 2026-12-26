@@ -155,7 +155,7 @@ func look(c Config, rel release.Release) (*survey, error) {
 		return nil, err
 	}
 	for _, p := range c.Places.Programs() {
-		s.targets = append(s.targets, newTarget(p.Path, s.rel.Files[p.Name].Data, 0o755, replacing(p.Path)))
+		s.targets = append(s.targets, newTarget(p.Path, s.rel.Files[p.Name], 0o755, replacing(p.Path)))
 		if p.Manifest != "" {
 			s.targets = append(s.targets, newTarget(p.Manifest, manifest(p), 0o644, []func() error{renaming(p.Manifest)}))
 		}

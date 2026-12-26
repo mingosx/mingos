@@ -175,37 +175,25 @@ func ComponentsDir(env basedir.Env) (string, error) {
 	return filepath.Join(data, "mingos", "components"), nil
 }
 
-// Dispatch is what the root told a component it started.
-type Dispatch struct {
-	Present bool   // the component was started by the root
-	Depth   int    // EnvDepth
-	Version string // EnvVersion
-}
-
-// Take reads the two variables from env and returns env without them, in
-// its original order. When a variable appears more than once, the first
-// value counts and every copy is removed. Present says EnvVersion was
-// there: the root always sets it, so a component started any other way (by
-// a host directly) sees false. A depth that is not a non-negative decimal
-// number — the root never writes one — counts as 0.
-func Take(env []string) (Dispatch, []string) {
-	var d Dispatch
-	var depthSeen bool
-	rest := make([]string, 0, len(env))
+// Take reads the root's two variables from env: the depth, 0 when it is not
+// there or no non-negative decimal number, which the root never writes; and
+// returns env without them, in its original order. When a variable appears
+// more than once, the first counts and every copy is removed.
+func Take(env []string) (depth int, rest []string) {
+	seen := false
+	rest = make([]string, 0, len(env))
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		switch {
-		case k == EnvVersion && !d.Present:
-			d.Present, d.Version = true, v
-		case k == EnvDepth && !depthSeen:
-			depthSeen = true
+		case k == EnvDepth && !seen:
+			seen = true
 			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				d.Depth = n
+				depth = n
 			}
-		case k == EnvVersion, k == EnvDepth: // a later copy: dropped
+		case k == EnvVersion, k == EnvDepth: // the version, or a later copy
 		default:
 			rest = append(rest, kv)
 		}
 	}
-	return d, rest
+	return depth, rest
 }

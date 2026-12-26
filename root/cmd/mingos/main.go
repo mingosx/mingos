@@ -7,7 +7,6 @@ package main
 
 import (
 	"os"
-	"runtime/debug"
 
 	"github.com/mingosx/mingos/root/internal/command"
 	"github.com/mingosx/mingos/shared/basedir"
@@ -15,17 +14,14 @@ import (
 )
 
 func main() {
-	cli.Main(command.Name, func(build *debug.BuildInfo) int {
-		return command.Run(command.Input{
+	cli.Main(command.Name, func(o cli.Output) int {
+		return command.Run(o, command.Input{
 			Args: os.Args[1:],
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
 				LocalAppData: os.Getenv(basedir.VarLocalAppData),
 			},
-			Env:    os.Environ(),
-			Build:  build,
-			Stdout: os.Stdout,
-			Stderr: os.Stderr,
+			Env: os.Environ(),
 		})
 	})
 }

@@ -48,9 +48,9 @@ func (c Config) of(commit string) Config {
 // releaseOf is a judged release whose two programs are short texts naming
 // commit: an install neither runs nor reads them.
 func releaseOf(commit string) release.Release {
-	files := map[string]release.File{}
+	files := map[string][]byte{}
 	for _, name := range []string{"mingos", "mingos-install"} {
-		files[name] = release.File{Name: name, Data: []byte(name + " of " + commit + "\n")}
+		files[name] = []byte(name + " of " + commit + "\n")
 	}
 	return release.Release{Commit: commit, Files: files}
 }
@@ -71,8 +71,8 @@ func put(t *testing.T, c Config, rel release.Release) {
 
 func holdsPrograms(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
-	holds(t, c.Places.Root.Path, rel.Files["mingos"].Data)
-	holds(t, c.Places.Installer.Path, rel.Files["mingos-install"].Data)
+	holds(t, c.Places.Root.Path, rel.Files["mingos"])
+	holds(t, c.Places.Installer.Path, rel.Files["mingos-install"])
 }
 
 func holds(t *testing.T, path string, want []byte) {
@@ -133,7 +133,7 @@ func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
 	a := releaseOf("A")
 	put(t, c, a)
 	aside := t.TempDir()
-	old := map[string][]byte{c.Places.Root.Path: a.Files["mingos"].Data, c.Places.Installer.Path: a.Files["mingos-install"].Data}
+	old := map[string][]byte{c.Places.Root.Path: a.Files["mingos"], c.Places.Installer.Path: a.Files["mingos-install"]}
 	for path := range old {
 		if err := os.Link(path, filepath.Join(aside, filepath.Base(path))); err != nil {
 			t.Fatal(err)

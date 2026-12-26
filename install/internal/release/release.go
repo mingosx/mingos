@@ -35,17 +35,11 @@ import (
 	"github.com/mingosx/mingos/install/internal/program"
 )
 
-// File is one program taken out of the release.
-type File struct {
-	Name string // its file name in the release directory
-	Data []byte
-}
-
 // Release is a release directory taken and judged.
 type Release struct {
 	Dir    string
-	Commit string          // the commit every program was built from
-	Files  map[string]File // by the program's name
+	Commit string            // the commit every program was built from
+	Files  map[string][]byte // the programs, by name
 }
 
 // Take reads FORMAT, then SHA256SUMS to its end and this platform's build of
@@ -67,7 +61,7 @@ func Take(dir string, programs []layout.Program) (Release, error) {
 	if err := vouched(dir, sums, FormatName, format); err != nil {
 		return Release{}, err
 	}
-	r := Release{Dir: dir, Files: map[string]File{}}
+	r := Release{Dir: dir, Files: map[string][]byte{}}
 	for _, p := range programs {
 		if r.Files[p.Name], err = take(dir, p.Name, sums); err != nil {
 			return Release{}, err
@@ -75,9 +69,9 @@ func Take(dir string, programs []layout.Program) (Release, error) {
 	}
 	var infos []*debug.BuildInfo
 	for _, p := range programs {
-		info, err := buildinfo.Read(bytes.NewReader(r.Files[p.Name].Data))
+		info, err := buildinfo.Read(bytes.NewReader(r.Files[p.Name]))
 		if err != nil {
-			return Release{}, unexpected(dir, "%s carries no Go build information: %v", r.Files[p.Name].Name, err)
+			return Release{}, unexpected(dir, "%s carries no Go build information: %v", fileName(p.Name), err)
 		}
 		infos = append(infos, info)
 	}
@@ -119,7 +113,7 @@ func judge(dir string, programs []layout.Program, infos []*debug.BuildInfo) (com
 // and waited for. A root without any execute bit, as downloaded, is given
 // them; when that fails, running it says so.
 func (r Release) Starts(env []string, limit time.Duration) error {
-	path := filepath.Join(r.Dir, r.Files[layout.RootName].Name)
+	path := filepath.Join(r.Dir, fileName(layout.RootName))
 	if info, err := os.Stat(path); err == nil && info.Mode()&0o111 == 0 {
 		_ = os.Chmod(path, info.Mode()|0o111)
 	}
@@ -207,20 +201,20 @@ func unread(dir, p, name string, err error) error {
 // take reads one program and checks its line. A program with neither file
 // nor line is not in this release; one without the other, or whose bytes
 // do not give its line's fingerprint, is damaged.
-func take(dir, prog string, sums map[string]string) (File, error) {
+func take(dir, prog string, sums map[string]string) ([]byte, error) {
 	name := fileName(prog)
 	p := filepath.Join(dir, name)
 	data, err := os.ReadFile(p)
 	_, listed := sums[name]
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !listed:
-		return File{}, unexpected(dir, "the release holds no %s for %s/%s (%s)", prog, runtime.GOOS, runtime.GOARCH, name)
+		return nil, unexpected(dir, "the release holds no %s for %s/%s (%s)", prog, runtime.GOOS, runtime.GOARCH, name)
 	case errors.Is(err, fs.ErrNotExist):
-		return File{}, damaged(dir, "%s lists %s, which is not there", SumsName, name)
+		return nil, damaged(dir, "%s lists %s, which is not there", SumsName, name)
 	case err != nil:
-		return File{}, program.IOFailed("reading", p, err)
+		return nil, program.IOFailed("reading", p, err)
 	}
-	return File{Name: name, Data: data}, vouched(dir, sums, name, data)
+	return data, vouched(dir, sums, name, data)
 }
 
 func damaged(dir, format string, args ...any) error {

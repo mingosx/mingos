@@ -27,7 +27,7 @@ func TestWhenTheSecondRenameFailsTheOldProgramIsBack(t *testing.T) {
 		if err := step(); err == nil {
 			t.Error("the second rename had nothing to rename, and no error came")
 		}
-		holds(t, c.Places.Root.Path, a.Files["mingos"].Data)
+		holds(t, c.Places.Root.Path, a.Files["mingos"])
 		return
 	}
 	t.Fatal("the old root was never moved aside")

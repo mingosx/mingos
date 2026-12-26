@@ -15,6 +15,7 @@ import (
 	"github.com/mingosx/mingos/install/internal/command"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/shared/basedir"
+	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -69,9 +70,7 @@ type failure struct {
 func (h home) fails(t *testing.T, args ...string) failure {
 	t.Helper()
 	var out, errs bytes.Buffer
-	code := command.Run(command.Input{
-		Args: args, Base: h.env, Cwd: h.env.Home, Stdout: &out, Stderr: &errs,
-	})
+	code := command.Run(cli.Output{Stdout: &out, Stderr: &errs}, command.Input{Args: args, Base: h.env, Cwd: h.env.Home})
 	var f failure
 	if err := json.Unmarshal(out.Bytes(), &f); err != nil {
 		t.Fatalf("%q: %v\n%s%s", args, err, out.Bytes(), errs.Bytes())
@@ -112,7 +111,7 @@ func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 		"install --from d --help": "exit_codes", "--bogus --help": "exit_codes", "--version": "commit", "install --version": "commit",
 	} {
 		var out bytes.Buffer
-		code := command.Run(command.Input{Args: strings.Fields(args), Stdout: &out})
+		code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: strings.Fields(args)})
 		var answer map[string]any
 		if err := json.Unmarshal(out.Bytes(), &answer); err != nil || code != 0 || answer[holds] == nil {
 			t.Errorf("%s: exit %d, %.200s; want 0 and %s", args, code, out.Bytes(), holds)

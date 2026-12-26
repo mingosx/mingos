@@ -2,9 +2,7 @@ package command
 
 import (
 	"errors"
-	"io"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"time"
 
@@ -21,20 +19,16 @@ const versionLimit = 15 * time.Second
 
 // Input is everything the entry read from the outside world.
 type Input struct {
-	Args     []string         // the arguments after the program name
-	Base     basedir.Env      // the variables the base directories are built on
-	Cwd      string           // the working directory; "" when it could not be read
-	PathList string           // PATH
-	Child    []string         // the environment, the root's two variables taken out, for the trial run of a release's root
-	Self     string           // this program's absolute path; "" when it could not be read
-	Build    *debug.BuildInfo // what go build recorded about this program; nil when nothing
-	Stdout   io.Writer
-	Stderr   io.Writer
+	Args     []string    // the arguments after the program name
+	Base     basedir.Env // the variables the base directories are built on
+	Cwd      string      // the working directory; "" when it could not be read
+	PathList string      // PATH
+	Child    []string    // the environment, the root's two variables taken out, for the trial run of a release's root
+	Self     string      // this program's absolute path; "" when it could not be read
 }
 
 // Run carries out one call and returns its exit code.
-func Run(in Input) int {
-	o := cli.Output{Identity: cli.NewIdentity(program.Name, in.Build), Stdout: in.Stdout, Stderr: in.Stderr}
+func Run(o cli.Output, in Input) int {
 	req, err := Parse(in.Args)
 	switch {
 	case err != nil:

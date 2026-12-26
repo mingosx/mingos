@@ -103,8 +103,7 @@ func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 func bigReleaseOf(commit string) release.Release {
 	rel := releaseOf(commit)
 	for name, f := range rel.Files {
-		f.Data = bytes.Repeat(f.Data, 1<<20)
-		rel.Files[name] = f
+		rel.Files[name] = bytes.Repeat(f, 1<<20)
 	}
 	return rel
 }

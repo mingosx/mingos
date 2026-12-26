@@ -10,7 +10,6 @@ package contract_test
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -32,8 +31,7 @@ func manifestJSON(reader, writer int, program, extra string, words ...string) st
 		reader, writer, program, ws, extra)
 }
 
-// Intent:「清单坏了只隔离那一张」(the manifest-level half) and plan 「五」第 1 样
-// 「根怎么判一张清单」. Oracle: the rules as the plan words them — a good
+// Intent 测什么「清单坏了只隔离那一张」, how one is judged. Oracle: FORMAT.md — a good
 // manifest decodes to its program and words; the others come back as a
 // *contract.Error whose Problem is the literal code help will show.
 func TestDecodeJudgesOneManifest(t *testing.T) {
@@ -59,7 +57,7 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 		{"cut short (an install interrupted half way) is unparsable", good[:len(good)/2], "unparsable"},
 		{"empty file is unparsable", "", "unparsable"},
 		// 开发标准 4.1「落盘格式带版本」: without its versions a manifest says
-		// nothing about who can read it (review r2 L6).
+		// nothing about who can read it.
 		{"no version fields is unparsable", `{"program": "/opt/c/bin/c", "words": [{"name": "context", "description": "c"}]}`, "unparsable"},
 		{"min_reader_version above the known version is too new",
 			manifestJSON(known+1, known+1, "/opt/c/bin/c", "", "context"), "too_new"},
@@ -106,24 +104,19 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 	}
 }
 
-// Intent 测什么「转圈的，到第 8 层拦下」:「组件进程里看不到层数与约定版本两个变量」; [裁]
-// 2026-12-15 01:30 ①: the contract hands components a pure function that
-// reads both and returns the environment without them. Oracle: R1 — a
-// component reads the variables, then neither is left for what it starts;
-// every other variable keeps its place.
-func TestTakeReadsTheDispatchAndLeavesNeitherVariableBehind(t *testing.T) {
-	env := []string{"A=1", contract.EnvDepth + "=3", "B=2", contract.EnvVersion + "=" + contract.Version, "C=x=y"}
-	d, rest := contract.Take(env)
-	if !d.Present || d.Depth != 3 || d.Version != contract.Version {
-		t.Errorf("Take read %+v; want present, depth 3, version %s", d, contract.Version)
-	}
-	if wantRest := []string{"A=1", "B=2", "C=x=y"}; !reflect.DeepEqual(rest, wantRest) {
-		t.Errorf("Take left %q; want %q (both dispatch variables gone, the rest in order)", rest, wantRest)
-	}
-
-	plain := []string{"A=1", "B=2"}
-	d, rest = contract.Take(plain)
-	if d.Present || !reflect.DeepEqual(rest, plain) {
-		t.Errorf("Take on an environment the root did not set = %+v, %q; want the zero Dispatch and the environment unchanged", d, rest)
+// Intent 测什么「转圈的，到第 8 层拦下」:「组件进程里看不到层数与约定版本两个变量」. Oracle: what the root
+// told a component is read, and neither variable is left for what it starts;
+// every other one keeps its place.
+func TestTakeReadsTheDepthAndLeavesNeitherVariableBehind(t *testing.T) {
+	for _, r := range []struct {
+		env, rest []string
+		depth     int
+	}{
+		{[]string{"A=1", contract.EnvDepth + "=3", "B=2", contract.EnvVersion + "=1", "C=x=y"}, []string{"A=1", "B=2", "C=x=y"}, 3},
+		{[]string{"A=1", "B=2"}, []string{"A=1", "B=2"}, 0},
+	} {
+		if depth, rest := contract.Take(r.env); depth != r.depth || !slices.Equal(rest, r.rest) {
+			t.Errorf("Take(%q) = %d, %q; want %d, %q", r.env, depth, rest, r.depth, r.rest)
+		}
 	}
 }

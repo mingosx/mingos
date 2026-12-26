@@ -131,8 +131,8 @@ func (w world) started() string {
 }
 
 // Intent 测什么「`mingos <假词>` 转给它、退出码原样带回」:「假组件以 0、1、7 退出时根各原样退；参数与 `--` 之后的原样
-// 转交」「转交时 Mac 与 Linux 原地替换进程」; plan「`mingos --help <词>`、`mingos --version <词>` 等同于把选项放
-// 到词后面」. Oracle: what the component itself noted — the process id of the
+// 转交」「转交时 Mac 与 Linux 原地替换进程」; an option before the word is the word's, as the
+// root's help says. Oracle: what the component itself noted — the process id of the
 // root the test started, and its arguments, the word first — and its own
 // output, to which the root adds nothing.
 func TestAWordBecomesItsComponent(t *testing.T) {
@@ -188,7 +188,7 @@ func TestAComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
 	}
 }
 
-// Intent 测什么「认领了却起不来」「两张清单抢同一个词」「清单坏了只隔离那一张」, plan 「五」第 1 样: a word that cannot be
+// Intent 测什么「认领了却起不来」「两张清单抢同一个词」「清单坏了只隔离那一张」: a word that cannot be
 // forwarded. Oracle: the exit code and the error's code written out by hand —
 // 2 only when every manifest was read and none claims the word — and no
 // component started.

@@ -116,7 +116,7 @@ func scriptOf(line string) string {
 	return strings.TrimSuffix(line[strings.LastIndex(line, "/")+1:], " | iex")
 }
 
-// The installer's places (layout.Windows), written out.
+// The installer's places, written out.
 func (w *winWorld) root() string { return filepath.Join(w.local, "Programs", "mingos", "mingos.exe") }
 func (w *winWorld) installer() string {
 	return filepath.Join(w.local, "mingos", "programs", "mingos-install.exe")

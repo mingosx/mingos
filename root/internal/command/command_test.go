@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mingosx/mingos/root/contract"
+	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -21,7 +22,7 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 	for _, args := range []string{"", "--frobnicate", "-z", "--=x", "--version=1", "--frobnicate word"} {
 		t.Run(args, func(t *testing.T) {
 			var out, errs bytes.Buffer
-			code := Run(Input{Args: strings.Fields(args), Stdout: &out, Stderr: &errs})
+			code := Run(cli.Output{Stdout: &out, Stderr: &errs}, Input{Args: strings.Fields(args)})
 			var e struct{ Type, Code, Message, Hint string }
 			if err := json.Unmarshal(out.Bytes(), &e); err != nil {
 				t.Fatalf("%v: %s", err, out.Bytes())
@@ -42,7 +43,7 @@ func TestWhatStdoutDoesNotTakeIsToldOnStderr(t *testing.T) {
 	for _, arg := range []string{"--frobnicate", "--version"} {
 		t.Run(arg, func(t *testing.T) {
 			var errs bytes.Buffer
-			code := Run(Input{Args: []string{arg}, Stdout: full{}, Stderr: &errs})
+			code := Run(cli.Output{Identity: cli.NewIdentity("mingos", nil), Stdout: full{}, Stderr: &errs}, Input{Args: []string{arg}})
 			if said := errs.String(); code != 3 || !strings.HasPrefix(said, "mingos: ") || strings.Index(said, "\n") != len(said)-1 {
 				t.Errorf("exit %d, stderr %q; want 3 and one line", code, said)
 			}
@@ -55,7 +56,7 @@ type full struct{}
 
 func (full) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
 
-// Intent 测什么「转圈的，到第 8 层拦下」, [裁] 2026-12-15 01:30 ④: before forwarding the root adds
+// Intent 测什么「转圈的，到第 8 层拦下」: before forwarding the root adds
 // one to the depth and refuses when that reaches 8. Oracle: the environment
 // handed on, whole: any stale copy of the root's two variables is gone, every
 // other variable is there.

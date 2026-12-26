@@ -26,10 +26,7 @@ type dir struct {
 }
 
 // program is an absolute path a good manifest may name on this system: on
-// Windows a program is an .exe (contract: program_not_exe), so the samples
-// carry it there (first run on the hosted Windows machine: without it every
-// good sample was set aside as program_not_exe). What each test checks is
-// unchanged.
+// Windows a program is an .exe (contract: program_not_exe).
 func program(dir, name string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -119,8 +116,8 @@ func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 }
 
 // Intent 测什么「一个组件都没有……照样退 0」:「组件目录不存在与目录为空两种，各…词列表为空」.
-// Oracle: plan 「五」第 4 样「组件目录不存在，算一个组件都没装」. That one which cannot be read is
-// an error is tested through the root (cmd/mingos), on macOS and Linux:
+// Oracle: no component, no error. That a directory which cannot be read is an
+// error is tested through the root (cmd/mingos), on macOS and Linux:
 // Windows says of a file in the directory's place that there is no directory.
 func TestMissingOrEmptyDirectoryHoldsNoComponents(t *testing.T) {
 	for name, p := range map[string]string{"missing": filepath.Join(t.TempDir(), "not", "there"), "empty": t.TempDir()} {
@@ -131,7 +128,7 @@ func TestMissingOrEmptyDirectoryHoldsNoComponents(t *testing.T) {
 }
 
 // Intent 测什么「清单坏了只隔离那一张」:「解析不了、版本太新、`program` 非绝对路径、词不合字符集
-// 各一张，与一张好清单并存：好的照常…帮助里逐张列出坏在哪」. Plan: files not ending in
+// 各一张，与一张好清单并存：好的照常…帮助里逐张列出坏在哪」. Files not ending in
 // .json are ignored. Oracle: each bad file listed once with its problem
 // code; the good manifest's word still there.
 func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
@@ -144,12 +141,12 @@ func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
 		contract.FormatVersion+1, contract.FormatVersion+1, d.prog("comp")))
 	d.manifest("relative", "bin/comp", "rel")
 	d.manifest("badword", d.prog("comp"), "Bad")
-	// Plan 第 1 样「词与组件名的字符集」: the component's name is the file name.
+	// The component's name is the file name.
 	d.manifest("My-Comp", d.prog("comp"), "fine")
 	d.write("README.txt", "not a manifest, ignored")
 	// A manifest that cannot be read at all (here a directory with the
 	// name of one) is set aside like the others, not a reason to give up
-	// on the whole directory (review r1 M11b).
+	// on the whole directory.
 	if err := os.Mkdir(filepath.Join(d.path, "unreadable.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}

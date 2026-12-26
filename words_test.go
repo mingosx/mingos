@@ -78,15 +78,8 @@ func loadWords(path string) ([]word, error) {
 	return words, nil
 }
 
-// The list's format (the dispatch of 2026-12-15:「格式：一行一个词，不分大小写；# 开头是
-// 注释；词后带 " !docs" 的不扫 docs/；空行忽略」) and the edges the tester set then
-// (review r14 中2, r15 低1: every edge, each where the right reading and an
-// easy wrong one differ): spaces around a line do not count; a comment may
-// be indented; the marker is exactly one space and lower case; a word holds
-// no space of any kind (Unicode spaces and a byte order mark included); any
-// other line makes the whole list unusable — a line misread as a word
-// would silently never match. Oracle: lists written by hand with made-up
-// words, and the entries — or the refusal — each gives.
+// Oracle: lists written by hand with made-up words, each edge of the format
+// where an easy wrong reading differs, and the entries, or the refusal.
 func TestWordListFormat(t *testing.T) {
 	good := "# a comment\r\n\n   \n  # an indented comment\nZorblax\n  quuxfrob !docs  \nwib#ble\n"
 	want := []word{{Text: "zorblax", Line: 5}, {Text: "quuxfrob", DocsExempt: true, Line: 6}, {Text: "wib#ble", Line: 7}}
@@ -116,7 +109,7 @@ func TestWordListFormat(t *testing.T) {
 	}
 }
 
-// [裁] 2026-12-15 06:16「给了却读不出，或读出零个词，记没处理完」(review r14 中1). Oracle:
+// Intent 2026-12-15「给了却读不出，或读出零个词，记没处理完」. Oracle:
 // each way the given list can fail gives an error saying which (the
 // repository's scan is then red); a good list gives its words and no error.
 func TestWordListThatCannotBeUsedGivesAReason(t *testing.T) {
@@ -132,7 +125,7 @@ func TestWordListThatCannotBeUsedGivesAReason(t *testing.T) {
 		t.Fatalf("control: a good list gave %+v, %v", words, err)
 	}
 	rows := []struct {
-		name, path, says string // says: what the error must name, to tell the rows apart (review r15 低2)
+		name, path, says string // says: what the error must name, to tell the rows apart
 	}{
 		{"not there", filepath.Join(dir, "missing.txt"), "cannot be read"},
 		{"a directory", dir, "cannot be read"},

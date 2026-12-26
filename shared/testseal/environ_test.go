@@ -78,9 +78,8 @@ var sessionVariables = map[string]string{
 // `SystemDrive`」: without it Windows PowerShell makes a directory named
 // %SystemDrive% where it is started);
 // TEMP and TMP are the directory handed in; USERPROFILE and LOCALAPPDATA
-// are HOME's sealed value or a path below it (no ".." step climbing out,
-// review r1 低8) — whatever cannot be created
-// under HOME cannot be created there either (whether HOME itself cannot be
+// are HOME's sealed value or a path below it (no ".." step climbing out)
+// — whatever cannot be created under HOME cannot be created there either (whether HOME itself cannot be
 // created on Windows is the positive control's to say, on Windows); HOME is
 // none of the real home paths; the whitelisted variables still pass; the
 // session variables do not; no name occurs twice (Windows would pick one).

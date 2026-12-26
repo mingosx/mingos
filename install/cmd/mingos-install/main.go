@@ -7,7 +7,6 @@ package main
 
 import (
 	"os"
-	"runtime/debug"
 
 	"github.com/mingosx/mingos/install/internal/command"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -17,11 +16,11 @@ import (
 )
 
 func main() {
-	cli.Main(program.Name, func(build *debug.BuildInfo) int {
+	cli.Main(program.Name, func(o cli.Output) int {
 		_, env := contract.Take(os.Environ())
 		cwd, _ := os.Getwd()       // "": a relative --from is then refused, saying why
 		self, _ := os.Executable() // "": then this is taken for no installed program
-		return command.Run(command.Input{
+		return command.Run(o, command.Input{
 			Args: os.Args[1:],
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
@@ -31,9 +30,6 @@ func main() {
 			PathList: os.Getenv("PATH"),
 			Child:    env,
 			Self:     self,
-			Build:    build,
-			Stdout:   os.Stdout,
-			Stderr:   os.Stderr,
 		})
 	})
 }

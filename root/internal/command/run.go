@@ -2,8 +2,6 @@ package command
 
 import (
 	"errors"
-	"io"
-	"runtime/debug"
 	"strconv"
 
 	"github.com/mingosx/mingos/root/contract"
@@ -30,19 +28,15 @@ var IdentityFields = []FieldDoc{
 
 // Input is everything the entry read from the outside world.
 type Input struct {
-	Args   []string         // the arguments after the program name
-	Env    []string         // the root's whole environment, handed on to a component
-	Base   basedir.Env      // the variables the components directory is built on
-	Build  *debug.BuildInfo // what go build recorded about the root; nil when nothing
-	Stdout io.Writer
-	Stderr io.Writer
+	Args []string    // the arguments after the program name
+	Env  []string    // the root's whole environment, handed on to a component
+	Base basedir.Env // the variables the components directory is built on
 }
 
 // Run carries out one call of the root and returns its exit code. A
 // forwarded word does not come back on macOS and Linux: the root has
 // become the component.
-func Run(in Input) int {
-	o := cli.Output{Identity: cli.NewIdentity(Name, in.Build), Stdout: in.Stdout, Stderr: in.Stderr}
+func Run(o cli.Output, in Input) int {
 	req, err := Parse(in.Args)
 	switch {
 	case err != nil:
@@ -95,11 +89,11 @@ const depthLimit = 8
 // component reads them (contract.Take), so both sides agree on what a stale
 // or doubled value means.
 func componentEnv(env []string) ([]string, error) {
-	d, rest := contract.Take(env)
-	if d.Depth+1 >= depthLimit {
+	depth, rest := contract.Take(env)
+	if depth+1 >= depthLimit {
 		return nil, errors.New("the depth limit is reached")
 	}
-	return append(rest, contract.EnvVersion+"="+contract.Version, contract.EnvDepth+"="+strconv.Itoa(d.Depth+1)), nil
+	return append(rest, contract.EnvVersion+"="+contract.Version, contract.EnvDepth+"="+strconv.Itoa(depth+1)), nil
 }
 
 func lookupWord(reg *registry.Registry, name string) (registry.Word, bool) {

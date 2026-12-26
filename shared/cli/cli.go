@@ -151,14 +151,15 @@ func (o Output) write(exit int, v any) int {
 	return exit
 }
 
-// Main runs a program and exits with the code run returns; run is given what
-// go build recorded about the program. A panic is written as an error
-// without a stack. It also keeps the runtime from killing the process on a
-// broken pipe, so that a write reports it.
-func Main(program string, run func(build *debug.BuildInfo) int) {
+// Main runs a program and exits with the code run returns; run is given
+// where the program answers. A panic is written there as an error without a
+// stack. It also keeps the runtime from killing the process on a broken pipe,
+// so that a write reports it.
+func Main(program string, run func(Output) int) {
 	catchBrokenPipeSignal()
 	build, _ := debug.ReadBuildInfo()
-	os.Exit(guarded(Output{NewIdentity(program, build), os.Stdout, os.Stderr}, func() int { return run(build) }))
+	o := Output{NewIdentity(program, build), os.Stdout, os.Stderr}
+	os.Exit(guarded(o, func() int { return run(o) }))
 }
 
 func guarded(o Output, run func() int) (exit int) {
