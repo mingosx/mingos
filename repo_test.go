@@ -89,12 +89,8 @@ func private(t *testing.T, root string, words []wordlist.Word) (found []string, 
 		if at := homePath.FindIndex(content); at != nil && !strings.HasSuffix(path, "_test.go") {
 			inContent = append(inContent, fmt.Sprintf("line %d holds a path into a home directory", line(content, at[1])))
 		}
-		if err != nil {
-			var pe *fs.PathError // its text repeats the path
-			if errors.As(err, &pe) {
-				err = pe.Err
-			}
-			inContent = append(inContent, "cannot be read: "+err.Error())
+		if err != nil { // its text repeats the path
+			inContent = append(inContent, "cannot be read (deleted, and that not committed?)")
 		}
 		for _, what := range append(inPath, inContent...) {
 			found = append(found, name+": "+what)
@@ -111,7 +107,8 @@ func private(t *testing.T, root string, words []wordlist.Word) (found []string, 
 // being read, programs included.
 // Oracle: a scratch repository of files written by hand with made-up words,
 // added and not committed, and the reports they must give, written out:
-// where, and no more. Then the real files. The real words come from the
+// where, and no more — a file whose path holds a word is never named,
+// whatever else is wrong with it. Then the real files. The real words come from the
 // private list named by MINGOS_FORBIDDEN_WORDS_FILE, outside this public
 // repository; without it the home directories are judged all the same.
 func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
@@ -123,6 +120,8 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 		"a-clean.md":             "`/Users/` and `/home/` name nobody, nor does $HOME/.local/bin\n",
 		"b-word.go":              "package b\n\n// x ZORBLAX@example.invalid\n",
 		"c-zorblax/x.go":         "clean",
+		"c-zorblax/y.go":         "a zorblax\nin " + mac + "\n",
+		"c-zorblax/z.go":         "deleted below",
 		"d-program":              "\x7fELF\x00\xe4\xff造词\x00\xe9",
 		"docs/e.md":              "a QuuxFrob is allowed here\na zorblax is not\n",
 		"f/docs/x.md":            "only the top-level docs/ is exempt: quuxfrob\n",
@@ -143,9 +142,17 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(scratch, "untracked.md"), []byte("zorblax\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(scratch, "c-zorblax", "z.go")); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		"b-word.go: line 3 holds the word on line 1 of the list",
 		"file 3 of git ls-files: its path holds the word on line 1 of the list",
+		"file 4 of git ls-files: its path holds the word on line 1 of the list",
+		"file 4 of git ls-files: line 1 holds the word on line 1 of the list",
+		"file 4 of git ls-files: line 2 holds a path into a home directory",
+		"file 5 of git ls-files: its path holds the word on line 1 of the list",
+		"file 5 of git ls-files: cannot be read (deleted, and that not committed?)",
 		"d-program: line 1 holds the word on line 3 of the list",
 		"docs/e.md: line 2 holds the word on line 1 of the list",
 		"f/docs/x.md: line 1 holds the word on line 2 of the list",
@@ -178,9 +185,11 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 }
 
 // ciProblems says what the workflow text ci breaks of: the job test runs on
-// the four machines, and the job gate runs whatever became of it and waits
-// for it. Each is one line of its job, read as this repository writes it;
-// written any other way it is reported.
+// the four machines, all of them, the job gate runs whatever became of it
+// and waits for it, and nothing red is reported as a success
+// (continue-on-error). The text is read as this repository writes it: the
+// list of machines, alone in its matrix, right before the runs-on that
+// takes them; written any other way it is reported.
 func ciProblems(ci string) []string {
 	jobs, id := map[string][]string{}, ""
 	key := regexp.MustCompile(`^  ([A-Za-z0-9_-]+):$`)
@@ -194,10 +203,8 @@ func ciProblems(ci string) []string {
 	}
 	var p []string
 	var machines []string
-	for _, line := range jobs["test"] {
-		if list, ok := strings.CutPrefix(line, "        os: ["); ok {
-			machines = strings.Split(strings.TrimSuffix(list, "]"), ", ")
-		}
+	if m := regexp.MustCompile(`\n      matrix:\n        os: \[(.*)\]\n    runs-on: \$\{\{ matrix\.os \}\}\n`).FindStringSubmatch(strings.Join(jobs["test"], "\n")); m != nil {
+		machines = strings.Split(m[1], ", ")
 	}
 	slices.Sort(machines)
 	if want := []string{"macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"}; !slices.Equal(machines, want) {
@@ -209,15 +216,20 @@ func ciProblems(ci string) []string {
 	if !slices.Contains(jobs["gate"], "    needs: [test]") {
 		p = append(p, "the job gate has no `needs: [test]`: it does not wait for the tests")
 	}
+	if regexp.MustCompile(`(?m)^[^#]*continue-on-error`).MatchString(ci) {
+		p = append(p, "continue-on-error: what fails under it is reported as a success")
+	}
 	return p
 }
 
 // Intent 测什么「『不进主干』：常驻，`ci.yml` 少一台、`gate` 少 `if: always()` 或不等测试作业 → 红」; 他要什么
-// 「合并队列四台：macOS 15、Linux x64、Linux arm64、Windows，照旧由 `gate` 放行」.
+// 「合并队列四台：macOS 15、Linux x64、Linux arm64、Windows，照旧由 `gate` 放行」「macOS、Linux、
+// Windows 任何一个红，就不进主干」.
 // Oracle: the four machines and the gate's two lines written out. A
 // workflow written by hand passes; without any one of them it is reported,
 // and so is one where the line stands in a comment, on a step, or in
-// another job. What the gate then answers is not judged here: its job did
+// another job, one that lists a machine and leaves it out, one that runs
+// all four on one system, and one where a red job counts as a success. What the gate then answers is not judged here: its job did
 // not change, and it was red on real runs.
 func TestTheMergeQueueRunsOnFourMachinesAndTheGateWaitsForThem(t *testing.T) {
 	good := "name: ci\n\njobs:\n  test:\n    strategy:\n      matrix:\n        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]\n    runs-on: ${{ matrix.os }}\n\n" +
@@ -228,6 +240,9 @@ func TestTheMergeQueueRunsOnFourMachinesAndTheGateWaitsForThem(t *testing.T) {
 	for _, bad := range [][2]string{
 		{"macos-15, ", ""}, {"ubuntu-24.04, ", ""}, {"ubuntu-24.04-arm, ", ""}, {", windows-2025", ""}, {"macos-15", "macos-26"},
 		{"        os: [", "        # os: ["},
+		{"windows-2025]\n", "windows-2025]\n        exclude:\n          - os: windows-2025\n"}, {"        os: [", "        exclude:\n          - os: windows-2025\n        os: ["},
+		{"${{ matrix.os }}", "ubuntu-24.04"},
+		{"${{ matrix.os }}\n", "${{ matrix.os }}\n    continue-on-error: true\n"}, {"      - run: exit 0\n", "      - run: exit 0\n        continue-on-error: true\n"},
 		{"    if: always()\n", ""}, {"    if: always()\n", "    # if: always()\n"}, {"always()", "success()"},
 		{"    if: always()\n    steps:\n      - run: exit 0\n", "    steps:\n      - run: exit 0\n        if: always()\n"},
 		{"    needs: [test]\n", ""}, {"[test]", "[]"}, {"    needs: [test]\n    if: always()\n", "  other:\n    needs: [test]\n    if: always()\n"},

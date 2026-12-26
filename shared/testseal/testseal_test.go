@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mingosx/mingos/shared/testseal"
 )
@@ -73,10 +74,21 @@ func TestRunWithBrokenSealNeverCallsRunAndFails(t *testing.T) {
 // exist yet. Oracle: same starting point as the broken-seal test (writable
 // HOME), but with the real Seal: afterwards HOME is non-empty, is no longer
 // the writable directory, and creating a directory under it fails; and Run
-// with the real Seal calls m.Run exactly once and returns its code.
+// with the real Seal calls m.Run exactly once and returns its code. The
+// rest of the seal is judged on the same call (intent 2026-12-26「拆两台自造工具」
+// 怎么做「`shared/testseal` 留着封家目录，是拆完以后唯一的一道」): a variable that
+// names a place in the real home without HOME, and a host's token, are
+// gone; PATH is still there; the time zone is testseal.Zone, whatever the
+// host's.
 func TestRealSealMakesHomeUncreatableAndLetsTestsRun(t *testing.T) {
 	writable := t.TempDir()
 	t.Setenv("HOME", writable)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(writable, "data"))
+	t.Setenv("GITHUB_TOKEN", "fake-token")
+	t.Setenv("TZ", "Asia/Tokyo")
+	path, local := os.Getenv("PATH"), time.Local
+	time.Local = time.FixedZone("elsewhere", 9*60*60)
+	t.Cleanup(func() { time.Local = local })
 
 	r := &countingRunner{}
 	code := testseal.Run(r, testseal.Seal)
@@ -93,11 +105,22 @@ func TestRealSealMakesHomeUncreatableAndLetsTestsRun(t *testing.T) {
 	if r.runs != 1 || code != 0 {
 		t.Errorf("real seal: m.Run called %d time(s), Run returned %d; want exactly 1 call and its code 0", r.runs, code)
 	}
+	for _, name := range []string{"XDG_DATA_HOME", "GITHUB_TOKEN"} {
+		if v, ok := os.LookupEnv(name); ok {
+			t.Errorf("after Seal %s = %q; a variable not on the whitelist must be gone", name, v)
+		}
+	}
+	if got := os.Getenv("PATH"); got != path {
+		t.Errorf("after Seal PATH = %q; want it kept, %q", got, path)
+	}
+	if tz, zone := os.Getenv("TZ"), time.Local.String(); tz != testseal.Zone || zone != testseal.Zone {
+		t.Errorf("after Seal TZ = %q and the local time zone is %q; want both %s", tz, zone, testseal.Zone)
+	}
 }
 
 // [裁] 2026-12-15 06:16「入口经环境变量 MINGOS_FORBIDDEN_WORDS_FILE 拿路径，这个变量进环境白
-// 名单」. Oracle: the whitelist the seal and the -exec layer build test
-// environments from keeps it when the starter has it, and still drops a
+// 名单」. Oracle: the whitelist the seal builds the test
+// environment from keeps it when the starter has it, and still drops a
 // variable that is not on the list.
 func TestEnvironKeepsTheWordListPath(t *testing.T) {
 	given := map[string]string{"MINGOS_FORBIDDEN_WORDS_FILE": "/x/words.txt", "NOT_ON_THE_LIST": "y"}
@@ -123,10 +146,12 @@ func TestEnvironKeepsTheWordListPath(t *testing.T) {
 // the files the test opened are unchanged; it does not see what the test
 // had git or go read for it, so the scan for private words would be
 // answered from before the word came in.
-// Oracle: the go command itself. In a module of two packages, one through
-// the seal and one not, go test ./... run twice passes twice; the second
-// time go marks the unsealed package's result "(cached)" — so these runs
-// do cache — and the sealed one's not.
+// Oracle: the go command itself. In a module of three packages, two through
+// the seal, each one of the two ways this repository writes it (Main, and
+// Run where the package tidies up after its tests), and one not, go test
+// ./... run twice passes twice; the second time go marks the unsealed
+// package's result "(cached)" — so these runs do cache — and neither of
+// the others'.
 func TestAPassThroughTheSealIsNeverAnsweredFromGosCache(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	module := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
@@ -138,6 +163,9 @@ func TestAPassThroughTheSealIsNeverAnsweredFromGosCache(t *testing.T) {
 		"sealed/one_test.go": "package sealed\n\n" + one,
 		"sealed/main_test.go": "package sealed\n\nimport (\n\t\"testing\"\n\n\t\"github.com/mingosx/mingos/shared/testseal\"\n)\n\n" +
 			"func TestMain(m *testing.M) { testseal.Main(m) }\n",
+		"tidies/one_test.go": "package tidies\n\n" + one,
+		"tidies/main_test.go": "package tidies\n\nimport (\n\t\"os\"\n\t\"testing\"\n\n\t\"github.com/mingosx/mingos/shared/testseal\"\n)\n\n" +
+			"func TestMain(m *testing.M) {\n\tcode := testseal.Run(m, testseal.Seal)\n\tos.Exit(code)\n}\n",
 	} {
 		p := filepath.Join(dir, path)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -178,9 +206,11 @@ func TestAPassThroughTheSealIsNeverAnsweredFromGosCache(t *testing.T) {
 		return strings.HasSuffix(line, "(cached)")
 	}
 	if !cached("plain") {
-		t.Fatalf("control: the unsealed package's pass was not answered from the cache, so nothing is told of the sealed one's\n%s", again)
+		t.Fatalf("control: the unsealed package's pass was not answered from the cache, so nothing is told of the sealed ones'\n%s", again)
 	}
-	if cached("sealed") {
-		t.Errorf("a pass through the seal was answered from go's cache\n%s", again)
+	for _, pkg := range []string{"sealed", "tidies"} {
+		if cached(pkg) {
+			t.Errorf("%s: a pass through the seal was answered from go's cache\n%s", pkg, again)
+		}
 	}
 }
