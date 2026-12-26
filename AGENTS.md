@@ -49,17 +49,19 @@
 
 1. 推之前把本机主干并进要推的分支：主干上随写随提交的意图页跟着同一个 PR 合进去。
 2. 推之前用私有词表扫一遍要公开的东西，全绿才推——推上去就收不回：开过 PR 的提交留在 `refs/pull/<PR>/head`，GitHub 把它标成只读。扫法只有一种，就是点名仓库自己那条测试，它读 git 管着的每个文件的内容与路径，报在哪、不报词；不另写 grep。
-	- 内容：要推的每个提交（中间的提交推上去同样公开）各在一份干净检出里扫，判的都用要推的头上那份 `test.sh`。在要推的头的检出根下：
+	- 内容：要推的每个提交（中间的提交推上去同样公开）各在一份干净检出里扫，判的都用要推的头上那份 `test.sh`。在要推的头的检出根下敲这一段，退 0 才算都扫过：
 
 		```sh
+		(set -e
 		judge=$PWD/.github/test.sh tmp=$(mktemp -d)
-		for c in $(git rev-list origin/main..HEAD); do
-			git worktree add -q --detach "$tmp/scan" "$c" &&
-				(cd "$tmp/scan" && MINGOS_FORBIDDEN_WORDS_FILE=<词表的绝对路径> bash "$judge" -run '^TestNoTrackedFileContainsForbiddenWords$' .) &&
-				git worktree remove "$tmp/scan" || { echo "停在 $c：没扫过"; break; }
-		done
+		git rev-list origin/main..HEAD >"$tmp/commits"
+		for c in $(cat "$tmp/commits"); do
+			git worktree add -q --detach "$tmp/scan" "$c"
+			(cd "$tmp/scan" && MINGOS_FORBIDDEN_WORDS_FILE=<词表的绝对路径> bash "$judge" -run '^TestNoTrackedFileContainsForbiddenWords$' .)
+			git worktree remove "$tmp/scan"
+		done)
 		```
-	- 文字：在要推的头的检出里，把分支名、`git log --format='%an <%ae>%n%cn <%ce>%n%B' origin/main..HEAD`（每个提交的作者、提交者与提交说明）、PR 标题与正文写进检出根下的一个文件，`git add` 它（不提交），再跑一次上面括号里那条。文件在根下、不在 `docs/` 下，带 ` !docs` 的词照样查。用完 `git restore --staged <文件>` 再删掉它。
+	- 文字：在要推的头的检出里，把分支名、`git log --format='%an <%ae>%n%cn <%ce>%n%B' origin/main..HEAD`（每个提交的作者、提交者与提交说明）、PR 标题与正文写进检出根下的一个文件，`git add` 它（不提交），再在检出根下跑一次 `MINGOS_FORBIDDEN_WORDS_FILE=<词表的绝对路径> bash .github/test.sh -run '^TestNoTrackedFileContainsForbiddenWords$' .`。文件在根下、不在 `docs/` 下，带 ` !docs` 的词照样查。用完 `git restore --staged <文件>` 再删掉它。
 3. 用工作室机器号 `mupenzibosco-glitch` 推分支、开 PR。`git push` 经代码仓本地配置的凭证助手拿机器号的令牌，取不到就推不上去。`gh` 不给令牌时用本机 gh 的默认登录号，不是机器号；`GH_TOKEN` 为空时它同样落回默认号、照样成功。所以每一条 `gh` 写命令都这样起，取令牌失败或取到空即停：`t="$(gh auth token -h github.com -u mupenzibosco-glitch)" && [ -n "$t" ] && GH_TOKEN="$t" gh <命令>`；第一条之前先用同样的起法跑 `gh api user --jq .login`，读出的是机器号才往下走。开 PR 用 `gh pr create`。
 4. 测试只在合并队列里跑：macOS 15、Linux x64、Linux arm64、Windows 四台各跑全部（`.github/workflows/ci.yml`），汇总作业 `gate` 要每台都是 `success` 才绿，绿了才合进去。PR 自己的 `gate` 绿灯只是报到，日志里写明没测；来自 fork 的 PR 一律红。记下推上去那一刻的分支头，挂自动合并：`gh pr merge <PR> --auto --match-head-commit <那个分支头>`。合并方式由合并队列定（普通合并，测试定稿与代码两个提交号留在主干历史上），禁用 `--admin`（它绕过合并队列）。挂上之后不再往这个 PR 推：要改，就关掉它（`gh pr close <PR>`，照第 3 步的起法），从新分支另开 PR，重新走第 1–4 步。
 5. 读到真合进主干、远端此刻的主干含那个代码提交才算合回：先 `git fetch origin main`，再 `git merge-base --is-ancestor <代码提交> origin/main` 退 0；「挂上了自动合并」不算。
