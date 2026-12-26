@@ -20,7 +20,7 @@ package main
 //   - A: the module as it is; B: A plus one comment line in the root's
 //     main.go (intent:「提交一行根的改动、编好再敲 `mingos install`」), committed:
 //     both programs carry another commit.
-//   - root-exit: a root that does not start (unixVariants).
+//   - root-exit: a root that does not start.
 //
 // Worlds. Every test runs the installer against a fake home of its own
 // (intent:「测试一律用临时的假家目录」「所有被测子进程的家目录、数据目录与缓存目录都指向测试
@@ -88,7 +88,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,30 +131,6 @@ func (tr *tree) clone(name string) (*tree, error) {
 		return nil, err
 	}
 	return &tree{src: src, env: goEnv(dir), commit: tr.commit}, nil
-}
-
-func init() { maps.Copy(variants, unixVariants) }
-
-// unixVariants are the releases only the Unix tests ask for.
-var unixVariants = map[string]func(name string) (release, error){
-	// root-exit: the module plus a file whose init() ends --version with 7
-	// before main runs, committed, so only running the root tells.
-	"root-exit": func(name string) (release, error) {
-		tr, err := newTree(name, map[string]string{"root/cmd/mingos/zz_exit.go": `package main
-
-import "os"
-
-func init() {
-	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		os.Exit(7)
-	}
-}
-`}, nil)
-		if err != nil {
-			return release{}, err
-		}
-		return releaseFromTree(name, tr)
-	},
 }
 
 // single builds one program from a tree of A's sources in a way of its own
@@ -906,7 +881,7 @@ func (w *world) sameAfterUninstall(before, after map[string]string, what string)
 
 // withoutLock drops the lock file and the directories above it up to the
 // home from a snapshot ([裁] 2026-12-16 00:51 ②: the side lock is the one
-// thing a refusal and an uninstall may leave; --dry-run may not).
+// thing a refusal under the lock may leave).
 func (w *world) withoutLock(s map[string]string) map[string]string {
 	out := map[string]string{}
 	skip := map[string]bool{w.lockPath(): true}
@@ -1043,13 +1018,6 @@ func newFifoGate(t *testing.T, path string) *fifoGate {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	return newFifoAt(t, path, content)
-}
-
-// newFifoAt makes a named pipe at path (where nothing is) serving content,
-// removed again when the test ends.
-func newFifoAt(t *testing.T, path string, content []byte) *fifoGate {
-	t.Helper()
 	if err := syscall.Mkfifo(path, 0o644); err != nil {
 		t.Fatal(err)
 	}

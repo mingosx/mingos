@@ -150,8 +150,10 @@ func TestAReleaseNotBuiltAsExpectedIsRefusedAndNothingIsWritten(t *testing.T) {
 func TestAReleaseWhoseRootDoesNotStartIsRefusedAndNothingIsWritten(t *testing.T) {
 	t.Parallel()
 	bad, installed := copyRelease(t, built(t, "root-exit")), copyRelease(t, built(t, "A"))
-	newWorld(t).refused(bad, "release_wont_start")
-	w := newWorld(t)
-	w.firstInstall(installed)
-	w.refused(bad, "release_wont_start")
+	t.Run("without mingos", func(t *testing.T) { newWorld(t).refused(bad, "release_wont_start") })
+	t.Run("with an older one", func(t *testing.T) {
+		w := newWorld(t)
+		w.firstInstall(installed)
+		w.refused(bad, "release_wont_start")
+	})
 }

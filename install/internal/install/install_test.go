@@ -62,13 +62,13 @@ func holds(t *testing.T, path string, want []byte) {
 	}
 }
 
-// words are the two that change a home.
-var words = map[string]func(Config) error{
-	"install": func(c Config) error {
-		_, err := Install(c, releaseOf("B"), false)
+// words are the two that change a home, install putting the release in place.
+var words = map[string]func(Config, release.Release) error{
+	"install": func(c Config, rel release.Release) error {
+		_, err := Install(c, rel, false)
 		return err
 	},
-	"uninstall": func(c Config) error {
+	"uninstall": func(c Config, _ release.Release) error {
 		_, err := Uninstall(c)
 		return err
 	},
@@ -89,7 +89,7 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 			defer held.Release()
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
-				err := word(c)
+				err := word(c, releaseOf("B"))
 				var e *program.Error
 				if !errors.As(err, &e) || e.Code != "busy" {
 					t.Errorf("got %v; want busy", err)

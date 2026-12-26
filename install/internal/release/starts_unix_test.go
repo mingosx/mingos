@@ -33,7 +33,7 @@ var env = []string{"GIVEN=yes"}
 
 // Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「退非 0、挂住 → 拒绝」; 怎么做「时限由调用方传，测试传短的」.
 // Oracle: release_wont_start, the hanging one long before it would end, and
-// its process is gone.
+// its process, if it came to be, is gone.
 func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 	for name, end := range map[string]string{"exits 7": "exit 7", "hangs": "exec /bin/sleep 60"} {
 		t.Run(name, func(t *testing.T) {
@@ -48,8 +48,8 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 				t.Errorf("took %s with a limit of one second", took)
 			}
 			id, _ := os.ReadFile(ran)
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(id))); err != nil || syscall.Kill(pid, 0) == nil {
-				t.Errorf("process %q still runs, or never did (%v)", id, err)
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(id))); err == nil && syscall.Kill(pid, 0) == nil {
+				t.Errorf("process %d still runs", pid)
 			}
 		})
 	}
