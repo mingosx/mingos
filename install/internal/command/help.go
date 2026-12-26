@@ -44,13 +44,12 @@ type limitsOut struct {
 // placesOut is where this installer puts things in this environment;
 // Error is set when a base directory cannot be found.
 type placesOut struct {
-	Root      string       `json:"root,omitempty"`
-	Installer string       `json:"installer,omitempty"`
-	Manifest  string       `json:"manifest,omitempty"`
-	Receipt   string       `json:"receipt,omitempty"`
-	Lock      string       `json:"lock,omitempty"`
-	Bases     layout.Bases `json:"bases"`
-	Error     string       `json:"error,omitempty"`
+	Root      string `json:"root,omitempty"`
+	Installer string `json:"installer,omitempty"`
+	Manifest  string `json:"manifest,omitempty"`
+	Receipt   string `json:"receipt,omitempty"`
+	Lock      string `json:"lock,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 func help(in Input) HelpDoc {
@@ -61,14 +60,14 @@ func help(in Input) HelpDoc {
 		Relation:    "--help, -h, install --help and uninstall --help all print this document",
 		Words:       Words,
 		Options:     Options,
-		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), dry_run, source {path, from: option}, installed_commit, writes, on_path, path_hint, shadowed_by, still_running_old, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept, kept_dirs. An error: type error, code, message, hint, details",
+		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), dry_run, source {path, from: option}, installed_commit, writes, on_path, path_hint, shadowed_by, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept, kept_dirs. An error: type error, code, message, hint, details",
 		ExitCodes:   Codes,
 		ErrorCodes:  program.CodeTable(),
 		Formats: []formatOut{
 			{Name: "release", Version: format.FormatVersion,
 				Description: "the release directory it installs from: it reads " + format.FormatName + " first — one number, the lowest reader version; a release whose number is higher than this version is refused (release_too_new), one without it is damaged — then " + release.SumsName + ", which must vouch for " + format.FormatName + " and this system's two programs (install/contract); before it installs, it runs the root there with --version, first making it executable when it is not, and changes nothing else there"},
 			{Name: "receipt", Version: receipt.FormatVersion,
-				Description: "the install record (places.receipt): commit, files {role, path, sha256}, dirs it made, the install in flight (pending), and source, empty since 0.2.0; read and written by this installer only"}},
+				Description: "the install record (places.receipt): commit, files {path, sha256}, dirs it made, and the install in flight (pending); read and written by this installer only"}},
 		Release:      "a release directory holds " + format.FormatName + ", the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
 		Limits:       limitsOut{LockWait: install.LockWait.String(), VersionLimit: versionLimit.String()},
 		FirstInstall: program.InstallLine,
@@ -78,6 +77,6 @@ func help(in Input) HelpDoc {
 		h.Places = placesOut{Error: err.Error()}
 		return h
 	}
-	h.Places = placesOut{Root: p.Root, Installer: p.Installer, Manifest: p.Manifest, Receipt: p.Receipt, Lock: p.Lock, Bases: p.Bases}
+	h.Places = placesOut{Root: p.Root, Installer: p.Installer, Manifest: p.Manifest, Receipt: p.Receipt, Lock: p.Lock}
 	return h
 }

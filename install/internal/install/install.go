@@ -73,13 +73,11 @@ type Clock = lock.Clock
 
 // Config is what the entry read and the command decided, handed down.
 type Config struct {
-	Places    layout.Places
-	Self      program.Identity // this process
-	Words     []contract.Word  // the manifest's words, from the command definition
-	PathList  string           // PATH, to say whether the root is found by name
-	Forwarded bool             // the root started this process
-	Program   string           // this process's own file
-	Clock     Clock
+	Places   layout.Places
+	Words    []contract.Word // the manifest's words, from the command definition
+	PathList string          // PATH, to say whether the root is found by name
+	Program  string          // this process's own file
+	Clock    Clock
 }
 
 // Outcome is how an install or uninstall ended.
@@ -99,26 +97,17 @@ type Source struct {
 	From string `json:"from"` // "option": --from
 }
 
-// Running is a process that runs an older build than the one installed:
-// replacing a program's file does not change a process already running it.
-type Running struct {
-	Program string `json:"program"`
-	Commit  string `json:"commit"`
-	Why     string `json:"why"`
-}
-
 // Result is what an install did, or with DryRun would do.
 type Result struct {
-	Outcome         Outcome   `json:"outcome"`
-	DryRun          bool      `json:"dry_run"`
-	Source          Source    `json:"source"`
-	InstalledCommit string    `json:"installed_commit"` // the commit of the release now in place
-	Writes          []string  `json:"writes"`           // every path written: files replaced, files and directories made, the lock when made
-	OnPath          bool      `json:"on_path"`          // a PATH entry is the root's directory
-	PathHint        string    `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
-	ShadowedBy      string    `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
-	StillOld        []Running `json:"still_running_old"`
-	Places          places    `json:"places"`
+	Outcome         Outcome  `json:"outcome"`
+	DryRun          bool     `json:"dry_run"`
+	Source          Source   `json:"source"`
+	InstalledCommit string   `json:"installed_commit"` // the commit of the release now in place
+	Writes          []string `json:"writes"`           // every path written: files replaced, files and directories made, the lock when made
+	OnPath          bool     `json:"on_path"`          // a PATH entry is the root's directory
+	PathHint        string   `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
+	ShadowedBy      string   `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
+	Places          places   `json:"places"`
 }
 
 type places struct {
@@ -185,14 +174,15 @@ func locked(c Config, work func(*lock.Lock) error) error {
 type survey struct {
 	record  receipt.Receipt
 	rel     release.Release
-	targets []target // in commit order: installer, manifest, root
-	dirs    []string // directories to make, each before those below it
+	targets []target       // in commit order: installer, manifest, root
+	others  []receipt.File // files of the record this version does not know: left alone and kept on it
+	dirs    []string       // directories to make, each before those below it
 	final   receipt.Receipt
 }
 
 // target is one file to put in place.
 type target struct {
-	file receipt.File // role, path and the fingerprint it will hold
+	file receipt.File // its path and the fingerprint it will hold
 	data []byte
 	mode fs.FileMode
 	now  state // what is at the path now
@@ -215,9 +205,9 @@ func look(c Config, rel release.Release) (*survey, error) {
 		panic("install: " + err.Error()) // a manifest holds nothing json cannot encode
 	}
 	s.targets = []target{
-		newTarget(receipt.RoleInstaller, c.Places.Installer, s.rel.Installer.Data, 0o755),
-		newTarget(receipt.RoleManifest, c.Places.Manifest, append(manifest, '\n'), 0o644),
-		newTarget(receipt.RoleRoot, c.Places.Root, s.rel.Root.Data, 0o755),
+		newTarget(c.Places.Installer, s.rel.Installer.Data, 0o755),
+		newTarget(c.Places.Manifest, append(manifest, '\n'), 0o644),
+		newTarget(c.Places.Root, s.rel.Root.Data, 0o755),
 	}
 	for _, p := range append(paths(s.targets), c.Places.Receipt) {
 		made, err := absentDirs(filepath.Dir(p))
@@ -240,16 +230,21 @@ func look(c Config, rel release.Release) (*survey, error) {
 	if err := wordsFree(filepath.Dir(c.Places.Manifest), c.Words); err != nil {
 		return nil, err
 	}
+	for _, f := range s.record.AllFiles() {
+		if !slices.Contains(paths(s.targets), f.Path) && !slices.Contains(s.others, f) {
+			s.others = append(s.others, f)
+		}
+	}
 	s.final = receipt.Receipt{
 		MinReaderVersion: receipt.FormatVersion, MinWriterVersion: receipt.FormatVersion,
-		Commit: s.rel.Commit, Files: files(s.targets),
+		Commit: s.rel.Commit, Files: append(files(s.targets), s.others...),
 		Dirs: union(s.record.AllDirs(), s.dirs),
 	}
 	return s, nil
 }
 
-func newTarget(role receipt.Role, path string, data []byte, mode fs.FileMode) target {
-	return target{file: receipt.File{Role: role, Path: path, SHA256: sum(data)}, data: data, mode: mode}
+func newTarget(path string, data []byte, mode fs.FileMode) target {
+	return target{file: receipt.File{Path: path, SHA256: sum(data)}, data: data, mode: mode}
 }
 
 func readRecord(path string) (receipt.Receipt, bool, error) {
@@ -270,7 +265,7 @@ func readRecord(path string) (receipt.Receipt, bool, error) {
 // result is what the run reports, decided before it writes; where PATH
 // finds the root is added once the files are in place.
 func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
-	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit, StillOld: []Running{},
+	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit,
 		Places: places{Root: c.Places.Root, Installer: c.Places.Installer, Manifest: c.Places.Manifest, Receipt: c.Places.Receipt}}
 	r.Writes = append([]string{}, lockWrites...) // a list even when empty
 	if s.done() {
@@ -283,7 +278,6 @@ func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
 			}
 		}
 		r.Writes = append(r.Writes, layout.TempName(c.Places.Receipt), c.Places.Receipt)
-		r.StillOld = s.stillOld(c)
 	}
 	return r
 }
@@ -292,23 +286,6 @@ func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
 // leave.
 func (s *survey) done() bool {
 	return !slices.ContainsFunc(s.targets, target.differs) && bytes.Equal(receipt.Encode(s.record), receipt.Encode(s.final))
-}
-
-// stillOld lists the processes that go on running the old build once the
-// files are replaced: this one, and on a system where the root waits for
-// the program it forwards to, the root.
-func (s *survey) stillOld(c Config) []Running {
-	out := []Running{}
-	for _, t := range s.targets {
-		switch {
-		case !t.differs():
-		case t.file.Role == receipt.RoleInstaller && c.Self.Commit != s.rel.Commit:
-			out = append(out, Running{Program: program.Name, Commit: c.Self.Commit, Why: "this process; it ends with this install"})
-		case t.file.Role == receipt.RoleRoot && c.Forwarded && rootWaits:
-			out = append(out, Running{Program: RootName, Why: "the root that forwarded this install waits for it to end"})
-		}
-	}
-	return out
 }
 
 // wordsFree refuses when another component's manifest claims one of

@@ -1,18 +1,17 @@
 // Package receipt is the installer's install record, receipt.json below
-// the data base directory: what it installed, from where, which version,
-// the directories it created, and the install in flight.
+// the data base directory: which version it installed, the files with their
+// fingerprints, the directories it created, and the install in flight.
 //
 // The installer owns the format and is its only reader and writer, in
 // every version of it. A record carries two version numbers: the oldest
 // format version that may read it and the one that wrote it. Every use of
 // the record ends in writing it again (an install rewrites it, an uninstall
 // removes it), so a record from a newer format in either number is refused
-// as a whole rather than read and written back without the fields this
-// version does not know.
+// as a whole rather than written back as this version understands it. A
+// field this version does not know, in a record it may write, is passed over.
 package receipt
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,21 +22,10 @@ import (
 )
 
 // FormatVersion is the record format version this code reads and writes.
-const FormatVersion = 1
-
-// Role says which of the installed files a File is.
-type Role string
-
-// The installed files.
-const (
-	RoleInstaller Role = "installer"
-	RoleManifest  Role = "manifest"
-	RoleRoot      Role = "root"
-)
+const FormatVersion = 2
 
 // File is one file the installer put down, or is about to.
 type File struct {
-	Role   Role   `json:"role"`
 	Path   string `json:"path"`   // absolute
 	SHA256 string `json:"sha256"` // lower-case hex of the file's SHA-256
 }
@@ -54,7 +42,6 @@ type Pending struct {
 type Receipt struct {
 	MinReaderVersion int      `json:"min_reader_version"`
 	MinWriterVersion int      `json:"min_writer_version"`
-	Source           string   `json:"source"` // written empty: 0.1.0 named the release directory here, and its records are still read
 	Commit           string   `json:"commit"` // the installed version; "" before a first install completes
 	Files            []File   `json:"files"`
 	Dirs             []string `json:"dirs"`    // directories the installer created, absolute
@@ -104,9 +91,10 @@ func (e *TooNewError) Error() string {
 	return fmt.Sprintf("the record's min_reader_version %d and min_writer_version %d: format version %d is the newest this installer knows", e.Reader, e.Writer, FormatVersion)
 }
 
-// Decode reads a record. The versions are judged first; then every field
-// must be one of this version's, and the record must hold what it says it
-// holds: known roles, absolute paths, fingerprints of SHA-256's form.
+// Decode reads a record. The versions are judged first; then the record must
+// say which files are the installer's, by absolute paths and fingerprints of
+// SHA-256's form: without its files, an uninstall would leave them and say it
+// is done.
 func Decode(data []byte) (Receipt, error) {
 	var v struct {
 		Reader *int `json:"min_reader_version"`
@@ -121,23 +109,19 @@ func Decode(data []byte) (Receipt, error) {
 	if *v.Reader > FormatVersion || *v.Writer > FormatVersion {
 		return Receipt{}, &TooNewError{Reader: *v.Reader, Writer: *v.Writer}
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var r Receipt
-	if err := dec.Decode(&r); err != nil {
+	if err := json.Unmarshal(data, &r); err != nil {
 		return Receipt{}, err
-	}
-	if dec.More() {
-		return Receipt{}, errors.New("more than one JSON value")
 	}
 	return r, r.check()
 }
 
 func (r Receipt) check() error {
+	if r.Files == nil || r.Pending != nil && r.Pending.Files == nil {
+		return errors.New("files must be present")
+	}
 	for _, f := range r.AllFiles() {
 		switch {
-		case f.Role != RoleInstaller && f.Role != RoleManifest && f.Role != RoleRoot:
-			return fmt.Errorf("file %q has the unknown role %q", f.Path, f.Role)
 		case !filepath.IsAbs(f.Path):
 			return fmt.Errorf("file %q is not an absolute path", f.Path)
 		case !isSHA256(f.SHA256):

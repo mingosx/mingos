@@ -12,11 +12,6 @@ import (
 	"github.com/mingosx/mingos/install/internal/program"
 )
 
-// rootWaits says whether the root that forwarded a word waits for the
-// program it forwarded to: on Windows it runs it as a child and waits,
-// holding its own file open.
-const rootWaits = true
-
 // removesRunning says whether the system removes the file of a program that
 // is running.
 const removesRunning = false

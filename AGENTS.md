@@ -80,7 +80,6 @@
 
 ## 已知依赖与缺口
 
-- 组件目录跟着进程环境里的 `XDG_DATA_HOME` 走：只在 shell 配置里设了它的人，从图形界面或系统服务起的宿主看不到这个值，根会找到另一个目录（`$HOME/.local/share/mingos/components`）。`mingos --help` 回显用的是哪个目录、取自哪个变量。
 - Go 在 Apple 芯片上给编出的程序做临时签名：同一份源码重编签名身份不变，源码一改（每次升级）身份就变。系统授权按路径认还是按签名认没验过；根不碰受系统保护的目录，轮到会碰的组件之前验。
 - Windows 上，根起子进程、原样带回退出码，由托管的 Windows 那台经已装的根跑过（`install/cmd/mingos-install/script_windows_test.go`）；自己忽略 Ctrl-C 让子进程处理那一段没在真 Windows 上跑过；根被杀时不带走子进程。Windows 托管机器是服务器版，不是客户的桌面版。
 - 发布格式定义在 `install/contract`，由 `.github/build.sh` 写、安装程序读：`FORMAT`、`<程序>_<goos>_<goarch>` 的裸程序、`SHA256SUMS`。两个程序都要用 `-buildvcs=true` 从提交干净的检出编，安装程序只认这样编出的发布目录；它先读 `FORMAT`（最低读者版本，现为 1），比自己认得的新就拒（`release_too_new`），缺了或读不成一个数就算损坏。安装只有一个入口：`<发布目录>/mingos-install_<goos>_<goarch> install --from <发布目录>`，安装程序自己不联网、不记来源；用户跑的那一行由四份脚本把最新发布下到临时目录、起这个入口、再删掉临时目录。要在本机编一份：`bash .github/build.sh <检出之外还不在的目录>`。

@@ -17,9 +17,8 @@ import (
 // Kept is an installed file an uninstall left because it was changed: it
 // is no longer the one the installer put there.
 type Kept struct {
-	Path   string       `json:"path"`
-	Role   receipt.Role `json:"role"`
-	Reason string       `json:"reason"`
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 // UninstallResult is what an uninstall did.
@@ -30,17 +29,13 @@ type UninstallResult struct {
 	KeptDirs []string `json:"kept_dirs"` // the installer's directories left because something else is in them
 }
 
-// uninstallOrder is the order the installed files go: the manifest first,
-// so the root forwards no word to a program on its way out.
-var uninstallOrder = []receipt.Role{receipt.RoleManifest, receipt.RoleRoot, receipt.RoleInstaller}
-
-// Uninstall removes what the record says the installer put down — the
-// manifest, the root, the installer, the record, then the directories it
-// made while they are empty — and nothing else. A file changed since it
-// was installed is left and reported. It needs no release directory. No
-// record and neither program: nothing to do; a program without a record is a
-// failure, since nothing says whose it is. However it ends, the lock file
-// goes last.
+// Uninstall removes what the record says the installer put down — its files,
+// the last put down first, so that no word leads to a program already gone;
+// the record; then the directories it made while they are empty — and
+// nothing else. A file changed since it was installed is left and reported.
+// It needs no release directory. No record and neither program: nothing to
+// do; a program without a record is a failure, since nothing says whose it
+// is. However it ends, the lock file goes last.
 //
 // The installed installer cannot do this on a system that removes no
 // running program: it refuses before it touches anything.
@@ -77,9 +72,13 @@ func (r *UninstallResult) uninstall(c Config) error {
 func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error {
 	var steps []func() error
 	owned := rec.Owned()
-	for _, f := range ordered(rec.AllFiles()) {
-		steps = append(steps, clearing(f.Path)...)
-		steps = append(steps, func() error { return r.removeFile(f, owned[f.Path]) })
+	seen := map[string]bool{}
+	for _, f := range slices.Backward(rec.AllFiles()) {
+		if !seen[f.Path] { // the install in flight names files again
+			seen[f.Path] = true
+			steps = append(steps, clearing(f.Path)...)
+			steps = append(steps, func() error { return r.removeFile(f.Path, owned[f.Path]) })
+		}
 	}
 	steps = append(steps, clearing(c.Places.Receipt)...)
 	steps = append(steps, func() error { return r.remove(c.Places.Receipt) })
@@ -123,32 +122,20 @@ func (r *UninstallResult) removeLock(l *lock.Lock, path string) error {
 	return nil
 }
 
-// ordered is each path of files once, in uninstallOrder.
-func ordered(files []receipt.File) []receipt.File {
-	var out []receipt.File
-	for _, role := range uninstallOrder {
-		for _, f := range files {
-			if f.Role == role && !slices.ContainsFunc(out, func(o receipt.File) bool { return o.Path == f.Path }) {
-				out = append(out, f)
-			}
-		}
-	}
-	return out
-}
-
-// removeFile removes f while it holds one of the fingerprints owned.
-func (r *UninstallResult) removeFile(f receipt.File, owned map[string]bool) error {
-	st, err := stateOf(f.Path)
+// removeFile removes the file at path while it holds one of the fingerprints
+// owned.
+func (r *UninstallResult) removeFile(path string, owned map[string]bool) error {
+	st, err := stateOf(path)
 	switch {
 	case err != nil:
 		return err
 	case st.kind == kindAbsent:
 		return nil
 	case st.kind != kindFile || !owned[st.sum]:
-		r.Kept = append(r.Kept, Kept{Path: f.Path, Role: f.Role, Reason: "changed since it was installed"})
+		r.Kept = append(r.Kept, Kept{Path: path, Reason: "changed since it was installed"})
 		return nil
 	}
-	return r.remove(f.Path)
+	return r.remove(path)
 }
 
 // removeDir removes the directory d while it holds nothing.

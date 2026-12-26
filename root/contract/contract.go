@@ -262,14 +262,13 @@ func ValidName(s string) bool {
 }
 
 // ComponentsDir is where the manifests live, built on the data base
-// directory; Source and Ignored are those of the base directory.
-func ComponentsDir(env basedir.Env) (basedir.Dir, error) {
-	d, err := basedir.Data(env)
+// directory.
+func ComponentsDir(env basedir.Env) (string, error) {
+	data, err := basedir.Data(env)
 	if err != nil {
-		return basedir.Dir{}, err
+		return "", err
 	}
-	d.Path = filepath.Join(d.Path, "mingos", "components")
-	return d, nil
+	return filepath.Join(data, "mingos", "components"), nil
 }
 
 // Dispatch is what the root told a component it started.

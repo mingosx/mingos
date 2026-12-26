@@ -106,7 +106,7 @@ var codeTable = []row{
 		"uninstall the component named in details.component", sameCommand},
 	{CodeBusy, "another install or uninstall holds the lock and did not end within the wait (details: lock and wait); nothing was written",
 		"wait until the other install or uninstall has ended", sameCommand},
-	{CodeRecordUnreadable, "the install record cannot be read, is not JSON, or holds what format version 1 does not know; nothing was installed or removed",
+	{CodeRecordUnreadable, "the install record cannot be read, is not JSON, or lacks its versions, its files or a usable path or fingerprint of one; nothing was installed or removed",
 		"remove by hand the paths the record named in details.path lists, which are what the installer put down, and the record itself", sameCommand},
 	{CodeRecordTooNew, "the install record was written by a newer installer (details: its versions and this one's); nothing was installed or removed",
 		"", InstallLine},

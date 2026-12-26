@@ -45,8 +45,6 @@ func main() {
 			Args: os.Args[1:],
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
-				XDGDataHome:  os.Getenv(basedir.VarXDGDataHome),
-				XDGCacheHome: os.Getenv(basedir.VarXDGCacheHome),
 				LocalAppData: os.Getenv(basedir.VarLocalAppData),
 			},
 			Cwd:       cwd,

@@ -46,7 +46,7 @@ func (s *survey) steps(c Config) []func() error {
 		add(writing(t.file.Path, t.data, t.mode))
 	}
 	for _, t := range changed {
-		if t.file.Role == receipt.RoleManifest {
+		if t.file.Path == c.Places.Manifest {
 			add(renaming(t.file.Path))
 		} else {
 			add(replacing(t.file.Path)...)
@@ -58,7 +58,8 @@ func (s *survey) steps(c Config) []func() error {
 
 // inFlight is the record written before any file: what is installed now —
 // every file at its path that is the installer's, whichever install put it
-// there — and this install in flight.
+// there, and the files this version does not know — and this install in
+// flight.
 func (s *survey) inFlight() receipt.Receipt {
 	r := receipt.Receipt{
 		MinReaderVersion: receipt.FormatVersion, MinWriterVersion: receipt.FormatVersion,
@@ -67,9 +68,10 @@ func (s *survey) inFlight() receipt.Receipt {
 	}
 	for _, t := range s.targets {
 		if t.now.kind == kindFile {
-			r.Files = append(r.Files, receipt.File{Role: t.file.Role, Path: t.file.Path, SHA256: t.now.sum})
+			r.Files = append(r.Files, receipt.File{Path: t.file.Path, SHA256: t.now.sum})
 		}
 	}
+	r.Files = append(r.Files, s.others...)
 	return r
 }
 

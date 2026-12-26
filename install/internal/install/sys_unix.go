@@ -7,10 +7,6 @@ import (
 	"strings"
 )
 
-// rootWaits says whether the root that forwarded a word waits for the
-// program it forwarded to: on Unix it has become that program.
-const rootWaits = false
-
 // removesRunning says whether the system removes the file of a program that
 // is running.
 const removesRunning = true

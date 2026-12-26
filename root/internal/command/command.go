@@ -73,8 +73,7 @@ var CodeTable = []CodeInfo{
 	{CodeComponentStartFailed, "the claimed program cannot be started: missing, not executable or not a program; its manifest is not judged broken (exit 3)",
 		"reinstall the component named in details: its manifest points at a program that cannot be started"},
 	{CodeComponentsDirUnreadable, "the components directory cannot be found or read; nothing is forwarded (exit 3)",
-		"make the directory in details readable, or set " + basedir.VarHome + " (" + basedir.VarXDGDataHome + " also counts on Unix, " +
-			basedir.VarLocalAppData + " alone on Windows) to an absolute path"},
+		"make the directory in details readable, or set " + basedir.VarHome + " (" + basedir.VarLocalAppData + " on Windows) to an absolute path"},
 	{CodeDispatchDepthExceeded, "forwarding would reach the depth limit: a component's program leads back to the root (exit 3)",
 		"a component's program calls mingos again in a loop: check the manifests' programs with " + HelpCommand},
 	{CodeInternal, "a bug in the root (exit 4)", crashHint},

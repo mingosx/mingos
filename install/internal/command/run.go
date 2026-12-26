@@ -56,8 +56,8 @@ func Run(in Input) int {
 		return o.read(in.Identity)
 	}
 	if req.Word == WordUninstall {
-		// An uninstall that failed half way has taken its word off the root
-		// already: what the caller typed may no longer be there to run.
+		// An uninstall that failed half way may have taken the root away
+		// already: what the caller typed is then no longer there to run.
 		o.instead = program.UninstallLine
 	}
 	places, err := layout.Resolve(in.Base)
@@ -65,8 +65,7 @@ func Run(in Input) int {
 		return o.fail(program.Fail(program.CodeBaseDirUnknown, map[string]string{"error": err.Error()}, "no base directory: %v", err))
 	}
 	c := install.Config{
-		Places: places, Self: in.Identity,
-		Words: ManifestWords(), PathList: in.PathList, Forwarded: in.Forwarded, Program: in.Self, Clock: in.Clock,
+		Places: places, Words: ManifestWords(), PathList: in.PathList, Program: in.Self, Clock: in.Clock,
 	}
 	if req.Word == WordUninstall {
 		r, err := install.Uninstall(c)

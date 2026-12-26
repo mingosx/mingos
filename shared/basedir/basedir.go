@@ -1,23 +1,23 @@
 // Package basedir computes the base directories every mingos program builds
 // its per-user paths on: one for data (Data), one for caches (Cache), one
-// for the programs a user runs by name (Programs). It
-// reads no environment itself: the entry of each program reads the
-// variables named below once and passes them in.
+// for the programs a user runs by name (Programs). They are fixed below one
+// directory of the user's: HOME on Unix (macOS and Linux), LOCALAPPDATA on
+// Windows. It reads no environment itself: the entry of each program reads
+// the variables named below once and passes them in.
 //
-// Each has one implementation per system family, picked by a //go:build
-// line: one for Unix (macOS and Linux share it), one for Windows. Each
-// program builds its own paths on the base; the system path fragments live
-// here and nowhere else.
+// Each program builds its own paths on the base; the system path fragments
+// live here and nowhere else.
 package basedir
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+)
 
 // Names of the environment variables the entry reads and passes in.
-// Dir.Source and Dir.Ignored carry these same names.
 const (
 	VarHome         = "HOME"
-	VarXDGDataHome  = "XDG_DATA_HOME"
-	VarXDGCacheHome = "XDG_CACHE_HOME"
 	VarLocalAppData = "LOCALAPPDATA"
 )
 
@@ -25,16 +25,7 @@ const (
 // was unset or empty.
 type Env struct {
 	Home         string
-	XDGDataHome  string
-	XDGCacheHome string
 	LocalAppData string
-}
-
-// Dir is a base directory and where it came from.
-type Dir struct {
-	Path    string // absolute
-	Source  string // the variable Path was derived from: VarXDGDataHome, VarXDGCacheHome, VarHome or VarLocalAppData
-	Ignored string // a variable that was set but not used (an XDG variable holding a relative path); "" when none
 }
 
 // Errors Data, Cache and Programs report, matched with errors.Is.
@@ -42,3 +33,15 @@ var (
 	ErrUnset       = errors.New("basedir: required variable is unset or empty")
 	ErrNotAbsolute = errors.New("basedir: variable is not an absolute path")
 )
+
+// below is dir, the value of the variable name, joined with elems. dir must
+// be an absolute path: there is nothing else to derive a base from.
+func below(name, dir string, elems ...string) (string, error) {
+	switch {
+	case dir == "":
+		return "", fmt.Errorf("%w: %s", ErrUnset, name)
+	case !filepath.IsAbs(dir):
+		return "", fmt.Errorf("%w: %s=%q", ErrNotAbsolute, name, dir)
+	}
+	return filepath.Join(append([]string{dir}, elems...)...), nil
+}

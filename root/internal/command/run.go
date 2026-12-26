@@ -86,7 +86,7 @@ func forward(o output, in Input, req Request) int {
 		return o.fail(ExitFailed, CodeComponentsDirUnreadable, "no components directory: "+err.Error(),
 			map[string]any{"components_dir": dirOut(dir, err)})
 	}
-	reg, err := registry.Load(dir.Path)
+	reg, err := registry.Load(dir)
 	if err != nil {
 		return o.fail(ExitFailed, CodeComponentsDirUnreadable, "the components directory cannot be read: "+err.Error(),
 			map[string]any{"components_dir": dirOut(dir, err)})
@@ -123,7 +123,7 @@ func lookupWord(reg *registry.Registry, name string) (registry.Word, bool) {
 // claim it, or none. With every manifest read, no claimant is a usage
 // error (the words of the installed components are the command's
 // definition); with a manifest set aside, the word may well be that one's.
-func notClaimed(o output, reg *registry.Registry, dir basedir.Dir, word string) int {
+func notClaimed(o output, reg *registry.Registry, dir, word string) int {
 	for _, c := range reg.Conflicts {
 		if c.Word == word {
 			return o.fail(ExitFailed, CodeWordConflict,
