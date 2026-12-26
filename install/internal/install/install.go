@@ -194,7 +194,7 @@ func (t target) differs() bool { return t.now.sum != t.file.SHA256 }
 func look(c Config, rel release.Release) (*survey, error) {
 	s := &survey{rel: rel}
 	var err error
-	if s.record, _, err = readRecord(c.Places.Receipt); err != nil {
+	if s.record, _, err = c.record(); err != nil {
 		return nil, err
 	}
 	manifest, err := json.Marshal(contract.Manifest{
@@ -245,6 +245,18 @@ func look(c Config, rel release.Release) (*survey, error) {
 
 func newTarget(path string, data []byte, mode fs.FileMode) target {
 	return target{file: receipt.File{Path: path, SHA256: sum(data)}, data: data, mode: mode}
+}
+
+// record is this home's install record; found is false when there is none.
+// A record written here names the installer's place, wherever the run stopped;
+// one that does not came with a home moved or copied from another path, and
+// what it names is not this home's.
+func (c Config) record() (r receipt.Receipt, found bool, err error) {
+	r, _, err = readRecord(c.Places.Receipt)
+	if err != nil || r.Owned()[c.Places.Installer] == nil {
+		return receipt.Receipt{}, false, err
+	}
+	return r, true, nil
 }
 
 func readRecord(path string) (receipt.Receipt, bool, error) {

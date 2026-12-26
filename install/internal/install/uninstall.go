@@ -53,15 +53,14 @@ func Uninstall(c Config) (UninstallResult, error) {
 
 // uninstall is what an uninstall does while it holds the lock.
 func (r *UninstallResult) uninstall(c Config) error {
-	rec, _, err := readRecord(c.Places.Receipt)
+	rec, found, err := c.record()
 	if err != nil {
 		return err
 	}
-	owned := rec.Owned()
-	if err := programsNamed(c.Places, owned); err != nil {
-		return err
-	}
-	if owned[c.Places.Root] == nil { // no record, or that of a home at another path, whose files are not this one's
+	if !found {
+		if err := noProgram(c.Places); err != nil {
+			return err
+		}
 		return run(clearing(c.Places.Receipt))
 	}
 	r.Outcome = Uninstalled
@@ -89,14 +88,10 @@ func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error {
 	return steps
 }
 
-// programsNamed fails when something is at the root's place or the
-// installer's and the record, whose files are owned, does not name it; the
-// root is told of first.
-func programsNamed(p layout.Places, owned map[string]map[string]bool) error {
+// noProgram fails when something is at the root's place or the
+// installer's, which no record names; the root is told of first.
+func noProgram(p layout.Places) error {
 	for _, path := range []string{p.Root, p.Installer} {
-		if owned[path] != nil {
-			continue
-		}
 		st, err := stateOf(path)
 		if err != nil {
 			return err
