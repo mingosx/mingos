@@ -64,6 +64,9 @@ type Release struct {
 
 // Take reads the programs out of the release directory dir and judges them.
 func Take(dir string, programs []layout.Program) (Release, error) {
+	if len(programs) < 2 {
+		return Release{}, nil
+	}
 	return takeBoth(dir, Want{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Root:      Program{Name: programs[0].Name, Package: programs[0].Package},
 		Installer: Program{Name: programs[1].Name, Package: programs[1].Package},

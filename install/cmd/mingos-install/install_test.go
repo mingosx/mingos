@@ -161,7 +161,7 @@ func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t 
 	}
 }
 
-// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「换一个字节、编错、退非 0 → 拒绝，家目录一个字节不变，连锁文件
+// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「换一个字节、退非 0 → 拒绝，家目录一个字节不变，连锁文件
 // 都没有」; intent 2026-12-26 怎么做「不带 `--from`、发布目录坏了的提示指向安装那一行」: an
 // install that has nothing sound to install from says how to get it, and
 // that is README's install line — nothing about a directory to build.
