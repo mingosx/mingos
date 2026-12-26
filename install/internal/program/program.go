@@ -114,7 +114,7 @@ var codeTable = []row{
 		"no record says what is the installer's to remove: if details.path is mingos or its installer, remove it by hand", ""},
 	{CodeSelfUninstall, "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"", UninstallLine},
-	{CodeIOFailed, "reading or writing the file system failed (details: path, error); an install stopped before its first rename is undone, one stopped after it is finished by running it again",
+	{CodeIOFailed, "reading or writing the file system failed (details: path, error); an install or uninstall that fails half way stops there and takes nothing back: the next run finishes it",
 		"fix what details.error says about details.path", sameCommand},
 	{CodeInternal, "a bug in the installer (exit 4)", CrashHint, ""},
 }

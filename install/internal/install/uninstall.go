@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -48,15 +49,10 @@ func Uninstall(c Config) (UninstallResult, error) {
 		return UninstallResult{}, program.Fail(program.CodeSelfUninstall, map[string]string{"path": c.Places.Installer},
 			"%s is running and cannot remove itself", c.Places.Installer)
 	}
-	l, err := acquire(c)
-	if err != nil {
-		return UninstallResult{}, err
-	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
-	err = r.uninstall(c)
-	if lockErr := r.removeLock(l, c.Places.Lock); err == nil {
-		err = lockErr
-	}
+	err := locked(c, func(l *lock.Lock) error {
+		return cmp.Or(r.uninstall(c), r.removeLock(l, c.Places.Lock)) // both are done, in this order; the first error counts
+	})
 	return r, err
 }
 
@@ -67,36 +63,33 @@ func (r *UninstallResult) uninstall(c Config) error {
 		return err
 	}
 	if !found {
+		if err := run(clearing(c.Places.Receipt)); err != nil {
+			return err
+		}
 		return noProgram(c.Places)
 	}
 	r.Outcome = Uninstalled
-	owned := rec.Owned()
-	for _, f := range ordered(rec.AllFiles()) {
-		if err := r.removeFile(f, owned); err != nil {
-			return err
-		}
-	}
-	if err := clearLeftovers(c.Places.Receipt); err != nil {
-		return err
-	}
-	if err := os.Remove(c.Places.Receipt); err != nil {
-		return program.IOFailed("removing", c.Places.Receipt, err)
-	}
-	r.Removed = append(r.Removed, c.Places.Receipt)
-	for _, d := range slices.Backward(union(rec.AllDirs(), nil)) {
-		if d == filepath.Dir(c.Places.Lock) {
-			continue // on Windows the lock lies among the data: removeLock's
-		}
-		if err := r.removeDir(d); err != nil {
-			return err
-		}
-	}
-	return nil
+	return run(r.steps(c, rec))
 }
 
 // steps are what an uninstall removes, in order, each changing at most one
 // thing on disk.
-func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error { return nil }
+func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error {
+	var steps []func() error
+	owned := rec.Owned()
+	for _, f := range ordered(rec.AllFiles()) {
+		steps = append(steps, clearing(f.Path)...)
+		steps = append(steps, func() error { return r.removeFile(f, owned[f.Path]) })
+	}
+	steps = append(steps, clearing(c.Places.Receipt)...)
+	steps = append(steps, func() error { return r.remove(c.Places.Receipt) })
+	for _, d := range slices.Backward(union(rec.AllDirs(), nil)) {
+		if d != filepath.Dir(c.Places.Lock) { // on Windows the lock lies among the data: removeLock's
+			steps = append(steps, func() error { return r.removeDir(d) })
+		}
+	}
+	return steps
+}
 
 // noProgram fails when something is at the root's place or the
 // installer's, which no record names; the root is told of first.
@@ -143,38 +136,40 @@ func ordered(files []receipt.File) []receipt.File {
 	return out
 }
 
-func (r *UninstallResult) removeFile(f receipt.File, owned map[string]map[string]bool) error {
-	if err := clearLeftovers(f.Path); err != nil {
-		return err
-	}
+// removeFile removes f while it holds one of the fingerprints owned.
+func (r *UninstallResult) removeFile(f receipt.File, owned map[string]bool) error {
 	st, err := stateOf(f.Path)
 	switch {
 	case err != nil:
 		return err
 	case st.kind == kindAbsent:
 		return nil
-	case st.kind != kindFile || !owned[f.Path][st.sum]:
+	case st.kind != kindFile || !owned[st.sum]:
 		r.Kept = append(r.Kept, Kept{Path: f.Path, Role: f.Role, Reason: "changed since it was installed"})
 		return nil
 	}
-	if err := os.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return program.IOFailed("removing", f.Path, err)
-	}
-	r.Removed = append(r.Removed, f.Path)
-	return nil
+	return r.remove(f.Path)
 }
 
+// removeDir removes the directory d while it holds nothing.
 func (r *UninstallResult) removeDir(d string) error {
-	fate, err := removeIfEmpty(d)
-	if err != nil {
-		return program.IOFailed("removing", d, err)
-	}
-	switch fate {
-	case dirRemoved:
-		r.Removed = append(r.Removed, d)
-	case dirLeft:
+	entries, err := os.ReadDir(d)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return program.IOFailed("reading", d, err)
+	case len(entries) > 0:
 		r.KeptDirs = append(r.KeptDirs, d)
-	case dirAbsent:
+		return nil
 	}
+	return r.remove(d)
+}
+
+func (r *UninstallResult) remove(path string) error {
+	if err := os.Remove(path); err != nil {
+		return program.IOFailed("removing", path, err)
+	}
+	r.Removed = append(r.Removed, path)
 	return nil
 }

@@ -18,25 +18,24 @@
 //     with the fingerprint it will hold, every directory to make;
 //  5. make the other directories and put every file that differs into a
 //     temporary file beside its target, flushed to disk;
-//  6. rename the temporary files into place one at a time — installer,
-//     manifest, root — and last write the record with the install done.
+//  6. put the temporary files in place one at a time — installer, manifest,
+//     root — and last write the record with the install done.
 //
-// A failure before the first rename undoes the run: temporary files gone,
-// the record as it was, the directories it made removed. Stopped after it,
-// the record still holds the install in flight, and the next run finishes
-// it: a path that holds a fingerprint of the record is its own.
+// What an install and an uninstall write is a list of steps, each changing
+// at most one thing on disk. A step that fails ends the run there, as a kill
+// would: nothing is taken back, and the next run finishes it. The record
+// holds the install in flight until the last step, and a path that holds a
+// fingerprint of the record is the installer's own.
 //
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.
 //
-// Known gaps, by ruling: a first install killed after making the record's
-// directory and before the record lands leaves directories the record
-// never names — empty, or holding the record's temporary file when it was
-// killed between writing and renaming it. An uninstall run then finds no
-// record, says it is done and leaves both; an install run clears the
-// temporary file and installs. An uninstall killed after removing the
-// record and before the directories leaves them empty; a rerun says it is
-// done.
+// Known gaps, by ruling: a first install stopped after making the record's
+// directory and before the record lands leaves directories no record names.
+// An uninstall then clears the record's temporary file, if there, says it is
+// done and leaves the directories, empty. An uninstall stopped after
+// removing the record and before the directories leaves them empty too; a
+// rerun says it is done.
 package install
 
 import (
@@ -141,22 +140,25 @@ func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
 	if !exists(c.Places.Lock) {
 		lockWrites = append(lockWrites, c.Places.Lock)
 	}
-	if !dryRun {
-		l, err := acquire(c)
+	var r Result
+	work := func(*lock.Lock) error {
+		s, err := look(c, rel)
 		if err != nil {
-			return Result{}, err
+			return err
 		}
-		defer l.Release()
+		r = s.result(c, dryRun, lockWrites)
+		if dryRun || r.Outcome == AlreadyInstalled {
+			return nil
+		}
+		return run(s.steps(c))
 	}
-	s, err := look(c, rel)
+	if dryRun {
+		err = work(nil)
+	} else {
+		err = locked(c, work)
+	}
 	if err != nil {
 		return Result{}, err
-	}
-	r := s.result(c, dryRun, lockWrites)
-	if r.Outcome == Installed && !dryRun {
-		if err := s.apply(c); err != nil {
-			return Result{}, err
-		}
 	}
 	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Root)
 	if !r.OnPath {
@@ -165,22 +167,23 @@ func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
 	return r, nil
 }
 
-func acquire(c Config) (*lock.Lock, error) {
+// locked takes the lock, has work done and lets go of the lock.
+func locked(c Config, work func(*lock.Lock) error) error {
 	l, err := lock.Acquire(c.Places.Lock, LockWait, c.Clock)
 	switch {
 	case errors.Is(err, lock.ErrBusy):
-		return nil, program.Fail(program.CodeBusy, map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
+		return program.Fail(program.CodeBusy, map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
 			"another install or uninstall held %s for %s", c.Places.Lock, LockWait)
 	case err != nil:
-		return nil, program.IOFailed("locking", c.Places.Lock, err)
+		return program.IOFailed("locking", c.Places.Lock, err)
 	}
-	return l, nil
+	defer l.Release()
+	return work(l)
 }
 
 // survey is what an install found, before it writes anything.
 type survey struct {
 	record  receipt.Receipt
-	found   bool // a record is there
 	rel     release.Release
 	targets []target // in commit order: installer, manifest, root
 	dirs    []string // directories to make, each before those below it
@@ -201,7 +204,7 @@ func (t target) differs() bool { return t.now.sum != t.file.SHA256 }
 func look(c Config, rel release.Release) (*survey, error) {
 	s := &survey{rel: rel}
 	var err error
-	if s.record, s.found, err = readRecord(c.Places.Receipt); err != nil {
+	if s.record, _, err = readRecord(c.Places.Receipt); err != nil {
 		return nil, err
 	}
 	manifest, err := json.Marshal(contract.Manifest{

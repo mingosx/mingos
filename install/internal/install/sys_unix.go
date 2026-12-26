@@ -4,7 +4,6 @@ package install
 
 import (
 	"io/fs"
-	"os"
 	"strings"
 )
 
@@ -20,10 +19,10 @@ const removesRunning = true
 // any execute bit set.
 func runnable(info fs.FileInfo) bool { return info.Mode().Perm()&0o111 != 0 }
 
-// replace renames tmp onto target: one rename, so target is the old file
-// or the new one at every moment. A running program's file can be renamed
-// over; the process keeps the old one.
-func replace(tmp, target string) error { return os.Rename(tmp, target) }
+// replacing puts the temporary file of the program at target in its place:
+// one rename, so target is the old file or the new one at every moment. A
+// running program's file can be renamed over; the process keeps the old one.
+func replacing(target string) []func() error { return []func() error{renaming(target)} }
 
 // Quote spells p for a POSIX shell: as it is when it holds only
 // characters the shell reads as themselves, else in single quotes.

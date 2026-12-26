@@ -5,57 +5,56 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/receipt"
 )
 
-// apply is steps 4 to 6 of an install (see the package documentation).
-func (s *survey) apply(c Config) (err error) {
-	w := &writes{s: s, receiptPath: c.Places.Receipt}
-	defer func() {
-		if err != nil {
-			err = w.undo(err)
-		}
-	}()
-	for _, p := range append(paths(s.targets), c.Places.Receipt) {
-		if err := clearLeftovers(p); err != nil {
-			return err
-		}
+// steps are what an install writes, in order (4 to 6 of the package
+// documentation), each changing at most one thing on disk — a file written,
+// renamed or removed, a directory made — so that stopped after any of them,
+// the next run finishes it.
+func (s *survey) steps(c Config) []func() error {
+	var steps []func() error
+	add := func(more ...func() error) { steps = append(steps, more...) }
+	record := func(r receipt.Receipt) {
+		add(writing(c.Places.Receipt, receipt.Encode(r), 0o644), renaming(c.Places.Receipt))
 	}
-	recordDir := filepath.Dir(c.Places.Receipt)
-	if err := w.mkdirs(func(d string) bool { return d == recordDir || isBelow(d, recordDir) }); err != nil {
-		return err
-	}
-	if err := w.record(s.inFlight()); err != nil {
-		return err
-	}
-	if err := w.mkdirs(func(string) bool { return true }); err != nil {
-		return err
-	}
+	var changed []target
 	for _, t := range s.targets {
+		add(clearing(t.file.Path)...)
 		if t.differs() {
-			if err := w.temp(t); err != nil {
-				return err
-			}
+			changed = append(changed, t)
 		}
 	}
-	for _, t := range s.targets {
-		if t.differs() {
-			if err := w.commit(t); err != nil {
-				return err
-			}
+	add(clearing(c.Places.Receipt)...)
+	var others []string // the directories that can wait until the record names them
+	for _, d := range s.dirs {
+		if strings.HasPrefix(c.Places.Receipt, d+string(filepath.Separator)) {
+			add(making(d))
+		} else {
+			others = append(others, d)
 		}
 	}
-	return w.record(s.final)
+	record(s.inFlight())
+	for _, d := range others {
+		add(making(d))
+	}
+	for _, t := range changed {
+		add(writing(t.file.Path, t.data, t.mode))
+	}
+	for _, t := range changed {
+		if t.file.Role == receipt.RoleManifest {
+			add(renaming(t.file.Path))
+		} else {
+			add(replacing(t.file.Path)...)
+		}
+	}
+	record(s.final)
+	return steps
 }
-
-// steps are what an install writes, in order, each changing at most one
-// thing on disk — a file written, renamed or removed, a directory made — so
-// that stopped after any of them, the next run finishes it.
-func (s *survey) steps(c Config) []func() error { return nil }
 
 // inFlight is the record written before any file: what is installed now —
 // every file at its path that is the installer's, whichever install put it
@@ -74,96 +73,53 @@ func (s *survey) inFlight() receipt.Receipt {
 	return r
 }
 
-// writes is what one apply has written so far, so that a failure before
-// the first rename takes back exactly that.
-type writes struct {
-	s           *survey
-	receiptPath string
-	made        []string // directories made, in order
-	temps       []string // temporary files written and not renamed
-	recorded    bool     // the record was written
-	committed   int      // files renamed into place
-}
-
-func (w *writes) mkdirs(which func(string) bool) error {
-	for _, d := range w.s.dirs {
-		if slices.Contains(w.made, d) || !which(d) {
-			continue
+// run takes the steps in order and stops at the first that fails. It takes
+// nothing back: the record on disk says what the next run has to finish.
+func run(steps []func() error) error {
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
 		}
-		if err := os.Mkdir(d, 0o755); err != nil {
-			return program.IOFailed("making the directory", d, err)
-		}
-		w.made = append(w.made, d)
 	}
 	return nil
 }
 
-func (w *writes) record(r receipt.Receipt) error {
-	w.recorded = true
-	return writeRecord(w.receiptPath, r)
-}
-
-func (w *writes) temp(t target) error {
-	tmp := layout.TempName(t.file.Path)
-	if err := writeNew(tmp, t.data, t.mode); err != nil {
-		return program.IOFailed("writing", tmp, err)
-	}
-	w.temps = append(w.temps, tmp)
-	return nil
-}
-
-func (w *writes) commit(t target) error {
-	tmp := layout.TempName(t.file.Path)
-	if err := replace(tmp, t.file.Path); err != nil {
-		return program.IOFailed("renaming into place", t.file.Path, err)
-	}
-	w.temps = slices.DeleteFunc(w.temps, func(p string) bool { return p == tmp })
-	w.committed++
-	return nil
-}
-
-// undo takes back what was written after failure cause: the temporary
-// files always; before the first rename also the record — back to what it
-// was, or gone when there was none — and the directories made, while
-// empty. After a rename the record keeps the install in flight for the
-// next run to finish. A failure of the undo itself is told with cause.
-func (w *writes) undo(cause error) error {
-	var errs []error
-	for _, tmp := range w.temps {
-		if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-		}
-	}
-	if w.committed == 0 {
-		errs = append(errs, w.restoreRecord())
-		for _, d := range slices.Backward(w.made) {
-			if _, err := removeIfEmpty(d); err != nil {
-				errs = append(errs, err)
+// clearing removes the fixed-name files an earlier run may have left beside
+// target — exactly those names, never a match by prefix — one a step.
+func clearing(target string) []func() error {
+	var steps []func() error
+	for _, p := range layout.Leftovers(target) {
+		steps = append(steps, func() error {
+			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return program.IOFailed("removing", p, err)
 			}
+			return nil
+		})
+	}
+	return steps
+}
+
+func making(dir string) func() error {
+	return func() error {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return program.IOFailed("making the directory", dir, err)
 		}
-	}
-	var e *program.Error
-	if err := errors.Join(errs...); err != nil && errors.As(cause, &e) {
-		e.Message += "; undoing the install failed too: " + err.Error()
-	}
-	return cause
-}
-
-func (w *writes) restoreRecord() error {
-	switch {
-	case !w.recorded:
 		return nil
-	case w.s.found:
-		return writeRecord(w.receiptPath, w.s.record)
 	}
-	if err := os.Remove(w.receiptPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
 }
 
-// writeNew creates path, which must not be there, with data, flushed to
-// disk; on failure path is gone again.
+// writing puts data into target's temporary file, which must not be there,
+// flushed to disk.
+func writing(target string, data []byte, mode fs.FileMode) func() error {
+	return func() error {
+		tmp := layout.TempName(target)
+		if err := writeNew(tmp, data, mode); err != nil {
+			return program.IOFailed("writing", tmp, err)
+		}
+		return nil
+	}
+}
+
 func writeNew(path string, data []byte, mode fs.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
@@ -173,64 +129,15 @@ func writeNew(path string, data []byte, mode fs.FileMode) error {
 	if err == nil {
 		err = f.Sync()
 	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(path) // the file this call made; its content is unknown
-	}
-	return err
+	return errors.Join(err, f.Close())
 }
 
-// writeRecord replaces the record: its temporary file, flushed, renamed.
-func writeRecord(path string, r receipt.Receipt) error {
-	tmp := layout.TempName(path)
-	if err := writeNew(tmp, receipt.Encode(r), 0o644); err != nil {
-		return program.IOFailed("writing", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp) // not renamed: still this call's
-		return program.IOFailed("renaming into place", path, err)
-	}
-	return nil
-}
-
-// clearLeftovers removes the fixed-name files an earlier run may have left
-// beside target — exactly those names, never a match by prefix.
-func clearLeftovers(target string) error {
-	for _, p := range layout.Leftovers(target) {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return program.IOFailed("removing", p, err)
+// renaming puts target's temporary file in its place, at once.
+func renaming(target string) func() error {
+	return func() error {
+		if err := os.Rename(layout.TempName(target), target); err != nil {
+			return program.IOFailed("renaming into place", target, err)
 		}
+		return nil
 	}
-	return nil
-}
-
-// dirFate is what removeIfEmpty did with a directory.
-type dirFate int
-
-const (
-	dirAbsent  dirFate = iota // not there
-	dirRemoved                // empty, removed
-	dirLeft                   // something is in it: left
-)
-
-// removeIfEmpty removes the directory d when it holds nothing.
-func removeIfEmpty(d string) (dirFate, error) {
-	entries, err := os.ReadDir(d)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return dirAbsent, nil
-	case err != nil:
-		return dirAbsent, err
-	case len(entries) > 0:
-		return dirLeft, nil
-	}
-	return dirRemoved, os.Remove(d)
-}
-
-// isBelow reports whether p lies below dir.
-func isBelow(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
