@@ -19,9 +19,8 @@ import (
 // carries a hint; the shell start-up files keep bytes, identity and time.
 // An empty entry and ".", with the installer run from the programs
 // directory, are not the programs directory (开发标准「2.5」).
-//
-//mingos:tier 2
 func TestOnPathIsJudgedByTheDirectoryItselfAndShellFilesAreLeftAlone(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	rows := []struct {
 		name   string
@@ -91,9 +90,8 @@ func TestOnPathIsJudgedByTheDirectoryItselfAndShellFilesAreLeftAlone(t *testing.
 // same directory after the programs directory shadows nothing; nor does
 // it as the working directory behind a "." or an empty PATH entry
 // (开发标准「2.5」).
-//
-//mingos:tier 2
 func TestAMingosEarlierOnPathIsReported(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	type row struct {
 		name, path string

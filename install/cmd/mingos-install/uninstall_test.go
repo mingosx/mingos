@@ -25,9 +25,8 @@ import (
 // the real machine's shape (agy in .local/bin, another program in
 // .local/share, no mingos directory); and that one with another
 // component's manifest already in the components directory.
-//
-//mingos:tier 2
 func TestUninstallRemovesOnlyWhatItInstalled(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	for _, shape := range []string{"bare home", "the real machine's shape", "another component there first"} {
 		t.Run(shape, func(t *testing.T) {
@@ -54,9 +53,8 @@ func TestUninstallRemovesOnlyWhatItInstalled(t *testing.T) {
 // install; the release's installer uninstalls (the changed root may not
 // run); the root is still there byte for byte as changed and its path is
 // listed under kept; the installer, the manifest and the record are gone.
-//
-//mingos:tier 2
 func TestUninstallLeavesAndReportsAnInstalledFileThatWasChanged(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
@@ -91,9 +89,8 @@ func TestUninstallLeavesAndReportsAnInstalledFileThatWasChanged(t *testing.T) {
 // ways this catches: removing a recorded directory with all it holds;
 // removing it without looking whether it is empty; taking the components
 // directory for its own whole.
-//
-//mingos:tier 2
 func TestUninstallKeepsADirectoryItCreatedWhenSomethingElseIsInIt(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
@@ -125,9 +122,8 @@ func TestUninstallKeepsADirectoryItCreatedWhenSomethingElseIsInIt(t *testing.T) 
 // already removed in that order, the record still there. Oracle: the
 // release's installer — the manifest gone, `mingos uninstall` no longer
 // reaches it — brings the home back to before the install.
-//
-//mingos:tier 2
 func TestEveryPresetUninstallPrefixConvergesWithTheReleaseInstaller(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	order := []receipt.Role{receipt.RoleManifest, receipt.RoleRoot, receipt.RoleInstaller}
 	for n := 1; n <= len(order); n++ {
@@ -167,9 +163,8 @@ func TestEveryPresetUninstallPrefixConvergesWithTheReleaseInstaller(t *testing.T
 // 时再卸一次，也不留锁文件」. Oracle: on a home the installer never touched, and
 // again right after an uninstall, the outcome is already_uninstalled, exit
 // 0, and the home is as it was, no lock in it.
-//
-//mingos:tier 2
 func TestUninstallWithNothingInstalledIsAlreadyDoneAndLeavesNoLock(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
@@ -190,9 +185,8 @@ func TestUninstallWithNothingInstalledIsAlreadyDoneAndLeavesNoLock(t *testing.T)
 // record it reads; an install seen waiting on the lock; the uninstall let
 // through takes everything away, lock included, and the install still ends
 // installed, whole.
-//
-//mingos:tier 2
 func TestAnInstallWaitingOutAnUninstallStillInstalls(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	w := newWorld(t)
 	src, next := copyRelease(t, a), copyRelease(t, b)

@@ -323,7 +323,7 @@ func copyDir(t *testing.T, from, to string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(to, e.Name()), data, info.Mode().Perm()); err != nil {
+		if err := writeFile(filepath.Join(to, e.Name()), data, info.Mode().Perm()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -420,8 +420,7 @@ func (w *world) bystander() string {
 
 // otherComponent puts another component's manifest into the components
 // directory, so that the installer's data directory is there before it, and
-// other files into the cache, beside the lock (the test tool's records
-// lie there) and above it.
+// other files into the cache, beside the lock and above it.
 func (w *world) otherComponent() {
 	w.t.Helper()
 	w.writeFile(filepath.Join(w.components(), "other.json"),
@@ -435,7 +434,7 @@ func (w *world) writeFile(p, content string, mode fs.FileMode) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		w.t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(content), mode); err != nil {
+	if err := writeFile(p, []byte(content), mode); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -445,7 +444,7 @@ func (w *world) writeBytes(p string, data []byte, mode fs.FileMode) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		w.t.Fatal(err)
 	}
-	if err := os.WriteFile(p, data, mode); err != nil {
+	if err := writeFile(p, data, mode); err != nil {
 		w.t.Fatal(err)
 	}
 }

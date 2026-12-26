@@ -1,16 +1,21 @@
 package mingos
 
-// Repository-level checks: the public-repo discipline, the documents the
-// intent asks for alongside the entry, and the "compile only" promise for
-// Windows and Linux.
+// The repository's own checks (intent 2026-12-26「拆两台自造工具」怎么做「仓库根的测试留四条」):
+// nothing private in a tracked file; the merge queue's machines and the gate
+// that waits for them; the same install and uninstall lines in every text
+// that gives them; every test package goes through shared/testseal. Each
+// judge is one function, run first on samples it must report, then on the
+// real files.
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -18,7 +23,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -37,527 +41,488 @@ func repoRoot(t *testing.T) string {
 	return filepath.Dir(file)
 }
 
-func toolPath(name string, fallbacks ...string) string {
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	for _, f := range fallbacks {
-		if _, err := os.Stat(f); err == nil {
-			return f
-		}
-	}
-	return name
-}
-
-func goTool() string {
-	return toolPath("go", filepath.Join(runtime.GOROOT(), "bin", "go"))
-}
-
-// The words this public repository must not hold — what points to him, the
-// other studio's name, the old series — live in a private list outside the
-// repository ([裁] 2026-12-15 06:16); the entry hands its path to the test
-// through wordsFileVar. This file holds only the scanning, and made-up words
-// for its controls. The list's format is read in one place, shared/words
-// (intent 2026-12-18 ②「私有词表两处解析收成一处」), which the release tool reads it
-// with too; its tests are there.
-const wordsFileVar = "MINGOS_FORBIDDEN_WORDS_FILE"
-
-// scanTracked judges one tracked file: its path and its content, both
-// public in the repository (review r2 L3). It returns the indexes (in
-// words) of the words found.
-func scanTracked(words []wordlist.Word, path string, content []byte) []int {
-	hits := scanForForbidden(words, path, content)
-	for _, h := range scanForForbidden(words, path, []byte(path)) {
-		if !slices.Contains(hits, h) {
-			hits = append(hits, h)
-		}
-	}
-	slices.Sort(hits)
-	return hits
-}
-
-// scanForForbidden is the single judging function used both for the real
-// tracked files and for the controls below.
-func scanForForbidden(words []wordlist.Word, path string, content []byte) []int {
-	lower := bytes.ToLower(content)
-	inDocs := strings.HasPrefix(filepath.ToSlash(path), "docs/")
-	var hits []int
-	for i, f := range words {
-		if f.DocsExempt && inDocs {
-			continue
-		}
-		if bytes.Contains(lower, []byte(f.Text)) {
-			hits = append(hits, i)
-		}
-	}
-	return hits
-}
-
-// reportName is how a report names tracked file number n (from 0) of git
-// ls-files: by its path, unless the path holds any word of the list — then
-// by its number only, in every report about that file (review r15 中2, r16
-// 中1).
-func reportName(words []wordlist.Word, n int, path string) string {
-	if len(scanForForbidden(words, path, []byte(path))) > 0 {
-		return fmt.Sprintf("number %d of git ls-files (path withheld)", n+1)
-	}
-	return path
-}
-
-// scanSampleWords are the made-up words of the scan's controls, written out
-// as the list "zorblax\nquuxfrob !docs\n" reads (shared/words checks that
-// reading), so the controls stand on the scan alone.
-var scanSampleWords = []wordlist.Word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}}
-
-// Oracle for reportName (review r16 中1): with made-up words, a path holding
-// one where it counts is never shown; a clean path is, and so is a docs/
-// path holding only a !docs word (that is allowed there, as public as ever).
-func TestAReportNeverShowsAPathHoldingAWord(t *testing.T) {
-	words := scanSampleWords
-	for _, path := range []string{"root/zorblax/x.go", "root/quuxfrob.go", "docs/zorblax.md", "ROOT/ZORBLAX.go"} {
-		if got := reportName(words, 4, path); strings.Contains(strings.ToLower(got), "zorblax") || strings.Contains(strings.ToLower(got), "quuxfrob") || !strings.Contains(got, "5") {
-			t.Errorf("reportName(%s) = %q; want the file's number (5) and no path", path, got)
-		}
-	}
-	for _, path := range []string{"root/clean.go", "docs/quuxfrob.md"} {
-		if got := reportName(words, 0, path); got != path {
-			t.Errorf("reportName(%s) = %q; want the path", path, got)
-		}
-	}
-}
-
-// The scan's rules, on made-up words (one checked everywhere, one marked
-// !docs): intent「字样门同时认旧系列、能指到他本人的字样与另一家工作室的名字」with [裁] 01:30
-// ③ (the !docs words are not checked under the top-level docs/, the others
-// are) and the earlier reviews (case ignored; the path counts as much as
-// the content; only the top-level docs/ is history). Oracle: the indexes
-// each sample must hit, written out by hand.
-func TestForbiddenWordScanRules(t *testing.T) {
-	words := scanSampleWords
-	sample := []byte("x ZORBLAX@example.invalid and QuuxFrob there")
-	rows := []struct {
-		name    string
-		path    string
-		content []byte
-		want    []int
-	}{
-		{"outside docs/ both words are found, case ignored", "root/cmd/mingos/main.go", sample, []int{0, 1}},
-		{"under docs/ only the word checked everywhere", "docs/intents/x.md", sample, []int{0}},
-		{"a directory called docs deeper down is not history", "root/docs/x.md", sample, []int{0, 1}},
-		{"a word in the path alone is found", "root/x-zorblax.go", []byte("clean"), []int{0}},
-		{"a !docs word in a path outside docs/ is found", "root/quuxfrob/x.go", []byte("clean"), []int{1}},
-		{"a clean file", "root/cmd/mingos/main.go", []byte("nothing to see"), nil},
-	}
-	for _, r := range rows {
-		t.Run(r.name, func(t *testing.T) {
-			if got := scanTracked(words, r.path, r.content); !slices.Equal(got, r.want) {
-				t.Errorf("scanTracked(%s) = %v; want %v", r.path, got, r.want)
-			}
-		})
-	}
-}
-
-// Intent:「代码、文档、报错、测试样本里不出现能指到他本人的字样」——「仓里任何受版本控制的
-// 文件（意图页也算）都不含能指到他本人的字样与另一家工作室的名字」; this intent:「字样门同时认
-// 旧系列、能指到他本人的字样与另一家工作室的名字」(第一批门「不认识旧系列」); [裁] 2026-12-15
-// 06:16: the real words come from the private list whose path the entry
-// hands over in MINGOS_FORBIDDEN_WORDS_FILE. The test is behind a switch
-// (declared below): without the variable the entry does not select it and
-// lists it. Given but unusable (see shared/words.Load), the repository cannot be
-// judged and the test skips — the entry records it as not processed.
-// Oracle: git's own list of tracked files (working-tree content), judged by
-// the rules checked above. A hit names the word's line in the list, never
-// the word; a hit in a path withholds the path too.
-//
-//mingos:tier 2
-//mingos:switch MINGOS_FORBIDDEN_WORDS_FILE
-func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
-	path := os.Getenv(wordsFileVar)
-	if path == "" {
-		t.Skip(wordsFileVar + " is not set: the private word list is not here, so the repository cannot be judged")
-	}
-	words, err := wordlist.Load(path)
-	if err != nil {
-		t.Skip("the word list named by " + wordsFileVar + " cannot be used: " + err.Error())
-	}
-
-	root := repoRoot(t)
-	cmd := exec.Command(toolPath("git", "/usr/bin/git"), "-C", root, "ls-files", "-z")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "HOME=" + t.TempDir()}
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "HOME="+t.TempDir())
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("git ls-files: %v", err)
+		t.Fatalf("git %s: %v\n%s", args[0], err, stderr.Bytes())
 	}
-	files := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
-	if len(files) < 2 {
-		t.Fatalf("git ls-files listed %d file(s); expected the whole repository", len(files))
+	return string(out)
+}
+
+// homePath is an absolute path into someone's home directory: /Users/<name>
+// or /home/<name> (not the bare "/Users/" a text may mention), or a
+// drive's \Users\<name>.
+var homePath = regexp.MustCompile(`(^|[^A-Za-z0-9._-])/(Users|home)/[A-Za-z0-9._-]+|[A-Za-z]:(\\\\|\\)Users(\\\\|\\)[A-Za-z0-9._-]+`)
+
+// mark is one private thing in a text: the line it stands on, and what it is.
+type mark struct {
+	line int
+	what string
+}
+
+// marks judges one text of the tracked file at path — its content, or that
+// path itself, both public and judged alike: the words of the list, letter
+// case ignored (a " !docs" word is allowed below the top-level docs/), and a
+// path into a home directory, allowed in a Go test.
+func marks(path string, text []byte, words []wordlist.Word) (found []mark) {
+	add := func(before []byte, what string) {
+		found = append(found, mark{1 + bytes.Count(before, []byte("\n")), what})
 	}
-	t.Logf("scanned %d tracked files for %d words", len(files), len(words))
-	for n, f := range files {
-		name := reportName(words, n, f)
-		data, err := os.ReadFile(filepath.Join(root, f))
-		if err != nil {
-			// The error's own text repeats the path: only its kind is told.
-			var pe *fs.PathError
-			if errors.As(err, &pe) {
-				err = pe.Err
-			}
-			t.Errorf("read tracked file %s: %v", name, err)
+	lower := bytes.ToLower(text)
+	for _, w := range words {
+		if w.DocsExempt && strings.HasPrefix(path, "docs/") {
 			continue
 		}
-		for _, h := range scanTracked(words, f, data) {
-			t.Errorf("tracked file %s holds, in its path or content, the word on line %d of the list", name, words[h].Line)
+		if at := bytes.Index(lower, []byte(w.Text)); at >= 0 {
+			add(lower[:at], fmt.Sprintf("the word on line %d of the list", w.Line))
 		}
+	}
+	if at := homePath.FindIndex(text); at != nil && !strings.HasSuffix(path, "_test.go") {
+		add(text[:at[1]], "a path into a home directory")
+	}
+	return found
+}
+
+// private lists what the tracked files paths hold that must not be public.
+// A report says where, never what: no word, and never the path of a file
+// whose path holds something, whatever else is wrong with that file.
+func private(paths []string, read func(path string) ([]byte, error), words []wordlist.Word) (found []string) {
+	for n, path := range paths {
+		name := path
+		inPath := marks(path, []byte(path), words)
+		if len(inPath) > 0 {
+			name = fmt.Sprintf("file %d of git ls-files", n+1)
+		}
+		for _, m := range inPath {
+			found = append(found, name+": its path holds "+m.what)
+		}
+		content, err := read(path)
+		if err != nil { // its text repeats the path
+			found = append(found, name+": cannot be read (deleted, and that not committed?)")
+		}
+		for _, m := range marks(path, content, words) {
+			found = append(found, fmt.Sprintf("%s: line %d holds %s", name, m.line, m.what))
+		}
+	}
+	return found
+}
+
+// tracked lists the files git tracks in the repository at root, committed
+// or only added, and reads one of them as it is in the working tree: of a
+// symbolic link, the target it names, which is what git keeps of it.
+func tracked(t *testing.T, root string) (paths []string, read func(path string) ([]byte, error)) {
+	t.Helper()
+	paths = strings.Split(strings.TrimSuffix(git(t, root, "ls-files", "-z"), "\x00"), "\x00")
+	return paths, func(path string) ([]byte, error) {
+		p := filepath.Join(root, filepath.FromSlash(path))
+		if target, err := os.Readlink(p); err == nil {
+			return []byte(target), nil
+		}
+		return os.ReadFile(p)
 	}
 }
 
-// rwMarker is the list's marker, built at run time so that this file's own
-// detector does not spell it.
-var rwMarker = strings.Join([]string{"!", "docs"}, "")
-
-// rwFoldString is the value of a string expression made of literals only —
-// a literal, or literals joined by + (" !"+"docs" spells the marker as well
-// as " !docs" does); ok is false for anything else.
-func rwFoldString(e ast.Expr) (string, bool) {
-	switch x := e.(type) {
-	case *ast.BasicLit:
-		if x.Kind != token.STRING {
-			return "", false
+// Intent 测什么「『私有字样进不了公开仓』：常驻，受管文件的内容或路径里有词、`*_test.go` 之外有这种路径 → 红，
+// 报在哪、不报词」; 「没给词表 → 退非 0」 stands on this test being skipped
+// without the list (.github/test.sh is red on a skip); 怎么做「编完把文件放进签出目录、
+// `git add`，点名跑扫词那条测试」 stands on a file added and not committed
+// being read, programs included.
+// Oracle: one table of texts written by hand with made-up words, each put
+// once into a file's content and once into a file's path, with one answer
+// for both; then a file with something wrong in every place, whose path no
+// report may give; then what is read, in a scratch repository. Then the
+// real files. The real words come from the private list named by
+// MINGOS_FORBIDDEN_WORDS_FILE, outside this public repository; without it
+// the home directories are judged all the same.
+func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
+	made := []wordlist.Word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}, {Text: "造词", Line: 3}}
+	const (
+		zorblax  = "the word on line 1 of the list"
+		quuxfrob = "the word on line 2 of the list"
+		chinese  = "the word on line 3 of the list"
+		home     = "a path into a home directory"
+	)
+	for _, r := range []struct {
+		dir, ext, text string
+		what           string // "" for nothing
+		line           int
+		contentOnly    bool // the text cannot stand in one name of a path
+	}{
+		{"", ".md", "nothing to see", "", 0, false},
+		{"", ".md", "zorblax", zorblax, 1, false},
+		{"", ".go", "x ZORBLAX@example.invalid", zorblax, 1, false},
+		{"", ".go", "package x\n\n// Zorblax", zorblax, 3, true},
+		{"", "_test.go", "zorblax", zorblax, 1, false},
+		{"", ".md", "QuuxFrob", quuxfrob, 1, false},
+		{"docs/", ".md", "QuuxFrob", "", 0, false},
+		{"docs/", ".md", "Zorblax", zorblax, 1, false},
+		{"docs/", ".md", "quuxfrob, then 造词", chinese, 1, false},
+		{"f/docs/", ".md", "quuxfrob", quuxfrob, 1, false},
+		{"", ".md", "写着造词的", chinese, 1, false},
+		{"", "", "\x7fELF\x00\xe4\xff造词\x00\xe9", chinese, 1, true},
+		{"", ".md", "`/Users/` and `/home/` name nobody, nor does $HOME/.local/bin", "", 0, true},
+		{"", ".md", "/home/someone", home, 1, true},
+		{"", ".md", "clean\n/home/someone/x", home, 2, true},
+		{"", ".md", "clean\nroot: /Users/someone/.local/bin", home, 2, true},
+		{"docs/", ".md", "in /Users/someone", home, 1, true},
+		{"", ".go", "in /Users/someone", home, 1, true},
+		{"", ".txt", `C:\Users\someone\AppData`, home, 1, false},
+		{"", ".json", `"C:\\Users\\someone\\AppData"`, home, 1, false},
+		{"", "_test.go", "in /Users/someone/.local/bin", "", 0, true},
+		{"", "_test.go", `C:\Users\someone\AppData`, "", 0, false},
+	} {
+		if r.contentOnly != strings.ContainsAny(r.text, "/\n\x00") {
+			t.Fatalf("%q: a text without a slash, a newline or a zero byte is put into a path too, and no other is", r.text)
 		}
-		v, err := strconv.Unquote(x.Value)
-		return v, err == nil
-	case *ast.ParenExpr:
-		return rwFoldString(x.X)
-	case *ast.BinaryExpr:
-		if x.Op != token.ADD {
-			return "", false
-		}
-		l, ok := rwFoldString(x.X)
-		if !ok {
-			return "", false
-		}
-		r, ok := rwFoldString(x.Y)
-		return l + r, ok
-	}
-	return "", false
-}
-
-// rwDocsMarkerLiterals lists the string expressions of the Go source src
-// that are the list's marker, " !docs" (or "!docs"), alone — what a parse of
-// the list's format must spell to cut it off a word — written as one
-// literal or as literals joined by +. Text describing the format (a help
-// sentence naming the marker), a sample list holding it after a word, and
-// comments do not count. Marker text built at run time from pieces
-// (strings.Join, a byte slice) is out of its reach.
-func rwDocsMarkerLiterals(name string, src []byte) ([]string, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, err
-	}
-	var found []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		e, ok := n.(ast.Expr)
-		if !ok {
-			return true
-		}
-		switch e.(type) {
-		case *ast.BasicLit, *ast.BinaryExpr:
-		default:
-			return true
-		}
-		if v, ok := rwFoldString(e); ok {
-			if strings.TrimSpace(v) == rwMarker {
-				found = append(found, strconv.Quote(v))
+		check := func(where, path, content, want string) {
+			t.Helper()
+			got := private([]string{"clean.md", path}, func(p string) ([]byte, error) {
+				return []byte(map[string]string{path: content}[p]), nil
+			}, made)
+			if r.what == "" && len(got) != 0 || r.what != "" && !slices.Equal(got, []string{want + r.what}) {
+				t.Errorf("%q in the %s of a file %s…%s: reported %q; want %q", r.text, where, r.dir, r.ext, got, r.what)
 			}
-			return false // the parts of a folded string are not counted again
 		}
-		return true
-	})
-	return found, nil
+		check("content", r.dir+"x"+r.ext, r.text, fmt.Sprintf("%sx%s: line %d holds ", r.dir, r.ext, r.line))
+		if !r.contentOnly {
+			check("path", r.dir+r.text+"/x"+r.ext, "clean", "file 2 of git ls-files: its path holds ")
+		}
+	}
+
+	scratch := t.TempDir()
+	git(t, scratch, "init", "-q")
+	write := func(path, content string) {
+		p := filepath.Join(scratch, filepath.FromSlash(path))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(content), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a file added.md", "a zorblax")
+	write("clean.md", "clean")
+	write("d-ZORBLAX/gone.md", "clean")
+	write("d-ZORBLAX/x.md", "a zorblax\nin /Users/someone\n")
+	// A link to a file that is there and clean, under a name that is not:
+	// git keeps the name, not the file.
+	if runtime.GOOS != "windows" { // making a link takes a right of its own there
+		if err := os.Symlink("untracked-zorblax.md", filepath.Join(scratch, "e-link")); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		write("e-link", "untracked-zorblax.md")
+	}
+	git(t, scratch, "add", ".")
+	write("untracked.md", "a zorblax")
+	write("untracked-zorblax.md", "clean")
+	if err := os.Remove(filepath.Join(scratch, "d-ZORBLAX", "gone.md")); err != nil {
+		t.Fatal(err)
+	}
+	paths, read := tracked(t, scratch)
+	if got, want := private(paths, read, made), []string{
+		"a file added.md: line 1 holds " + zorblax,
+		"file 3 of git ls-files: its path holds " + zorblax,
+		"file 3 of git ls-files: cannot be read (deleted, and that not committed?)",
+		"file 4 of git ls-files: its path holds " + zorblax,
+		"file 4 of git ls-files: line 1 holds " + zorblax,
+		"file 4 of git ls-files: line 2 holds " + home,
+		"e-link: line 1 holds " + zorblax,
+	}; !slices.Equal(got, want) {
+		t.Errorf("the scratch repository gives\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+
+	var words []wordlist.Word
+	list := os.Getenv(testseal.WordsVar)
+	if list != "" {
+		var err error
+		if words, err = wordlist.Load(list); err != nil {
+			t.Fatalf("the word list %s names cannot be used: %v", testseal.WordsVar, err)
+		}
+	}
+	paths, read = tracked(t, repoRoot(t))
+	for _, f := range private(paths, read, words) {
+		t.Error(f)
+	}
+	t.Logf("read %d tracked files for %d words and for paths into a home directory", len(paths), len(words))
+	if list == "" {
+		t.Skipf("%s is not set: no word was looked for", testseal.WordsVar)
+	}
 }
 
-// rwImports lists the import paths of the Go source src.
-func rwImports(name string, src []byte) ([]string, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.ImportsOnly)
+// ciProblems says what the workflow text ci breaks of: the job test runs on
+// the four machines, all of them, the job gate runs whatever became of it
+// and waits for it, and nothing red is reported as a success
+// (continue-on-error). The text is read as this repository writes it: the
+// list of machines, alone in its matrix, right before the runs-on that
+// takes them; written any other way it is reported.
+func ciProblems(ci string) []string {
+	jobs, id := map[string][]string{}, ""
+	key := regexp.MustCompile(`^  ([A-Za-z0-9_-]+):$`)
+	_, body, _ := strings.Cut(ci, "\njobs:\n")
+	for line := range strings.SplitSeq(body, "\n") {
+		if m := key.FindStringSubmatch(line); m != nil {
+			id = m[1]
+		} else {
+			jobs[id] = append(jobs[id], line)
+		}
+	}
+	var p []string
+	var machines []string
+	if m := regexp.MustCompile(`\n      matrix:\n        os: \[(.*)\]\n    runs-on: \$\{\{ matrix\.os \}\}\n`).FindStringSubmatch(strings.Join(jobs["test"], "\n")); m != nil {
+		machines = strings.Split(m[1], ", ")
+	}
+	slices.Sort(machines)
+	if want := []string{"macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"}; !slices.Equal(machines, want) {
+		p = append(p, fmt.Sprintf("the job test runs on %q, not on %q", machines, want))
+	}
+	if !slices.Contains(jobs["gate"], "    if: always()") {
+		p = append(p, "the job gate has no `if: always()`: skipped after a red test job, it counts as passed")
+	}
+	if !slices.Contains(jobs["gate"], "    needs: [test]") {
+		p = append(p, "the job gate has no `needs: [test]`: it does not wait for the tests")
+	}
+	if regexp.MustCompile(`(?m)^[^#]*continue-on-error`).MatchString(ci) {
+		p = append(p, "continue-on-error: what fails under it is reported as a success")
+	}
+	return p
+}
+
+// Intent 测什么「『不进主干』：常驻，`ci.yml` 少一台、`gate` 少 `if: always()` 或不等测试作业 → 红」; 他要什么
+// 「合并队列四台：macOS 15、Linux x64、Linux arm64、Windows，照旧由 `gate` 放行」「macOS、Linux、
+// Windows 任何一个红，就不进主干」.
+// Oracle: the four machines and the gate's two lines written out. A
+// workflow written by hand passes; without any one of them it is reported,
+// and so is one where the line stands in a comment, on a step, or in
+// another job, one that lists a machine and leaves it out, one that runs
+// all four on one system, and one where a red job counts as a success. What the gate then answers is not judged here: its job did
+// not change, and it was red on real runs.
+func TestTheMergeQueueRunsOnFourMachinesAndTheGateWaitsForThem(t *testing.T) {
+	good := "name: ci\n\njobs:\n  test:\n    strategy:\n      matrix:\n        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]\n    runs-on: ${{ matrix.os }}\n\n" +
+		"  gate:\n    needs: [test]\n    if: always()\n    steps:\n      - run: exit 0\n"
+	if p := ciProblems(good); len(p) != 0 {
+		t.Fatalf("the judge refuses a right workflow: %q", p)
+	}
+	for _, bad := range [][2]string{
+		{"macos-15, ", ""}, {"ubuntu-24.04, ", ""}, {"ubuntu-24.04-arm, ", ""}, {", windows-2025", ""}, {"macos-15", "macos-26"},
+		{"        os: [", "        # os: ["},
+		{"windows-2025]\n", "windows-2025]\n        exclude:\n          - os: windows-2025\n"}, {"        os: [", "        exclude:\n          - os: windows-2025\n        os: ["},
+		{"${{ matrix.os }}", "ubuntu-24.04"},
+		{"${{ matrix.os }}\n", "${{ matrix.os }}\n    continue-on-error: true\n"}, {"      - run: exit 0\n", "      - run: exit 0\n        continue-on-error: true\n"},
+		{"    if: always()\n", ""}, {"    if: always()\n", "    # if: always()\n"}, {"always()", "success()"},
+		{"    if: always()\n    steps:\n      - run: exit 0\n", "    steps:\n      - run: exit 0\n        if: always()\n"},
+		{"    needs: [test]\n", ""}, {"[test]", "[]"}, {"    needs: [test]\n    if: always()\n", "  other:\n    needs: [test]\n    if: always()\n"},
+	} {
+		broken := strings.Replace(good, bad[0], bad[1], 1)
+		if broken == good {
+			t.Fatalf("%q is not in the sample", bad[0])
+		}
+		if p := ciProblems(broken); len(p) == 0 {
+			t.Errorf("the judge accepts a workflow with %q in place of %q", bad[1], bad[0])
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
 	if err != nil {
-		return nil, err
+		t.Fatal(err)
 	}
-	var out []string
-	for _, im := range f.Imports {
-		p, _ := strconv.Unquote(im.Path.Value)
-		out = append(out, p)
+	for _, p := range ciProblems(string(data)) {
+		t.Errorf(".github/workflows/ci.yml: %s", p)
 	}
-	return out, nil
 }
 
-// rwWordsPackage is the one parse of the list.
-const rwWordsPackage = "github.com/mingosx/mingos/shared/words"
+// installLines are the four one-line commands, written out from intent
+// 2026-12-26「安装链重做」他要什么: install on macOS and Linux, on Windows,
+// uninstall on macOS and Linux, on Windows.
+var installLines = []string{
+	"curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh",
+	"irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex",
+	"curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh",
+	"irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex",
+}
 
-// Intent 2026-12-18 ②「私有词表两处解析收成一处」; 测什么「同一份词表样本，测试侧与工具侧读出
-// 相同，代码里只剩一处解析」: with one parse, the repository's scan and the
-// release tool read any list alike. The two sides (review r1 M6): the test
-// side is this package's scan (repo_test.go), the tool side the release
-// tool. Oracle, three facts: (1) the marker " !docs" that every parse of the
-// format must spell — in every Go file of the module, test files included,
-// outside shared/words/ and testdata/, no string expression is the marker
-// alone; (2) repo_test.go imports shared/words; (3) a non-test Go file of
-// tools/mingos-release imports shared/words. First the finders on sources
-// written by hand: the marker as a constant, as an argument of a suffix cut
-// in a test file, as two literals joined by +, is found; a comment, a help
-// sentence, a sample list holding it after a word, are not; the imports of
-// a file are read as written.
-//
-// What it keeps, and what it does not (review r2 M3, the same check reported
-// a second time): it keeps a later edit from parsing the list again by slip —
-// a second parse written the plain way spells the marker and lacks the
-// import. It does not keep out a parse built to slip past it: the marker
-// assembled at run time from pieces or from named constants, an import that
-// is only blank. That is deliberate, not what this check is for; code review
-// reads the tool's word-list code.
-func TestTheWordListFormatIsParsedInOnePlace(t *testing.T) {
-	marker := " " + rwMarker
-	for name, src := range map[string]string{
-		"a constant":                           "package a\n\nconst m = " + strconv.Quote(marker) + "\n",
-		"a suffix cut in a test file":          "package a\n\nimport \"strings\"\n\nfunc parse(line string) (string, bool) { return strings.CutSuffix(line, " + strconv.Quote(marker) + ") }\n",
-		"two literals joined by +":             "package a\n\nconst m = \" !\" + \"docs\"\n",
-		"the marker without its leading space": "package a\n\nvar m = []byte(" + strconv.Quote(rwMarker) + ")\n",
-	} {
-		if got, err := rwDocsMarkerLiterals("x_test.go", []byte(src)); err != nil || len(got) != 1 {
-			t.Errorf("control (%s): %q gave %q, %v; want the marker found once", name, src, got, err)
+// installLineProblems judges one text: it holds each of the four lines as
+// they are, and with those taken out no other address of the repository's
+// raw files or of a release's files is left — a second way to install or
+// uninstall, or one of the lines spelled differently.
+func installLineProblems(text string) []string {
+	var p []string
+	rest := text
+	for _, l := range installLines {
+		if !strings.Contains(text, l) {
+			p = append(p, fmt.Sprintf("does not hold %q", l))
+		}
+		rest = strings.ReplaceAll(rest, l, "")
+	}
+	for _, addr := range []string{"raw.githubusercontent.com/mingosx/mingos", "releases/latest/download"} {
+		if strings.Contains(rest, addr) {
+			p = append(p, fmt.Sprintf("holds %s outside the four lines", addr))
 		}
 	}
-	for name, src := range map[string]string{
-		"a comment naming it":        "package b\n\n// a word, then " + strconv.Quote(marker) + "\nconst m = 1\n",
-		"a help sentence naming it":  "package c\n\nconst help = " + strconv.Quote("one word per line, "+strconv.Quote(marker)+" after a word") + "\n",
-		"a sample list holding it":   "package d\n\nconst list = " + strconv.Quote("zorblax\nquuxfrob"+marker+"\n") + "\n",
-		"a string joined with other": "package e\n\nconst m = \"word \" + \"!docs\" + \" more\"\n",
-	} {
-		if got, err := rwDocsMarkerLiterals("y.go", []byte(src)); err != nil || len(got) != 0 {
-			t.Errorf("control (%s): %q gave %q, %v; want nothing", name, src, got, err)
+	return p
+}
+
+// Intent 测什么「『两份 README 与 skill』：常驻，三处装卸行有一处不同 → 红」; intent 2026-12-26
+// 「安装链重做」测什么「两份 README 与 skill 里的安装、卸载各行逐字相同」.
+// Oracle: the intent's own lines, character for character, in each of the
+// three texts; what stands around them (wording, headings, the links
+// between the languages) is not judged. Controls: a text holding the four
+// passes; one without a line, one with a line spelled another way beside
+// it, and one with a download address of its own are reported.
+func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T) {
+	good := "# x\n\n```sh\n" + installLines[0] + "\n```\n\n`" + installLines[1] + "`\n\n" + installLines[2] + "\n" + installLines[3] + "\n"
+	if p := installLineProblems(good); len(p) != 0 {
+		t.Fatalf("the judge refuses a text with the four lines: %q", p)
+	}
+	for _, l := range installLines {
+		if p := installLineProblems(strings.Replace(good, l, "", 1)); len(p) == 0 {
+			t.Errorf("the judge accepts a text without %q", l)
 		}
 	}
-	if got, err := rwImports("z.go", []byte("package z\n\nimport (\n\t\"strings\"\n\twl \""+rwWordsPackage+"\"\n)\n")); err != nil || !slices.Equal(got, []string{"strings", rwWordsPackage}) {
-		t.Errorf("control: rwImports gave %q, %v; want strings and %s", got, err, rwWordsPackage)
+	for _, more := range []string{
+		"curl -sSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | bash",
+		"curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS",
+	} {
+		if p := installLineProblems(good + more + "\n"); len(p) == 0 {
+			t.Errorf("the judge accepts %q beside the four lines", more)
+		}
 	}
-
-	root := repoRoot(t)
-	var holders []string
-	files, toolImports := 0, false
-	var repoTestImports []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	for _, f := range []string{"README.md", "README.zh-CN.md", "plugins/luban/skills/mingos/SKILL.md"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(f)))
 		if err != nil {
+			t.Error(err)
+			continue
+		}
+		for _, p := range installLineProblems(string(data)) {
+			t.Errorf("%s %s", f, p)
+		}
+	}
+}
+
+// systems are what mingos is released for; a test package is built of
+// other files on each.
+var systems = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
+
+// testPackages lists the directories below root whose tests go test ./...
+// runs on some system, and which of them run there unsealed. The files of
+// a package on a system are chosen by go/build, as the go command does.
+func testPackages(t *testing.T, root string) (dirs, unsealed []string) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
 			return err
 		}
-		rel, _ := filepath.Rel(root, p)
+		if n := d.Name(); dir != root && (n[0] == '.' || n[0] == '_' || n == "testdata") {
+			return filepath.SkipDir
+		}
+		rel, _ := filepath.Rel(root, dir)
 		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if p != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata" || rel == "shared/words") {
-				return filepath.SkipDir
+		for _, system := range systems {
+			ctx := build.Default
+			ctx.GOOS, ctx.GOARCH, _ = strings.Cut(system, "/")
+			p, err := ctx.ImportDir(dir, 0)
+			var none *build.NoGoError
+			if err != nil && !errors.As(err, &none) {
+				return err
 			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") {
-			return nil
-		}
-		files++
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		found, err := rwDocsMarkerLiterals(p, src)
-		if err != nil {
-			return err
-		}
-		if len(found) > 0 {
-			holders = append(holders, rel)
-		}
-		imports, err := rwImports(p, src)
-		if err != nil {
-			return err
-		}
-		switch {
-		case rel == "repo_test.go":
-			repoTestImports = imports
-		case strings.HasPrefix(rel, "tools/mingos-release/") && !strings.HasSuffix(rel, "_test.go") && slices.Contains(imports, rwWordsPackage):
-			toolImports = true
+			tests := slices.Concat(p.TestGoFiles, p.XTestGoFiles)
+			if len(tests) == 0 {
+				continue
+			}
+			if !slices.Contains(dirs, rel) {
+				dirs = append(dirs, rel)
+			}
+			if !slices.ContainsFunc(tests, func(f string) bool { return seals(t, filepath.Join(dir, f)) }) {
+				unsealed = append(unsealed, rel+" on "+system)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files < 20 {
-		t.Fatalf("walked %d Go files; expected the whole module", files)
-	}
-	if repoTestImports == nil {
-		t.Fatalf("repo_test.go was not among the files walked")
-	}
-	if len(holders) > 0 {
-		t.Errorf("the list's format is parsed outside shared/words: %v spell its marker %q", holders, marker)
-	}
-	if !slices.Contains(repoTestImports, rwWordsPackage) {
-		t.Errorf("repo_test.go, the repository's scan, does not read the list through %s", rwWordsPackage)
-	}
-	if !toolImports {
-		t.Errorf("no non-test Go file of tools/mingos-release imports %s: the release tool reads the list some other way", rwWordsPackage)
-	}
+	return dirs, unsealed
 }
 
-// Intent:「仓根给 AI 看的说明文件写明项目外的文件归主会话动（文件名不叫 CLAUDE.md…）」.
-// Oracle: a root AGENTS.md (the tool-neutral name; the tester's pick, see
-// handback) that talks about the main session, and no root CLAUDE.md.
-func TestRootAgentNotesExistAndAreNotNamedClaudeMd(t *testing.T) {
-	root := repoRoot(t)
-	if _, err := os.Stat(filepath.Join(root, "CLAUDE.md")); err == nil {
-		t.Errorf("CLAUDE.md exists at the repository root; the intent says the AI notes file must not be named that")
-	}
-	data, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+// seals is whether the Go file at path holds a TestMain that begins by
+// handing the tests to shared/testseal.
+func seals(t *testing.T, path string) bool {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 	if err != nil {
-		t.Fatalf("AGENTS.md at the repository root: %v", err)
-	}
-	s := string(data)
-	if !strings.Contains(s, "主会话") && !strings.Contains(strings.ToLower(s), "main session") {
-		t.Errorf("AGENTS.md does not say that files outside the project are the main session's to change")
-	}
-}
-
-// Intent:「不做的：…Windows 与 Linux 上真跑（只编不跑）」and「Windows 那份文件按 Windows
-// 编得过（`GOOS=windows go vet`）」. Oracle: the real toolchain as judge —
-// go vet type-checks every package including tests for that GOOS; a
-// non-zero exit is the failure, its output is shown.
-//
-//mingos:tier 2
-func TestModuleCompilesForWindowsAndLinux(t *testing.T) {
-	root := repoRoot(t)
-	cache := os.Getenv("GOCACHE")
-	if cache == "" {
-		cache = t.TempDir()
-	}
-	for _, goos := range []string{"windows", "linux"} {
-		t.Run(goos, func(t *testing.T) {
-			cmd := exec.Command(goTool(), "vet", "./...")
-			cmd.Dir = root
-			cmd.Env = []string{
-				"PATH=" + filepath.Dir(goTool()) + ":/usr/bin:/bin",
-				"GOCACHE=" + cache,
-				// No home here (the test process is sealed): without a
-				// GOMODCACHE, go takes every directory for the immutable
-				// module cache and serves stale results from a reused
-				// GOCACHE (code review r5) — give it one of its own.
-				"GOMODCACHE=" + t.TempDir(),
-				"GOTOOLCHAIN=local",
-				"GOPROXY=off",
-				"GOOS=" + goos,
-				"GOARCH=amd64",
-				"TMPDIR=" + os.TempDir(),
-			}
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Errorf("GOOS=%s go vet ./... failed: %v\n%s", goos, err, out)
-			}
-		})
-	}
-}
-
-// Intent:「在 go.mod 里登记成工具、经 `go tool mingos-test` 起」and「这一张不引第三方」.
-// Oracle: `go list -m all` (the module graph as the toolchain sees it) holds
-// only this module, and go.mod carries the tool directive.
-//
-//mingos:tier 2
-func TestGoModRegistersTheToolAndHasNoThirdPartyModules(t *testing.T) {
-	root := repoRoot(t)
-	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatalf("go.mod: %v", err)
-	}
-	if !strings.Contains(string(data), "tool github.com/mingosx/mingos/tools/mingos-test/cmd/mingos-test") {
-		t.Errorf("go.mod does not register github.com/mingosx/mingos/tools/mingos-test/cmd/mingos-test as a tool")
-	}
-	cmd := exec.Command(goTool(), "list", "-m", "all")
-	cmd.Dir = root
-	cmd.Env = []string{
-		"PATH=" + filepath.Dir(goTool()) + ":/usr/bin:/bin",
-		"GOCACHE=" + t.TempDir(),
-		"GOTOOLCHAIN=local",
-		"GOPROXY=off",
-		"TMPDIR=" + os.TempDir(),
-	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list -m all: %v\n%s", err, out)
-	}
-	if mods := strings.Fields(strings.TrimSpace(string(out))); len(mods) != 1 || mods[0] != "github.com/mingosx/mingos" {
-		t.Errorf("go list -m all = %q; want only github.com/mingosx/mingos", strings.TrimSpace(string(out)))
-	}
-}
-
-// Intent 怎么做:「仓根补 `.gitignore` 挡 `.DS_Store`」. Oracle: git itself, in a fresh
-// repository holding only a copy of the root .gitignore (so no global,
-// system or .git/info/exclude rule of this clone helps — review r2 L7):
-// `git check-ignore` says a .DS_Store at the root and deep in a
-// subdirectory are ignored, and go.mod is not (the control: check-ignore
-// really answers).
-func TestGitignoreKeepsOutDSStore(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), ".gitignore"))
-	if err != nil {
-		t.Fatalf(".gitignore at the repository root: %v", err)
-	}
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, ".gitignore"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gitEnv := []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "HOME=" + t.TempDir()}
-	mk := exec.Command(toolPath("git", "/usr/bin/git"), "-C", root, "init", "-q")
-	mk.Env = gitEnv
-	if out, err := mk.CombinedOutput(); err != nil {
-		t.Fatalf("creating the scratch repository: %v\n%s", err, out)
+	if !slices.ContainsFunc(f.Imports, func(i *ast.ImportSpec) bool {
+		return i.Name == nil && i.Path.Value == `"github.com/mingosx/mingos/shared/testseal"`
+	}) {
+		return false
 	}
-	check := func(path string) int {
-		cmd := exec.Command(toolPath("git", "/usr/bin/git"), "-C", root, "check-ignore", "-q", "--no-index", path)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "HOME=" + t.TempDir()}
-		err := cmd.Run()
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		if err != nil {
-			t.Fatalf("git check-ignore %s: %v", path, err)
-		}
-		return 0
-	}
-	if code := check("go.mod"); code != 1 {
-		t.Fatalf("control: git check-ignore go.mod exited %d; want 1 (not ignored)", code)
-	}
-	for _, p := range []string{".DS_Store", "docs/intents/.DS_Store", "root/cmd/mingos/.DS_Store"} {
-		if code := check(p); code != 0 {
-			t.Errorf("git check-ignore %s exited %d; want 0: the root .gitignore must keep .DS_Store out everywhere", p, code)
-		}
-	}
-}
-
-// Intent 他要什么「Go 的实测事实有了固定的家」; 怎么做「Go 栈记录住代码仓 `docs/` 下一份…每条标实测
-// 版本（Go 1.27.4）」(测试标准「定位」: 记录里的事实标它实测的版本). Oracle: the file
-// docs/go-stack.md holds facts as top-level list items, and every one of
-// them names the Go version it was measured on.
-func TestGoStackRecordMarksEveryFactWithTheGoVersion(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "go-stack.md"))
-	if err != nil {
-		t.Fatalf("the Go stack record docs/go-stack.md: %v", err)
-	}
-	version := regexp.MustCompile(`Go 1\.\d+(\.\d+)?`)
-	items := 0
-	for i, line := range strings.Split(string(data), "\n") {
-		if !strings.HasPrefix(line, "- ") {
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "TestMain" || len(fn.Body.List) == 0 {
 			continue
 		}
-		items++
-		if !version.MatchString(line) {
-			t.Errorf("docs/go-stack.md line %d is a fact without the Go version it was measured on: %q", i+1, line)
+		switch s := fn.Body.List[0].(type) {
+		case *ast.ExprStmt:
+			return types.ExprString(s.X) == "testseal.Main(m)"
+		case *ast.AssignStmt:
+			return types.ExprString(s.Rhs[0]) == "testseal.Run(m, testseal.Seal)"
 		}
 	}
-	// 测试标准「定位」: a stack record writes at least whether tests run in
-	// parallel, whether results are cached, whether there is a fake clock,
-	// the standard pieces, the stack's traps and what the runner cannot do —
-	// six things, one fact each at the least (review r3 L9).
-	if items < 6 {
-		t.Errorf("docs/go-stack.md holds %d fact(s) (top-level \"- \" list items); a stack record has at least six", items)
+	return false
+}
+
+// Intent 测什么「『测试不碰真家目录』：常驻，新增一个没经 `testseal` 的测试包 → 红」. go test runs a
+// package that forgot the seal like any other, with the real home in reach.
+// Oracle: a module of packages written by hand — two sealed the two ways
+// this repository writes it, the others each missing the seal in one way —
+// and the ones that must be reported, by system; then this module.
+func TestEveryTestPackageGoesThroughTheSeal(t *testing.T) {
+	const (
+		seal = "import (\n\t\"os\"\n\t\"testing\"\n\n\t\"github.com/mingosx/mingos/shared/testseal\"\n)\n\n"
+		main = seal + "func TestMain(m *testing.M) { testseal.Main(m) }\n"
+		one  = "import \"testing\"\n\nfunc TestOne(t *testing.T) {}\n"
+	)
+	scratch := t.TempDir()
+	for path, content := range map[string]string{
+		"sealed/main_test.go":         "package sealed\n\n" + main,
+		"sealed/one_test.go":          "package sealed\n\n" + one,
+		"tidies/main_test.go":         "package tidies\n\n" + seal + "func TestMain(m *testing.M) {\n\tcode := testseal.Run(m, testseal.Seal)\n\tos.Exit(code)\n}\n",
+		"forgot/one_test.go":          "package forgot\n\n" + one,
+		"below/deeper/x_test.go":      "package deeper_test\n\n" + one,
+		"own/main_test.go":            "package own\n\n" + seal + "// testseal.Main(m) would do\nfunc TestMain(m *testing.M) { os.Exit(m.Run()) }\n",
+		"late/main_test.go":           "package late\n\n" + seal + "func TestMain(m *testing.M) {\n\t_ = os.Mkdir(\"x\", 0o755)\n\ttestseal.Main(m)\n}\n",
+		"other/main_test.go":          "package other\n\n" + strings.Replace(main, "mingosx/mingos/shared", "someone/else", 1),
+		"half/main_test.go":           "//go:build unix\n\npackage half\n\n" + main,
+		"half/one_test.go":            "package half\n\n" + one,
+		"unix/main_test.go":           "//go:build unix\n\npackage unix\n\n" + main,
+		"nottests/x.go":               "package nottests\n",
+		"sealed/testdata/x/x_test.go": "package x\n\n" + one,
+	} {
+		p := filepath.Join(scratch, filepath.FromSlash(path))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(content), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"half on windows/amd64"}
+	for _, dir := range []string{"below/deeper", "forgot", "late", "other", "own"} {
+		for _, system := range systems {
+			want = append(want, dir+" on "+system)
+		}
+	}
+	_, got := testPackages(t, scratch)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("of the samples, unsealed: %q\nwant %q", got, want)
+	}
+
+	dirs, unsealed := testPackages(t, repoRoot(t))
+	if !slices.Contains(dirs, ".") || !slices.Contains(dirs, "install/cmd/mingos-install") {
+		t.Fatalf("test packages found: %q; this one and the installer's are missing", dirs)
+	}
+	for _, p := range unsealed {
+		t.Errorf("%s: its tests do not go through shared/testseal: give it func TestMain(m *testing.M) { testseal.Main(m) }", p)
 	}
 }

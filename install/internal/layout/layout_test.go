@@ -16,10 +16,7 @@ import (
 // plain data, so the Windows one is checked here, on a Mac. The record and
 // the lock sit where 怎么做 puts them on every system
 // (「安装记录在数据基准下 `mingos/install/receipt.json`」「锁是缓存基准下
-// `mingos/install.lock`」). The fixed release directory is no longer the
-// installer's to spell: intent 2026-12-18「安装程序里写死的开发机路径…改成指向 README
-// 那条路」took it out of the installer's hints, its only reader (the
-// release tool spells it from install/contract).
+// `mingos/install.lock`」).
 // Oracle: the intent's paths, split into elements by hand. The Unix
 // spelling is what every end-to-end test of the installer lands on, so it is
 // not repeated here.

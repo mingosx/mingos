@@ -1,42 +1,9 @@
 package contract
 
-// The release format's own checks (intent 2026-12-18「发布格式（发布页上有哪些文件、
-// 怎么命名、校验和格式）加格式版本号」「发布格式文件 `FORMAT` 只写一个数（最低读者版本，现为
-// 1），列进 `SHA256SUMS`」). The format is this package's: the release tool writes
-// it, the installer reads it, both through the definitions tested here.
+// The release format's own check (intent 2026-12-18「发布格式文件 `FORMAT` 只写一个数（最低读者
+// 版本，现为 1），列进 `SHA256SUMS`」).
 
-import (
-	"slices"
-	"testing"
-)
-
-// Intent 测什么「⑥发布格式…加格式版本号」:「`FORMAT` 的最低读者版本是 1」; 怎么做「编齐 8 个程序、
-// 扫词表…出 `SHA256SUMS` 与发布格式文件 `FORMAT`」. Guards: a release that lists one
-// file less or more than the format says — FORMAT left out of the list every
-// writer and reader go by.
-// Oracle: the ten names of a release written out by hand — two programs for
-// each of the four systems the release holds (Windows with .exe), FORMAT and
-// SHA256SUMS — sorted; and the file of the version is named FORMAT.
-func TestAReleaseIsTheEightProgramsFormatAndSHA256SUMS(t *testing.T) {
-	want := []string{
-		"FORMAT",
-		"SHA256SUMS",
-		"mingos-install_darwin_arm64",
-		"mingos-install_linux_amd64",
-		"mingos-install_linux_arm64",
-		"mingos-install_windows_amd64.exe",
-		"mingos_darwin_arm64",
-		"mingos_linux_amd64",
-		"mingos_linux_arm64",
-		"mingos_windows_amd64.exe",
-	}
-	if got := Files(); !slices.Equal(got, want) {
-		t.Errorf("Files() = %q; want the ten files of a release %q", got, want)
-	}
-	if FormatName != "FORMAT" {
-		t.Errorf("FormatName = %q; want FORMAT, the name README and the installer download and read", FormatName)
-	}
-}
+import "testing"
 
 // Intent 怎么做「发布格式文件 `FORMAT` 只写一个数（最低读者版本，现为 1）」; the
 // tester's reading, which this test is the record of: the content is one

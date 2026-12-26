@@ -6,13 +6,12 @@ package main
 // PowerShell 5.1 (powershell.exe, what every Windows has), their two
 // addresses alone replaced by the test's page (script_test.go); and the
 // installed installer asked to remove itself. Only the hosted Windows
-// machine runs these, and what comes back from it is the last 4 KB of a
-// test's output, without the names of its subtests
-// (tools/mingos-test/internal/run). So a test goes by steps — one start of
-// a script and the checks on what it did: what is wrong is said in short
-// lines (bad), and the test ends with that step (end); later ones build on
-// it. Wherever it ends, it says last which row and which script it was and
-// what that script printed, the end of it (tellIfFailed).
+// machine runs these, so what is wrong has to be read off its log: a test
+// goes by steps — one start of a script and the checks on what it did.
+// What is wrong is said in short lines (bad), and the test ends with that
+// step (end); later ones build on it. Wherever it ends, it says last which
+// row and which script it was and what that script printed, the end of it
+// (tellIfFailed).
 
 import (
 	"bytes"
@@ -25,7 +24,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -125,23 +123,11 @@ func (w *winWorld) installer() string {
 }
 func (w *winWorld) lock() string { return filepath.Join(w.local, "mingos", "install.lock") }
 
-// giveSystemDrive puts SystemDrive back into this process, once. Windows
-// fills a default environment from the registry but takes SystemRoot and
-// SystemDrive from the process that asks (Wine's and ReactOS's
-// CreateEnvironmentBlock do; Microsoft does not document it), and the
-// sealing module keeps only the first. Without it the default environment
-// has none and PowerShell makes a directory named %SystemDrive% in the
-// working directory; every window a person opens has it.
-var giveSystemDrive = sync.OnceFunc(func() {
-	_ = os.Setenv("SystemDrive", filepath.VolumeName(os.Getenv("SystemRoot"))) // env looks whether it took
-})
-
 // env is the environment Windows gives a new process of this user — asked
 // of Windows, not of this process, which the sealing module strips — with
 // the user's own directories replaced by this world's.
 func (w *winWorld) env() []string {
 	w.t.Helper()
-	giveSystemDrive()
 	self, err := syscall.GetCurrentProcess()
 	if err != nil {
 		w.t.Fatal(err)
@@ -314,8 +300,6 @@ func (w *winWorld) others() {
 // since each start of PowerShell costs seconds there. Oracle: by hand —
 // the root's --version, already_installed with the tree unchanged, release
 // B's commit, and at the end the tree as before the first line, twice.
-//
-//mingos:tier 2
 func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -366,8 +350,6 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 // gone, the root there: 「没有记录、根还在 → 报失败」) throws too.
 // Whether 5.1 notices a file cut short is not known here: if it does not,
 // the installer refuses it. The lock is there from A's install.
-//
-//mingos:tier 2
 func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -442,8 +424,6 @@ func (w *winWorld) throws(p *page, line string) {
 // root and directly, with the lock held by this test all the while (one
 // that waited for it would say busy, a minute on): self_uninstall, exit
 // not 0, README's uninstall line in the hint, the tree unchanged.
-//
-//mingos:tier 2
 func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")
@@ -484,8 +464,6 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 // Oracle: each script cut after every line but its last, one after another
 // in one window: the page is asked for nothing, nothing is written. The
 // control: read the same way and whole, it asks for the release.
-//
-//mingos:tier 2
 func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"install.ps1", "uninstall.ps1"} {

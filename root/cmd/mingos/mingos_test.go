@@ -34,8 +34,6 @@ import (
 // cannot be read as a directory — positive control in the same test: a
 // forward in the same world fails with components_dir_unreadable, so the
 // version run really had an unreadable directory in front of it.
-//
-//mingos:tier 2
 func TestVersionReportsVersionAndCommitEvenWhenTheComponentsDirCannotBeRead(t *testing.T) {
 	w := newWorld(t)
 	if err := os.MkdirAll(filepath.Dir(w.components()), 0o755); err != nil {
@@ -69,8 +67,6 @@ func TestVersionReportsVersionAndCommitEvenWhenTheComponentsDirCannotBeRead(t *t
 // information it does not claim a clean tree (code review r1 低4): its
 // "modified" is not false. Oracle: two more builds of the same source in
 // the harness, one with an uncommitted file, one with -buildvcs=false.
-//
-//mingos:tier 2
 func TestVersionSaysWhetherTheTreeWasModifiedAndNeverClaimsCleanWithoutKnowing(t *testing.T) {
 	w := newWorld(t)
 	read := func(bin string) map[string]json.RawMessage {
@@ -101,8 +97,6 @@ func TestVersionSaysWhetherTheTreeWasModifiedAndNeverClaimsCleanWithoutKnowing(t
 // in it too (开发标准 3.5). Oracle: the manifests written here; the fake
 // component's log stays empty — positive control: forwarding one of the
 // words in the same world does write to it.
-//
-//mingos:tier 2
 func TestHelpListsEveryWordWithItsClaimantAndStartsNoComponent(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("alpha", built.fake, "x", "y")
@@ -147,8 +141,6 @@ func TestHelpListsEveryWordWithItsClaimantAndStartsNoComponent(t *testing.T) {
 // from their source files (every system's) — and every value appears in
 // help of an empty components directory (where no manifest or error
 // brings it in by chance). How help groups them is not fixed here.
-//
-//mingos:tier 2
 func TestHelpListsEveryErrorCodeAndEveryManifestProblem(t *testing.T) {
 	values := append(constantsOf(t, filepath.Join(projectRoot(t), "root", "internal", "command"), "Code"),
 		constantsOf(t, filepath.Join(projectRoot(t), "root", "contract"), "Problem")...)
@@ -221,8 +213,6 @@ func constantsOf(t *testing.T, dir, typ string) []string {
 // Intent 测什么「一个组件都没有……照样退 0」:「组件目录不存在与目录为空两种，各退 0、词列表为空」.
 // Oracle: help exits 0 and keeps its shape — words is an empty list, not
 // missing and not null (开发标准 3.8「空结果保持原有骨架」).
-//
-//mingos:tier 2
 func TestHelpWithNoComponentsExitsZeroWithAnEmptyWordList(t *testing.T) {
 	for _, name := range []string{"directory missing", "directory empty"} {
 		t.Run(name, func(t *testing.T) {
@@ -245,8 +235,6 @@ func TestHelpWithNoComponentsExitsZeroWithAnEmptyWordList(t *testing.T) {
 // the XDG spec and the echo says so. This is the one place the root's
 // start-up reading of HOME and XDG_DATA_HOME shows. Oracle: paths built by
 // hand from the world's directories.
-//
-//mingos:tier 2
 func TestHelpEchoesTheComponentsDirAndItsSource(t *testing.T) {
 	w := newWorld(t)
 	rows := []struct {
@@ -290,8 +278,6 @@ func TestHelpEchoesTheComponentsDirAndItsSource(t *testing.T) {
 // of the root process the test started (replaced in place, not a child),
 // its exit code as the root's; stdout and stderr hold only what the fake
 // wrote (the root adds nothing when it forwards).
-//
-//mingos:tier 2
 func TestForwardReplacesTheRootAndPassesArgumentsAndExitCodeThrough(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("fakecomp", built.fake, "fake")
@@ -349,8 +335,6 @@ func TestForwardReplacesTheRootAndPassesArgumentsAndExitCodeThrough(t *testing.T
 // recorded, read without the code under test — the environment as the
 // kernel handed it over (each variable exactly once, whether the root put
 // the new value before or after a stale one), and os.Environ for the value.
-//
-//mingos:tier 2
 func TestForwardHandsOnTheEnvironmentWithVersionAndDepthOnce(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("fakecomp", built.fake, "fake")
@@ -411,8 +395,6 @@ func TestForwardHandsOnTheEnvironmentWithVersionAndDepthOnce(t *testing.T) {
 // dispatch_depth_exceeded; for the script, its own log shows how many
 // times it was reached and with which depth: 1 to 7, then the root
 // refuses the 8th forward.
-//
-//mingos:tier 2
 func TestEveryKindOfLoopBackToTheRootIsStoppedWithTheDepthCode(t *testing.T) {
 	w := newWorld(t)
 	copyPath := filepath.Join(w.aux, "copy", "mingos")
@@ -462,8 +444,6 @@ func TestEveryKindOfLoopBackToTheRootIsStoppedWithTheDepthCode(t *testing.T) {
 // Intent 测什么「清单坏了只隔离那一张」:「…各一张，与一张好清单并存：好的照常转交，帮助里逐张列出坏在哪、
 // 退 0」. Oracle: the four bad files are each listed with a problem, help
 // exits 0, and the good word is forwarded.
-//
-//mingos:tier 2
 func TestBrokenManifestsAreListedInHelpAndTheGoodOneStillForwards(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("good", built.fake, "fine")
@@ -512,8 +492,6 @@ func TestBrokenManifestsAreListedInHelpAndTheGoodOneStillForwards(t *testing.T) 
 // Intent 测什么「两张清单抢同一个词」:「敲这个词退登记的运行期码、错误对象报出两家，别的词照常」.
 // Oracle: the error object (code word_conflict) names both components; no
 // component starts; the other word is forwarded.
-//
-//mingos:tier 2
 func TestAWordTwoComponentsClaimIsRefusedNamingBoth(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("alpha", built.fake, "dup", "solo")
@@ -543,8 +521,6 @@ func TestAWordTwoComponentsClaimIsRefusedNamingBoth(t *testing.T) {
 // Intent 测什么「认领了却起不来」:「清单指的程序不存在或不能执行，退登记的运行期码，清单本身不判坏」.
 // Oracle: code component_start_failed for both, and help afterwards still
 // lists the words and no broken manifest.
-//
-//mingos:tier 2
 func TestAClaimedProgramThatCannotStartIsARuntimeErrorNotABrokenManifest(t *testing.T) {
 	w := newWorld(t)
 	notExec := filepath.Join(w.aux, "not-executable")
@@ -578,8 +554,6 @@ func TestAClaimedProgramThatCannotStartIsARuntimeErrorNotABrokenManifest(t *test
 // (开发标准 3.3, 3.6). Oracle: exit 2, one JSON error object with code usage
 // on one line, a hint holding `mingos --help`, no help document in it
 // (no words, no exit_codes), stderr silent, nothing started.
-//
-//mingos:tier 2
 func TestBareCallAndUnknownOptionsAreUsageErrors(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("fakecomp", built.fake, "fake")
@@ -622,8 +596,6 @@ func TestBareCallAndUnknownOptionsAreUsageErrors(t *testing.T) {
 // registered runtime code. Both say word_not_found and echo the components
 // directory (R2). Oracle: the exit code, the error code, the directory
 // path in the error object; nothing started.
-//
-//mingos:tier 2
 func TestAWordNobodyClaimsIsAUsageErrorUnlessAManifestIsBroken(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("fakecomp", built.fake, "fake")
@@ -658,8 +630,6 @@ func TestAWordNobodyClaimsIsAUsageErrorUnlessAManifestIsBroken(t *testing.T) {
 // components directory to read (basedir.ErrUnset in process). Oracle: a
 // word then fails with components_dir_unreadable and the registered
 // runtime code, not a silent guess.
-//
-//mingos:tier 2
 func TestWithoutAnyHomeAWordFailsLoudly(t *testing.T) {
 	w := newWorld(t)
 	r := w.run([]string{"PATH=/usr/bin:/bin", "TMPDIR=" + w.tmp, "FAKE_LOG=" + w.log}, "anyword")
@@ -669,8 +639,6 @@ func TestWithoutAnyHomeAWordFailsLoudly(t *testing.T) {
 
 // 开发标准 3.5 「`-h` / `--help`…先于一切校验与副作用，退 0 到 stdout」 (intent:「根只认
 // `-h`/`--help`」). Oracle: -h gives the same document as --help.
-//
-//mingos:tier 2
 func TestShortHelpIsTheSameDocument(t *testing.T) {
 	w := newWorld(t)
 	w.manifest("alpha", built.fake, "x")
@@ -688,8 +656,6 @@ func TestShortHelpIsTheSameDocument(t *testing.T) {
 // read-only. Oracle: stdout is a pipe whose reader is already gone; exit 0,
 // stderr empty. Control in the same test: the same call into an open pipe
 // does write — otherwise the broken pipe never happened.
-//
-//mingos:tier 2
 func TestReadOnlyCallsExitZeroWhenTheReaderLeavesAndFailWhenStdoutCannotBeWritten(t *testing.T) {
 	w := newWorld(t)
 	for _, arg := range []string{"--help", "--version"} {
@@ -747,8 +713,6 @@ func TestReadOnlyCallsExitZeroWhenTheReaderLeavesAndFailWhenStdoutCannotBeWritte
 // program, /usr/bin/yes, forwarded to and read until its reader goes away:
 // it must end by SIGPIPE, as when started directly (code review r1: with the
 // signal ignored it gets EPIPE instead, prints an error and exits 1).
-//
-//mingos:tier 2
 func TestAForwardedComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/yes"); err != nil {
 		t.Fatalf("this test needs /usr/bin/yes: %v", err)
@@ -797,8 +761,6 @@ func TestAForwardedComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
 // checked on a sample that must fail before it judges the real root, and
 // the real closure must hold the root itself and os (it was really
 // measured).
-//
-//mingos:tier 2
 func TestRootDependencyClosureStaysWithinBudgetAndHasNoNetwork(t *testing.T) {
 	const budget = 100
 	judge := func(pkgs []string) []string {

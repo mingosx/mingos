@@ -34,7 +34,3 @@ func ExitBySignal(sig os.Signal) {
 	time.Sleep(time.Second) // delivery is asynchronous; the default action ends us here
 	os.Exit(128 + int(s))
 }
-
-// CanColor reports whether colour escapes written to f are drawn as
-// colour: on POSIX that is f being a terminal.
-func CanColor(f *os.File) bool { return IsTerminal(f) }

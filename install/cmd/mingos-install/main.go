@@ -21,7 +21,7 @@ import (
 )
 
 // version is the installer's program version, carried by every output.
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() {
 	command.Codes.Check()

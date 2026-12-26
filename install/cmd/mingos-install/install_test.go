@@ -33,9 +33,8 @@ import (
 // .local; the real machine's shape (agy in .local/bin, another program in
 // .local/share, no mingos directory); and both directories there first,
 // another component's manifest in the components directory.
-//
-//mingos:tier 2
 func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	for _, shape := range []string{"bare home", "the real machine's shape", "another component there first"} {
 		furnished, other := shape != "bare home", shape == "another component there first"
@@ -177,9 +176,8 @@ func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t 
 // 「安装记录里的来源字段留着、永远写空」.
 // Oracle: release A's bytes and commit after B was installed; the source
 // echoed as given on the command line, and none in the record.
-//
-//mingos:tier 2
 func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommit(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	w := newWorld(t)
 	w.firstInstall(copyRelease(t, b))
@@ -206,9 +204,8 @@ func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommit(t *testing.T) 
 // world as before but the side lock. The row over an install that 0.1.0
 // recorded has its release directory still there, whole: the record's
 // source is read and not used.
-//
-//mingos:tier 2
 func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	for _, r := range []struct {
 		name, code string
@@ -270,9 +267,8 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 // identity, time and content, directory times included, so a file written
 // and removed again shows (the lock file, and directories made for it by
 // this run, are left out). Whichever directory holds the release.
-//
-//mingos:tier 2
 func TestInstallingTheSameVersionAgainTouchesNothing(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
@@ -314,9 +310,8 @@ func TestInstallingTheSameVersionAgainTouchesNothing(t *testing.T) {
 // (files, the directories it makes, the lock and its directories) is on it
 // — and holds nothing the install does not write. On an installed home
 // (A, dry run of B) the list holds the two programs and the record.
-//
-//mingos:tier 2
 func TestDryRunListsThePathsItWouldWriteAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	t.Run("first install", func(t *testing.T) {
 		w := newWorld(t)
@@ -369,9 +364,8 @@ func TestDryRunListsThePathsItWouldWriteAndWritesNothing(t *testing.T) {
 // Intent 测什么「两条路只差程序从哪来」:「发布目录设成只读也照装，不往里写任何东西」.
 // Oracle: the release directory and its files made read-only; the install
 // succeeds with A in place, and the directory is unchanged entry for entry.
-//
-//mingos:tier 2
 func TestAReadOnlyReleaseDirectoryInstallsAndIsLeftUnwritten(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	src := copyRelease(t, rel)
@@ -400,9 +394,8 @@ func TestAReadOnlyReleaseDirectoryInstallsAndIsLeftUnwritten(t *testing.T) {
 // install succeeds and no logged environment holds either variable — the
 // new root's and the new installer's --version both log. Sanity: each
 // logged its environment.
-//
-//mingos:tier 2
 func TestTheDispatchVariablesAreTakenAndNotHandedToWhatTheInstallerStarts(t *testing.T) {
+	t.Parallel()
 	a, probe := built(t, "A"), built(t, "probe-env")
 	w := newWorld(t)
 	w.firstInstall(copyRelease(t, a))
@@ -443,9 +436,8 @@ func TestTheDispatchVariablesAreTakenAndNotHandedToWhatTheInstallerStarts(t *tes
 // first, the lock below the second, the root in $HOME/.local/bin (the
 // programs base has no variable); the root's help, under the same
 // environment, sees both words.
-//
-//mingos:tier 2
 func TestTheDataAndCacheBasesFollowTheXDGVariables(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	data, cache := filepath.Join(w.base, "xdg-data"), filepath.Join(w.base, "xdg-cache")
@@ -483,9 +475,8 @@ func TestTheDataAndCacheBasesFollowTheXDGVariables(t *testing.T) {
 // covers, and a stale line for SHA256SUMS itself (what `shasum -a 256 *` run
 // again over the directory leaves) — only this platform's two lines are
 // checked, so the install succeeds with A in place.
-//
-//mingos:tier 2
 func TestAReleaseDirectoryHoldingMoreThanThisPlatformInstalls(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	src := copyRelease(t, rel)

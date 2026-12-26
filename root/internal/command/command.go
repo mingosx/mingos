@@ -37,8 +37,6 @@ var Codes = cli.Table{
 }
 
 // Code is an error code of the root, the "code" of its error objects.
-//
-//mingos:enum
 type Code string
 
 // The root's error codes.

@@ -1,8 +1,9 @@
-# The gate: every merge-queue entry runs the whole verdict on each hosted
-# system; the required check is the job "gate" alone, green there only when
-# every test job succeeded. On a change request nothing is tested: the gate
-# reports and says so, which lets the request into the queue, and is red for
-# one from a fork.
+# The gate: every merge-queue entry runs every test on each hosted system
+# (on macOS 26 and 27 they run before a release only, release.yml); the
+# required check is the job "gate" alone, green there only when every test
+# job succeeded. On a change request nothing is tested: the gate reports and
+# says so, which lets the request into the queue, and is red for one from a
+# fork.
 name: ci
 
 on:
@@ -24,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -32,30 +33,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # v7.1.0; the Go of docs/go-stack.md, nothing cached, nothing written
-      # into the working tree before the verdict
+      # v7.1.0; the Go of docs/go-stack.md, nothing cached
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.27.4'
           cache: false
-      # The label's last part is the macOS major version it stands for.
-      - name: macOS major version matches the label
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          LABEL: ${{ matrix.os }}
-        run: |
-          got="$(sw_vers -productVersion)"
-          echo "macOS $got on $LABEL"
-          [ "${got%%.*}" = "${LABEL##*-}" ] || { echo "::error::$LABEL runs macOS $got, not ${LABEL##*-}"; exit 1; }
-      # Without the secret the list is empty and the verdict is no pass.
-      - name: verdict
+      # Without the secret the list is empty, and the scan for its words red.
+      - name: test
         shell: bash
         env:
           FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}
         run: |
           printf '%s\n' "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/forbidden-words.txt"
-          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" go tool mingos-test verdict HEAD
+          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" bash .github/test.sh ./...
 
   gate:
     needs: [test]

@@ -1,17 +1,17 @@
 # The release of mingos, started by hand only, as the studio's machine
-# account (AGENTS.md, 已知依赖与缺口: the release). Two stages of one run each:
-#   draft   — the gate, the build and its scan, the draft, the proof, the
-#             README's lines on four machines from the run's own files, and
-#             the draft's id handed over (artifact draft-id) once all four
-#             passed; nothing is made public;
-#   publish — the gate, then the draft he was shown made public with one
-#             call (its outcome is read off the release itself), then the
-#             README's lines on four machines as they are.
-# Every job of a stage runs only when every job it needs succeeded (no
-# status function anywhere); the key steps are one line each, the command
-# first, in the runner's default shell, and print their result into the log.
+# account, on main (AGENTS.md, 发版). Two stages of one run each:
+#   draft   — the files built and scanned; every test on the two macOS
+#             versions the merge queue leaves out; the README's lines on all
+#             six machines, from the run's own files over the public release;
+#             the proof; then the draft: that there is one says all of it was
+#             green. The end of the log shows its id, its list and the
+#             list's fingerprint; nothing is made public;
+#   publish — the draft he was shown, by its id and that fingerprint, made
+#             public, then the README's lines on four machines as they are.
+# Every job runs only when every job it needs succeeded (no status function
+# anywhere).
 name: release
-run-name: ${{ inputs.stage }} ${{ inputs.commit }}
+run-name: release ${{ inputs.stage }}
 
 on:
   workflow_dispatch:
@@ -21,121 +21,124 @@ on:
         required: true
         type: choice
         options: [draft, publish]
-      commit:
-        description: the commit, 40 hex digits (for draft, main's head)
-        required: true
-        type: string
-      sums:
-        description: publish only, the sha256 of the SHA256SUMS he was shown
-        required: false
-        type: string
       draft_id:
         description: publish only, the id of the draft he was shown
+        required: false
+        type: string
+      fingerprint:
+        description: publish only, the fingerprint of the list he was shown
         required: false
         type: string
 
 permissions: {}
 
-# One group for both stages: a run pressed while another goes waits for
-# it; none is cancelled.
+# One group for both stages: a run pressed while another goes waits for it,
+# and the one that goes is never cancelled. GitHub keeps one waiting: a third
+# press cancels the one that waits.
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  guard:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      checks: read
-      actions: read
-    steps:
-      # v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      # v7.1.0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version: '1.27.4'
-          cache: false
-      - name: guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-          STAGE: ${{ inputs.stage }}
-          COMMIT: ${{ inputs.commit }}
-        run: go tool mingos-release guard --stage "$STAGE" --commit "$COMMIT"
-
   build:
-    needs: [guard]
     if: inputs.stage == 'draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
     outputs:
-      tag: ${{ steps.build.outputs.tag }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
+      - name: only from main
+        run: '[ "$GITHUB_REF" = refs/heads/main ]'
+      # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 0 # the programs record a version made of the tags before it
+      # v7.1.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.27.4'
           cache: false
-      # The word list reaches this step only, on standard input; an empty
-      # list (no secret) is refused.
-      - name: build
-        id: build
+      - name: the tag, never used before
+        id: tag
+        shell: bash
+        run: |
+          tag=$(bash .github/build.sh)
+          bash .github/release.sh unused "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # Put into the checkout only once built: the programs record whether
+      # their tree was changed. The scan is the repository's own, which reads
+      # every file git tracks.
+      - name: build and scan
+        shell: bash
         env:
           FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}
-          MINGOS_FORBIDDEN_WORDS_FILE: /dev/stdin
-          COMMIT: ${{ inputs.commit }}
-        run: go tool mingos-release build "$COMMIT" --out "$RUNNER_TEMP/release" <<< "$FORBIDDEN_WORDS"
+        run: |
+          bash .github/build.sh "$RUNNER_TEMP/release"
+          mv "$RUNNER_TEMP/release" release
+          git add release
+          printf '%s\n' "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/forbidden-words.txt"
+          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" bash .github/test.sh -run '^TestNoTrackedFileContainsForbiddenWords$' .
       # v7.0.2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release
-          path: ${{ runner.temp }}/release
+          path: release
           if-no-files-found: error
           retention-days: 1
 
-  draft:
+  smoke:
     needs: [build]
-    if: inputs.stage == 'draft'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        # Two machines more, macOS 26 and 27, which the merge queue leaves out
+        # (ci.yml): every test runs on them here, before the lines.
+        include:
+          - {os: macos-26, tests: true}
+          - {os: xcode-27, tests: true}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
-      contents: write
-    outputs:
-      draft_id: ${{ steps.draft.outputs.draft_id }}
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        if: matrix.tests
         with:
           go-version: '1.27.4'
           cache: false
+      # The label's last part is the macOS major version it stands for.
+      - name: macOS major version matches the label, and every test
+        if: matrix.tests
+        shell: bash
+        env:
+          LABEL: ${{ matrix.os }}
+          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}
+        run: |
+          got="$(sw_vers -productVersion)"
+          echo "macOS $got on $LABEL"
+          [ "${got%%.*}" = "${LABEL##*-}" ] || { echo "::error::$LABEL runs macOS $got, not ${LABEL##*-}"; exit 1; }
+          printf '%s\n' "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/forbidden-words.txt"
+          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" bash .github/test.sh ./...
       # v8.0.2
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release
-          path: release
-      - name: draft
-        id: draft
+          path: ${{ runner.temp }}/release
+      - name: README's lines for this system, from the run's files
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ inputs.commit }}
-          TAG: ${{ needs.build.outputs.tag }}
-        run: go tool mingos-release draft --commit "$COMMIT" --tag "$TAG" --from release
+          COMMIT: ${{ github.sha }}
+        run: bash .github/smoke.sh page "$RUNNER_TEMP/release"
 
-  # After the draft: a run that found the tag taken leaves nothing in the
-  # public transparency log.
   attest:
-    needs: [draft]
-    if: inputs.stage == 'draft'
+    needs: [smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -151,17 +154,12 @@ jobs:
         with:
           subject-path: 'release/*'
 
-  smoke:
-    needs: [attest]
-    if: inputs.stage == 'draft'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
-    runs-on: ${{ matrix.os }}
+  draft:
+    needs: [build, attest]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -169,63 +167,39 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release
-          path: ${{ runner.temp }}/release
-      - name: README's lines for this system, from the run's files
-        shell: bash
+          path: release
+      - name: draft
         env:
-          COMMIT: ${{ inputs.commit }}
-        run: bash .github/smoke.sh page "$RUNNER_TEMP/release"
-
-  summary:
-    needs: [draft, smoke]
-    if: inputs.stage == 'draft'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: the draft's id
-        env:
-          DRAFT_ID: ${{ needs.draft.outputs.draft_id }}
-        run: |
-          [ -n "$DRAFT_ID" ]
-          printf '%s\n' "$DRAFT_ID" > draft_id
-          echo "draft $DRAFT_ID passed on every machine"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: draft-id
-          path: draft_id
-          if-no-files-found: error
-          retention-days: 1
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: bash .github/release.sh draft "$TAG" "$GITHUB_SHA" release
 
   publish:
-    needs: [guard]
     if: inputs.stage == 'publish'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: write
-      actions: read
+    outputs:
+      commit: ${{ steps.publish.outputs.commit }}
     steps:
+      - name: only from main
+        run: '[ "$GITHUB_REF" = refs/heads/main ]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version: '1.27.4'
-          cache: false
       - name: publish
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ inputs.commit }}
           DRAFT_ID: ${{ inputs.draft_id }}
-          SUMS: ${{ inputs.sums }}
-        run: go tool mingos-release publish-draft --commit "$COMMIT" --draft-id "$DRAFT_ID" --sums "$SUMS" --yes
+          FINGERPRINT: ${{ inputs.fingerprint }}
+        run: bash .github/release.sh publish "$DRAFT_ID" "$FINGERPRINT"
 
   # Red here, the release is public all the same: fix it in the next
   # version.
   installed:
     needs: [publish]
-    if: inputs.stage == 'publish'
     strategy:
       fail-fast: false
       matrix:
@@ -241,5 +215,5 @@ jobs:
       - name: README's lines for this system, as they are
         shell: bash
         env:
-          COMMIT: ${{ inputs.commit }}
+          COMMIT: ${{ needs.publish.outputs.commit }}
         run: bash .github/smoke.sh latest

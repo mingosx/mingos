@@ -83,9 +83,8 @@ func helpCommand(hint string, isProgram func(string) bool, needWord bool) []stri
 // program started (the same file). Either way that command, run as those
 // words, exits 0. Which of the words the hint names is left open: their
 // help is one document.
-//
-//mingos:tier 2
 func TestAUsageErrorHintsAHelpCommandThatRunsWhereItIsRead(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	src := copyRelease(t, rel)

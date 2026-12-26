@@ -42,6 +42,7 @@ func ppUnixPathProblems(text string, want ...string) []string {
 // mingos, the repository, the release address, a relative path and a
 // Windows directory ending in mingos beside it passes.
 func TestSkillGivesTheRootAtTheInstallersUnixPlace(t *testing.T) {
+	t.Parallel()
 	const home = "/sample-home"
 	pl, err := layout.Resolve(basedir.Env{Home: home})
 	if err != nil {

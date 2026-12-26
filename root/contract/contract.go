@@ -52,8 +52,6 @@ type Manifest struct {
 }
 
 // Problem says why a manifest is not used.
-//
-//mingos:enum
 type Problem string
 
 // The problems a manifest can have; Problems describes each.

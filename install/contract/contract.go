@@ -1,12 +1,9 @@
-// Package contract is the release format the installer reads and the
-// release tool (tools/mingos-release) writes: which programs a release
-// holds, for which systems, how their files are named, SHA256SUMS, how a
-// release is tagged, where the development machine keeps its release
-// directory, and what the installer says about itself on --version. Both
-// sides use this one definition; neither spells any of it out again.
+// Package contract is the release format the installer reads and
+// .github/build.sh writes: how the files of a release are named, FORMAT,
+// SHA256SUMS, and what the installer says about itself on --version.
 //
-// A release directory holds, for each system of Platforms, the programs
-// of Programs as bare files named FileName(program, goos, goarch); FORMAT,
+// A release directory holds, for each system mingos is released for, the
+// two programs as bare files named FileName(program, goos, goarch); FORMAT,
 // the release format's version (FormatName); and SHA256SUMS in the format
 // of `shasum -a 256` naming each of the others by its bare file name. A
 // reader reads FORMAT first and refuses a release whose version it does
@@ -22,9 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -49,21 +43,6 @@ var (
 	Installer = Program{Name: InstallerName, Package: "install/cmd/mingos-install"}
 )
 
-// Programs are the programs every release holds, the root first.
-var Programs = []Program{Root, Installer}
-
-// Platform is one system a release holds programs for.
-type Platform struct{ GOOS, GOARCH string }
-
-// Platforms are the systems every release holds programs for. No Intel Mac:
-// the customers' Macs are Apple silicon.
-var Platforms = []Platform{
-	{GOOS: "darwin", GOARCH: "arm64"},
-	{GOOS: "linux", GOARCH: "amd64"},
-	{GOOS: "linux", GOARCH: "arm64"},
-	{GOOS: "windows", GOARCH: "amd64"},
-}
-
 // FileName is the file name of program built for goos and goarch in a
 // release: <program>_<goos>_<goarch>, with .exe on Windows.
 func FileName(program, goos, goarch string) string {
@@ -76,19 +55,6 @@ func FileName(program, goos, goarch string) string {
 
 // SumsName is the file of the fingerprints.
 const SumsName = "SHA256SUMS"
-
-// Files are the names of every file of a release: each program for each
-// platform, FORMAT and SHA256SUMS; sorted.
-func Files() []string {
-	names := []string{FormatName, SumsName}
-	for _, pl := range Platforms {
-		for _, p := range Programs {
-			names = append(names, FileName(p.Name, pl.GOOS, pl.GOARCH))
-		}
-	}
-	slices.Sort(names)
-	return names
-}
 
 // ParseSums reads SHA256SUMS: one "<hex> <mode><name>" line per file, the
 // mode a space (text) or * (binary), blank lines skipped. Every other line
@@ -121,58 +87,6 @@ func ParseSums(data []byte) (map[string]string, error) {
 	return sums, nil
 }
 
-// FormatSums writes SHA256SUMS for sums (bare file name → lower-case hex):
-// "<hex>  <name>\n" per file, sorted by name — what `shasum -a 256 -c` and
-// `sha256sum -c` read in the release directory. A name that is not bare,
-// or a fingerprint that is not a SHA-256, is a bug of the writer.
-func FormatSums(sums map[string]string) []byte {
-	names := make([]string, 0, len(sums))
-	for n := range sums {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	var b bytes.Buffer
-	for _, n := range names {
-		sum := sums[n]
-		if n == "" || filepath.Base(n) != n || strings.ContainsAny(n, "/\\\n") {
-			panic(fmt.Sprintf("contract: %q is not a bare file name", n))
-		}
-		if _, err := hex.DecodeString(sum); err != nil || len(sum) != sha256.Size*2 || strings.ToLower(sum) != sum {
-			panic(fmt.Sprintf("contract: %q is not a lower-case hex SHA-256", sum))
-		}
-		fmt.Fprintf(&b, "%s  %s\n", sum, n)
-	}
-	return b.Bytes()
-}
-
-// Tag is the tag of the release of version: v<version>.
-func Tag(version string) string { return "v" + version }
-
-// releaseVersion is the version a release carries: three numbers, no
-// leading zero, no suffix (no -beta: the version stays below 1.0.0
-// instead).
-var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-
-// IsReleaseVersion says whether version may be a release's.
-func IsReleaseVersion(version string) bool { return releaseVersion.MatchString(version) }
-
-// IsReleaseTag says whether tag is the tag of a release's version.
-func IsReleaseTag(tag string) bool {
-	v, ok := strings.CutPrefix(tag, "v")
-	return ok && IsReleaseVersion(v)
-}
-
-// FixedDir is where the development machine keeps its release directory,
-// as path elements below the cache base directory (shared/basedir.Cache):
-// the release tool's build writes it when given no other directory.
-func FixedDir() []string { return []string{"mingos", "release"} }
-
-// FixedReleaseDir is the fixed release directory below the cache base
-// directory cache.
-func FixedReleaseDir(cache string) string {
-	return filepath.Join(append([]string{cache}, FixedDir()...)...)
-}
-
 // Identity is what the installer says about itself on `mingos-install
 // --version`: one JSON object on stdout. Every other output of the
 // installer carries the same fields.
@@ -201,11 +115,8 @@ func DecodeIdentity(data []byte) (Identity, error) {
 // newline. It is listed in SHA256SUMS like every other file of a release.
 const FormatName = "FORMAT"
 
-// FormatVersion is the release format this code writes and reads.
+// FormatVersion is the release format this code reads.
 const FormatVersion = 1
-
-// FormatFile is the content of FORMAT for this code's release format.
-func FormatFile() []byte { return []byte(strconv.Itoa(FormatVersion) + "\n") }
 
 // ParseFormat reads the content of FORMAT: one decimal number, at least 1,
 // without a leading zero, then at most one newline. Anything else — no

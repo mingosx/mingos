@@ -16,8 +16,6 @@ import (
 // modified field for a clean build (false) and for a build that recorded
 // nothing (null, decoded as nil) — the real outputs of the real root,
 // decoded by the contract.
-//
-//mingos:tier 2
 func TestTheRootsVersionOutputDecodesThroughTheContract(t *testing.T) {
 	w := newWorld(t)
 	r := w.run(w.env(), "--version")

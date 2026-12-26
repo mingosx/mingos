@@ -277,8 +277,6 @@ func clearLeftovers(target string) error {
 }
 
 // dirFate is what removeIfEmpty did with a directory.
-//
-//mingos:enum
 type dirFate int
 
 const (

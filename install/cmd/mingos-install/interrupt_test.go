@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -206,9 +207,8 @@ func (w *world) converged(r result, rel release, bystander string, s0 map[string
 // after undoing that install by hand back to the furnished home; the rerun
 // is the first install command again, and an uninstall after it gives the
 // home back. Preset states, not real kills.
-//
-//mingos:tier 2
 func TestEveryPresetFirstInstallPrefixConvergesOnRerun(t *testing.T) {
+	t.Parallel()
 	b := built(t, "B")
 	for _, st := range prefixes {
 		t.Run(st.name, func(t *testing.T) {
@@ -270,9 +270,8 @@ func TestEveryPresetFirstInstallPrefixConvergesOnRerun(t *testing.T) {
 // while stopped, the root answers with B's commit once it is in place and
 // A's before; the rerun of B's installer converges to B and an uninstall
 // after it gives the home back.
-//
-//mingos:tier 2
 func TestEveryPresetUpgradePrefixConvergesOnRerun(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	for _, st := range prefixes {
 		t.Run(st.name, func(t *testing.T) {
@@ -309,9 +308,8 @@ func TestEveryPresetUpgradePrefixConvergesOnRerun(t *testing.T) {
 // command with a whole release converges to B. A real kill, while reading;
 // the kill between placing and renaming is in the lock tests below, the
 // states between commit points are the preset ones above.
-//
-//mingos:tier 2
 func TestKilledWhileReadingTheReleaseTheOldRootStillWorksAndARerunConverges(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	w := newWorld(t)
 	w.furnish()
@@ -330,6 +328,18 @@ func TestKilledWhileReadingTheReleaseTheOldRootStillWorksAndARerunConverges(t *t
 	w.converged(r, release{dir: good, commit: b.commit, files: b.files}, w.bystander(), s0)
 }
 
+// versionGate is the pipe the gate release's --version waits on. Its place
+// is built into that release, so one test has it at a time: the next one
+// gets it when this one has ended.
+func versionGate(t *testing.T) *fifoGate {
+	t.Helper()
+	versionGateUse.Lock()
+	t.Cleanup(versionGateUse.Unlock)
+	return newFifoAt(t, probeLog("root-gate"), []byte("go\n"))
+}
+
+var versionGateUse sync.Mutex
+
 // pauseAtVersion starts the installer on a copy of the gate release and
 // returns once it is running the new root's --version on its temporary
 // file (怎么做「在临时文件上跑 `--version`」, in the lock, after the temporary
@@ -337,7 +347,7 @@ func TestKilledWhileReadingTheReleaseTheOldRootStillWorksAndARerunConverges(t *t
 func (w *world) pauseAtVersion(t *testing.T, installer string) (*proc, *fifoGate, release) {
 	t.Helper()
 	g := built(t, "root-gate")
-	gate := newFifoAt(t, probeLog("root-gate"), []byte("go\n"))
+	gate := versionGate(t)
 	src := copyRelease(t, g)
 	p := w.start(runOpts{}, installer, w.env(), "install", "--from", src)
 	gate.waitReader(t, p, time.Minute)
@@ -353,9 +363,8 @@ func (w *world) pauseAtVersion(t *testing.T, installer string) (*proc, *fifoGate
 // target is that very temporary file — the same identity — and the
 // temporary file is gone. Removing and writing anew, or writing in place,
 // gives the target another identity than the temporary file had.
-//
-//mingos:tier 2
 func TestTheRootIsReplacedByRenamingTheTemporaryFileBesideIt(t *testing.T) {
+	t.Parallel()
 	a := built(t, "A")
 	for _, upgrade := range []bool{false, true} {
 		name := "first install"
@@ -378,7 +387,7 @@ func TestTheRootIsReplacedByRenamingTheTemporaryFileBesideIt(t *testing.T) {
 				p, gate, g = w.pauseAtVersion(t, installer)
 			} else {
 				src := copyRelease(t, built(t, "root-gate"))
-				gate = newFifoAt(t, probeLog("root-gate"), []byte("go\n"))
+				gate = versionGate(t)
 				p = w.start(runOpts{}, installerIn(src), w.env(), "install", "--from", src)
 				gate.waitReader(t, p, time.Minute)
 				g = built(t, "root-gate")
@@ -421,9 +430,8 @@ func TestTheRootIsReplacedByRenamingTheTemporaryFileBesideIt(t *testing.T) {
 // busy or outlasted this test's one-minute bound — and C is installed
 // whole, the holder's temporary files and in-flight record gone. «At once»
 // is not timed here beyond that bound.
-//
-//mingos:tier 2
 func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
+	t.Parallel()
 	a, c := built(t, "A"), built(t, "C")
 	w := newWorld(t)
 	w.furnish()
@@ -451,9 +459,8 @@ func TestWhenTheLockHolderIsKilledTheNextInstallGetsTheLock(t *testing.T) {
 // caught here. What the second needs: a lock wait longer than the time it
 // is watched for (up to five seconds when its open lock file is not seen)
 // plus the rest of the first install once that is let through.
-//
-//mingos:tier 2
 func TestASecondInstallWaitsForTheLockAndThenInstallsAlone(t *testing.T) {
+	t.Parallel()
 	a, b, c := built(t, "A"), built(t, "B"), built(t, "C")
 	w := newWorld(t)
 	w.firstInstall(copyRelease(t, a))

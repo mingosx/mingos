@@ -368,8 +368,6 @@ func wordsFree(dir string, words []contract.Word) error {
 }
 
 // kind is what is at a path.
-//
-//mingos:enum
 type kind string
 
 const (

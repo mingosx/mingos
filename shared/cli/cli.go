@@ -2,8 +2,8 @@
 // boundary: the exit-code tiers shared by all commands, the error object,
 // JSON Lines output that knows what a broken pipe means for the command, a
 // top level that turns a crash into the program's registered code, the
-// goroutine wrapper that routes a crash there too, terminal detection and
-// ending the process the way the platform marks an abort.
+// goroutine wrapper that routes a crash there too, and ending the process
+// the way the platform marks an abort.
 //
 // Each program keeps its own code table and version; this package only
 // fixes the parts that are the same for every command.
@@ -123,13 +123,6 @@ func (l *Lines) Emit(v any) error {
 		return ErrBrokenPipe
 	}
 	return nil
-}
-
-// Broken reports whether the reader has gone away.
-func (l *Lines) Broken() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return errors.Is(l.err, ErrBrokenPipe)
 }
 
 var crash struct {

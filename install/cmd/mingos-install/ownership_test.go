@@ -18,9 +18,8 @@ import (
 // here: where case folds, MINGOS is the target and must be refused; where
 // it does not, it is another file — the install goes ahead and leaves it as
 // it was.
-//
-//mingos:tier 2
 func TestAMingosTheInstallerDidNotPutThereIsRefusedAndNothingIsWritten(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	rows := []struct {
 		name    string
@@ -86,9 +85,8 @@ func TestAMingosTheInstallerDidNotPutThereIsRefusedAndNothingIsWritten(t *testin
 // claiming it; nothing written but the lock (directory times, TMPDIR and
 // working directory included); uninstall claimed elsewhere is the same
 // refusal.
-//
-//mingos:tier 2
 func TestAnotherManifestClaimingTheInstallersWordIsRefusedAndNothingIsWritten(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	for _, word := range []string{"install", "uninstall"} {
 		t.Run(word, func(t *testing.T) {

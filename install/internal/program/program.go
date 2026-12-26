@@ -42,8 +42,6 @@ func NewIdentity(version string, info *debug.BuildInfo) Identity {
 
 // Code is an error code of the installer, the "code" of its error objects.
 // Codes are split by what the caller does next.
-//
-//mingos:enum
 type Code string
 
 // The installer's error codes; the table below describes each.
