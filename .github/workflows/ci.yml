@@ -26,6 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        bad: [assertion, no-words, skip, none-selected]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -38,14 +39,28 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: probe only, break the tree
+        shell: bash
+        env:
+          BAD: ${{ matrix.bad }}
+        run: |
+          # The axis of this probe is taken out of the tree under test: its
+          # own test of this file wants the matrix as it is.
+          sed '/^        bad: /d' .github/workflows/ci.yml > t && mv t .github/workflows/ci.yml
+          f=install/internal/layout/layout_test.go
+          case $BAD in
+          assertion) sed 's/"programs", "mingos-install.exe"/"programs", "mingos-other.exe"/' $f > t && mv t $f ;;
+          skip) awk '{print} /^func TestTempNameStays/{print "\tt.Skip(\"probe\")"}' $f > t && mv t $f ;;
+          esac
+          git diff
       # Without the secret the list is empty, and the scan for its words red.
       - name: test
         shell: bash
         env:
-          FORBIDDEN_WORDS: ${{ secrets.MINGOS_FORBIDDEN_WORDS }}
+          FORBIDDEN_WORDS: ${{ matrix.bad != 'no-words' && secrets.MINGOS_FORBIDDEN_WORDS || '' }}
         run: |
           printf '%s\n' "$FORBIDDEN_WORDS" > "$RUNNER_TEMP/forbidden-words.txt"
-          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" bash .github/test.sh ./...
+          MINGOS_FORBIDDEN_WORDS_FILE="$RUNNER_TEMP/forbidden-words.txt" bash .github/test.sh ${{ matrix.bad == 'none-selected' && '-run ^TestThereIsNoSuchTest$' || '' }} ./...
       - name: probe only, names a sealed Windows would leave behind
         if: always()
         shell: bash
