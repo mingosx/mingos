@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -170,39 +172,72 @@ func TestARecordThatCannotBeUsedStopsEveryWord(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 干净的开局 他要什么「程序还在就不许报已卸载」. Oracle: a home that is now at
-// another path, moved there or copied, so that its record names the programs
-// of the old one: record_missing, for no record says whose the ones here are;
-// they and the record stay, and so do the programs of a home copied from.
-func TestAnUninstallLeavesAHomeWhoseRecordIsOfAnotherPath(t *testing.T) {
+// Intent 2026-12-26 干净的开局 他要什么「程序还在就不许报已卸载」「目录里别人的文件都不碰」. Oracle: a home
+// that is now at another path, moved there or copied, so that its record
+// names the programs of the old one. An uninstall says record_missing and
+// touches nothing; whoever then removes by hand what each error names, in
+// this home, gets through an uninstall, an install and an uninstall; and the
+// home it came from stays as the move left it.
+func TestARecordOfAHomeAtAnotherPathIsNoRecord(t *testing.T) {
 	for name, move := range map[string]func(from, to string) error{
 		"moved":  os.Rename,
 		"copied": func(from, to string) error { return os.CopyFS(to, os.DirFS(from)) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			from, to := filepath.Join(t.TempDir(), "home"), filepath.Join(t.TempDir(), "home")
-			a, old := releaseOf("A"), homeIn(t, from)
-			put(t, old, a)
+			old, dir := t.TempDir(), t.TempDir()
+			from, to := filepath.Join(old, "home"), filepath.Join(dir, "home")
+			a := releaseOf("A")
+			put(t, homeIn(t, from), a)
 			if err := move(from, to); err != nil {
 				t.Fatal(err)
 			}
+			left := tree(t, old)
 			c := homeIn(t, to)
+
 			r, err := Uninstall(c)
 			var e *program.Error
 			if !errors.As(err, &e) || e.Code != "record_missing" {
 				t.Errorf("got %s, %v; want record_missing", r.Outcome, err)
 			}
-			homes := []Config{c}
-			if name == "copied" {
-				homes = append(homes, old)
+			holds(t, c.Places.Root, a.Root.Data)
+			holds(t, c.Places.Installer, a.Installer.Data)
+
+			for _, word := range []string{"uninstall", "install", "uninstall"} {
+				byHand(t, to, func() error {
+					_, err := words[word](c, releaseOf("B"))
+					return err
+				})
 			}
-			for _, h := range homes {
-				holds(t, h.Places.Root, a.Root.Data)
-				holds(t, h.Places.Installer, a.Installer.Data)
-				if _, err := os.Lstat(h.Places.Receipt); err != nil {
-					t.Error(err)
-				}
+			if _, err := os.Lstat(c.Places.Root); err == nil {
+				t.Errorf("%s is still there", c.Places.Root)
 			}
+			sameTree(t, left, tree(t, old))
 		})
 	}
+}
+
+// byHand does word until it goes through, each time removing what its error
+// names, which must lie in home.
+func byHand(t *testing.T, home string, word func() error) {
+	t.Helper()
+	for range 4 {
+		err := word()
+		if err == nil {
+			return
+		}
+		var e *program.Error
+		if !errors.As(err, &e) {
+			t.Fatal(err)
+		}
+		details, _ := json.Marshal(e.Details) // as the caller gets them
+		var named struct{ Path string }
+		_ = json.Unmarshal(details, &named) // no path: ""
+		if !strings.HasPrefix(named.Path, home+string(filepath.Separator)) {
+			t.Fatalf("%v names %q, not in this home", err, named.Path)
+		}
+		if err := os.Remove(named.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Fatal("following the errors leads nowhere")
 }
