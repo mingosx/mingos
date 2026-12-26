@@ -4,15 +4,12 @@
 # home; the installed root answers --version with the commit; then README's
 # uninstall line, and nothing of mingos is left there.
 #
-# A plain file, not an executable one: started as bash .github/smoke.sh
-# (the verdict's copy on Windows loses a file's executable bit; AGENTS.md).
-#
 #   bash .github/smoke.sh page <dir>
-#                        the draft stage: the lines and this checkout's
-#                        scripts, their two addresses replaced by a local
-#                        server's; it serves the scripts and the release in
-#                        <dir>, the run's own files (the same bytes as the
-#                        draft's)
+#                        the draft stage: the public release first, by the
+#                        line as it is; then, over it, the lines and this
+#                        checkout's scripts, their two addresses replaced by
+#                        a local server's; it serves the scripts and the
+#                        release in <dir>, the run's own files
 #   bash .github/smoke.sh latest
 #                        the publish stage: the lines as they are
 #
@@ -27,6 +24,12 @@ main=https://raw.githubusercontent.com/mingosx/mingos/main/
 latest=https://github.com/mingosx/mingos/releases/latest/download/
 home=$RUNNER_TEMP/smoke-home
 mkdir -p "$home"
+
+if [ "$RUNNER_OS" = Windows ]; then
+	install=install.ps1 uninstall=uninstall.ps1 root=$home/Programs/mingos/mingos.exe
+else
+	install=install.sh uninstall=uninstall.sh root=$home/.local/bin/mingos
+fi
 
 # local_page serves the scripts and the release in directory $1 on this
 # machine, and sets served, the address the lines get in place of main.
@@ -61,19 +64,19 @@ run() {
 
 served=$main
 case "$mode" in
-page) local_page "$2" ;;
+page)
+	# The line ends well even when its script did not come (the shell's
+	# pipe): only the root's answer says the public release is there.
+	run "$install"
+	"$root" --version
+	local_page "$2"
+	;;
 latest) ;;
 *)
 	echo "::error::bash .github/smoke.sh page <dir> | bash .github/smoke.sh latest"
 	exit 1
 	;;
 esac
-
-if [ "$RUNNER_OS" = Windows ]; then
-	install=install.ps1 uninstall=uninstall.ps1 root=$home/Programs/mingos/mingos.exe
-else
-	install=install.sh uninstall=uninstall.sh root=$home/.local/bin/mingos
-fi
 
 run "$install"
 version=$("$root" --version)

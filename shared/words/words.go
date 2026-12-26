@@ -1,6 +1,5 @@
 // Package words reads the private list of words this public repository and
-// its products must not hold: the one parse of its format, shared by the
-// repository's own scan (repo_test.go) and the release tool.
+// its products must not hold, for the repository's own scan (repo_test.go).
 //
 // The format: one word per line, case ignored; a line starting with # is a
 // comment (it may be indented); " !docs" after a word — one space, lower
@@ -14,24 +13,15 @@ package words
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode"
-
-	"github.com/mingosx/mingos/shared/cli"
 )
 
 // marker is what follows a word kept out of docs/.
 const marker = " !docs"
-
-// readLimit bounds reading the list: a file is read at once; a list given
-// on standard input (the path /dev/stdin) that nobody writes or closes
-// would otherwise be waited on for ever.
-const readLimit = 10 * time.Second
 
 // Word is one word of the list.
 type Word struct {
@@ -60,14 +50,14 @@ func Parse(data []byte) ([]Word, error) {
 	return out, nil
 }
 
-// Load reads the list at path, which must be absolute, readable within
-// readLimit, of the format and hold a word. The error says which; it names
-// neither a word nor the path.
+// Load reads the list at path, which must be absolute, readable, of the
+// format and hold a word. The error says which; it names neither a word
+// nor the path.
 func Load(path string) ([]Word, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("the word list's path is not absolute")
 	}
-	data, err := read(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		var pe *fs.PathError
 		if errors.As(err, &pe) {
@@ -83,32 +73,4 @@ func Load(path string) ([]Word, error) {
 		return nil, errors.New("the word list holds no word")
 	}
 	return words, nil
-}
-
-// read reads the whole file at path within readLimit. Past it the reading
-// is given up and left blocked; the caller ends soon after.
-func read(path string) ([]byte, error) {
-	type result struct {
-		data []byte
-		err  error
-	}
-	done := make(chan result, 1)
-	cli.Go(func() {
-		f, err := os.Open(path)
-		if err != nil {
-			done <- result{nil, err}
-			return
-		}
-		defer f.Close()
-		data, err := io.ReadAll(f)
-		done <- result{data, err}
-	})
-	timer := time.NewTimer(readLimit)
-	defer timer.Stop()
-	select {
-	case r := <-done:
-		return r.data, r.err
-	case <-timer.C:
-		return nil, fmt.Errorf("nothing ended it within %v (standard input left open?); give the list in a file, or close the input after it", readLimit)
-	}
 }
