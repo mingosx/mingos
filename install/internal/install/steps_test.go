@@ -1,6 +1,7 @@
 package install
 
 import (
+	"encoding/json"
 	"io/fs"
 	"maps"
 	"os"
@@ -30,6 +31,16 @@ var jobs = map[string]job{
 		put(t, c, releaseOf("A"))
 		return installSteps(t, c, "B")
 	}},
+	// Intent 2026-12-26 干净的开局 测什么「多一个程序不必再改格式」:「记录里多一个文件 → 直接卸、再装一次再卸，都卸净」.
+	"an update of an install with one program more": {"install", AlreadyInstalled, func(t *testing.T, c Config) []func() error {
+		put(t, c, releaseOf("A"))
+		more := filepath.Join(filepath.Dir(c.Places.Installer), "mingos-more")
+		if err := os.WriteFile(more, []byte("one program more\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		recordAs020(t, c, more)
+		return installSteps(t, c, "B")
+	}},
 	"an uninstall": {"uninstall", AlreadyUninstalled, func(t *testing.T, c Config) []func() error {
 		put(t, c, releaseOf("A"))
 		record, _, err := readRecord(c.Places.Receipt)
@@ -38,6 +49,32 @@ var jobs = map[string]job{
 		}
 		return new(UninstallResult).steps(c, record)
 	}},
+}
+
+// recordAs020 writes the record of what c has installed as 0.2.0 did, with
+// fields this version does not know, and more among the files.
+func recordAs020(t *testing.T, c Config, more string) {
+	t.Helper()
+	now, _, err := readRecord(c.Places.Receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []map[string]string{}
+	for _, f := range [][2]string{{"installer", c.Places.Installer}, {"manifest", c.Places.Manifest}, {"root", c.Places.Root}, {"more", more}} {
+		data, err := os.ReadFile(f[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, map[string]string{"role": f[0], "path": f[1], "sha256": fingerprint(data)})
+	}
+	record, err := json.Marshal(map[string]any{"min_reader_version": 1, "min_writer_version": 1, "source": "", "commit": "A",
+		"files": files, "dirs": now.Dirs, "pending": nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.Places.Receipt, record, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func installSteps(t *testing.T, c Config, commit string) []func() error {

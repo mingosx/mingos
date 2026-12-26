@@ -48,10 +48,14 @@ func (c Config) of(commit string) Config {
 func releaseOf(commit string) release.Release {
 	file := func(name string) release.File {
 		data := []byte(name + " of " + commit + "\n")
-		sum := sha256.Sum256(data)
-		return release.File{Name: name, Data: data, SHA256: hex.EncodeToString(sum[:])}
+		return release.File{Name: name, Data: data, SHA256: fingerprint(data)}
 	}
 	return release.Release{Commit: commit, Root: file("mingos"), Installer: file("mingos-install")}
+}
+
+func fingerprint(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // put installs rel, which must go through, and checks both programs are its.
@@ -131,5 +135,37 @@ func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
 	put(t, c, releaseOf("B"))
 	for path, data := range old {
 		holds(t, filepath.Join(aside, filepath.Base(path)), data)
+	}
+}
+
+// Intent 2026-12-26 干净的开局 测什么「程序还在就不许报已卸载」:「记录缺版本数、缺文件那一栏、坏、太新 → 拒绝」.
+// Oracle: an installed home whose record is replaced: the code, for both
+// words, and the programs and that record left as they are.
+func TestARecordThatCannotBeUsedStopsEveryWord(t *testing.T) {
+	for _, r := range []struct{ name, code, record string }{
+		{"no versions", "record_unreadable", `{"commit":"A","files":[],"dirs":[]}`},
+		{"no files", "record_unreadable", `{"min_reader_version":2,"min_writer_version":2,"commit":"A","dirs":[]}`},
+		{"cut short", "record_unreadable", `{"min_reader_version":2,"min_wri`},
+		{"too new to read", "record_too_new", `{"min_reader_version":3,"min_writer_version":3,"files":[],"dirs":[]}`},
+		{"too new to write", "record_too_new", `{"min_reader_version":2,"min_writer_version":3,"files":[],"dirs":[]}`},
+	} {
+		for name, word := range words {
+			t.Run(r.name+", "+name, func(t *testing.T) {
+				c := homeIn(t, t.TempDir())
+				a := releaseOf("A")
+				put(t, c, a)
+				if err := os.WriteFile(c.Places.Receipt, []byte(r.record), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				outcome, err := word(c, releaseOf("B"))
+				var e *program.Error
+				if !errors.As(err, &e) || string(e.Code) != r.code {
+					t.Errorf("got %s, %v; want %s", outcome, err, r.code)
+				}
+				holds(t, c.Places.Root, a.Root.Data)
+				holds(t, c.Places.Installer, a.Installer.Data)
+				holds(t, c.Places.Receipt, []byte(r.record))
+			})
+		}
 	}
 }

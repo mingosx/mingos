@@ -62,21 +62,6 @@ func (w *world) nothingLeft() {
 	}
 }
 
-// recordedBy010 turns the install in w into one 0.1.0 made: its record as
-// 0.1.0's own installer wrote it (testdata/receipt-0.1.0.json, taken from
-// the public release installed into a throw-away home, its paths, commit
-// and fingerprints replaced by names), filled in for the files here and
-// naming source as the release directory. w's home held nothing before.
-func (w *world) recordedBy010(source string) {
-	w.t.Helper()
-	sample, err := os.ReadFile(filepath.Join("testdata", "receipt-0.1.0.json"))
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.writeFile(w.receiptPath(), strings.NewReplacer("@HOME@", w.home, "@SOURCE@", source, "@COMMIT@", w.rootVersion(),
-		"@INSTALLER@", sha(w.read(w.installerPath())), "@MANIFEST@", sha(w.read(w.manifestPath())), "@ROOT@", sha(w.read(w.rootPath()))).Replace(string(sample)), 0o644)
-}
-
 // Intent 2026-12-26 测什么「空的临时家目录跑安装脚本 → 根答出版本与提交；没有 `mingos-download`，脚本的临时目录
 // 已删」. Oracle: the release's bytes and commit; what is new in the home,
 // against the installer's places written out in the harness; TMPDIR, which
@@ -94,7 +79,7 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	if len(during) == 0 {
 		t.Errorf("TMPDIR was empty while the release was downloaded: it went somewhere this test does not see")
 	}
-	own := append(slices.Collect(mapValues(w.installed())), w.receiptPath(), w.lockPath())
+	own := append(w.installed(), w.receiptPath(), w.lockPath())
 	for p := range w.snap() {
 		if !slices.ContainsFunc(own, func(o string) bool { return o == p || strings.HasPrefix(o, p+"/") }) {
 			t.Errorf("the install line left %s in the home", p)
@@ -102,25 +87,15 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	}
 }
 
-// Intent 2026-12-26 测什么「装着 0.1.0、带 0.1.0 写的真样子记录再跑 → 变新版」. Oracle: release
-// B's bytes and commit over A's files under 0.1.0's record, which names
-// ~/mingos-download as its source; the new record names none, and that
-// directory is left as it was.
-func TestTheInstallLineUpdatesAnInstallThat010Recorded(t *testing.T) {
+// Intent 2026-12-26 干净的开局 怎么做「装甲、贴乙、变乙」. Oracle: release B's bytes and
+// commit over A's files.
+func TestTheInstallLineUpdatesWhatIsInstalled(t *testing.T) {
 	t.Parallel()
-	a, b := built(t, "A"), built(t, "B")
 	w := newWorld(t)
-	w.done(newPage(t, a.files, nil), installLine)
-	source := filepath.Join(w.home, "mingos-download")
-	w.writeFile(filepath.Join(source, "FORMAT"), "1\n", 0o644)
-	w.recordedBy010(source)
-	before := snapshot(source)
+	w.done(newPage(t, built(t, "A").files, nil), installLine)
+	b := built(t, "B")
 	w.done(newPage(t, b.files, nil), installLine)
 	w.hasVersion(b)
-	if rc := w.readReceipt(); rc.Source != "" {
-		t.Errorf("install record source %q; want none", rc.Source)
-	}
-	w.sameAs(before, snapshot(source), "the install line touched the old download directory")
 }
 
 // Intent 2026-12-26 测什么「再跑 → 报已装，文件与记录都没重写」. Oracle: already_installed in

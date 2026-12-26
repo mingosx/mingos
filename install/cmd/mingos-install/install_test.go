@@ -99,25 +99,15 @@ func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t 
 			}
 
 			rc := w.readReceipt()
-			if rc.MinReaderVersion != receipt.FormatVersion || rc.MinWriterVersion != receipt.FormatVersion {
-				t.Errorf("install record versions %d, %d; want %d, %d", rc.MinReaderVersion, rc.MinWriterVersion, receipt.FormatVersion, receipt.FormatVersion)
+			if rc.MinReaderVersion != 2 || rc.MinWriterVersion != 2 { // intent 2026-12-26 干净的开局「两个版本数（都抬到 2）」
+				t.Errorf("install record versions %d, %d; want 2, 2", rc.MinReaderVersion, rc.MinWriterVersion)
 			}
-			if rc.Source != "" || rc.Commit != rel.commit || rc.Pending != nil { // intent 2026-12-26「安装记录里的来源字段留着、永远写空」
-				t.Errorf("install record source %q, commit %q, pending %+v; want no source, %q and nothing in flight", rc.Source, rc.Commit, rc.Pending, rel.commit)
+			if rc.Commit != rel.commit || rc.Pending != nil {
+				t.Errorf("install record commit %q, pending %+v; want %q and nothing in flight", rc.Commit, rc.Pending, rel.commit)
 			}
-			roles := map[receipt.Role]receipt.File{}
-			for _, f := range rc.Files {
-				roles[f.Role] = f
-			}
-			for role, p := range w.installed() {
-				f, ok := roles[role]
-				switch {
-				case !ok:
-					t.Errorf("install record lists no %s file", role)
-				case f.Path != p:
-					t.Errorf("install record: %s at %q; want %q", role, f.Path, p)
-				case f.SHA256 != sha(w.read(p)):
-					t.Errorf("install record: %s fingerprint %s is not the file's (%s)", role, f.SHA256, sha(w.read(p)))
+			for _, p := range w.installed() {
+				if !slices.ContainsFunc(rc.Files, func(f receipt.File) bool { return f.Path == p && f.SHA256 == sha(w.read(p)) }) {
+					t.Errorf("install record lists no %s with the file's fingerprint: %+v", p, rc.Files)
 				}
 			}
 			if len(rc.Files) != 3 {
@@ -171,42 +161,14 @@ func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t 
 	}
 }
 
-// Intent 测什么「提交一行根的改动…」:「装一个更早的提交也换上」; 怎么做「换不换只看提交号与已装的同不同，
-// 不分新旧」; intent 2026-12-26 不做的「拒绝装旧版（留着会堵死退回旧版的路）」,
-// 「安装记录里的来源字段留着、永远写空」.
-// Oracle: release A's bytes and commit after B was installed; the source
-// echoed as given on the command line, and none in the record.
-func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommit(t *testing.T) {
-	t.Parallel()
-	a, b := built(t, "A"), built(t, "B")
-	w := newWorld(t)
-	w.firstInstall(copyRelease(t, b))
-	other := copyRelease(t, a)
-
-	obj := w.rootRun(w.env(), "install", "--from", other).outcome(t, "installed")
-	src := field[struct {
-		Path string `json:"path"`
-		From string `json:"from"`
-	}](t, obj, "source")
-	if !sameDir(src.Path, other) || src.From != "option" {
-		t.Errorf("source echoed as %+v; want path %s from the option", src, other)
-	}
-	w.hasVersion(a)
-	if rc := w.readReceipt(); rc.Source != "" {
-		t.Errorf("install record source %q; want none", rc.Source)
-	}
-}
-
 // Intent 2026-12-26 怎么做「这是唯一入口」「不带 `--from`、发布目录坏了的提示指向安装那一行」: an
 // install that has nothing sound to install from says how to get it, and
 // that is README's install line — nothing about a directory to build.
 // Oracle: by hand per row, the code and README's line in the hint; the
-// world as before. The row over an install that 0.1.0
-// recorded has its release directory still there, whole: the record's
-// source is read and not used.
+// world as before.
 func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T) {
 	t.Parallel()
-	a, b := built(t, "A"), built(t, "B")
+	a := built(t, "A")
 	for _, r := range []struct {
 		name, code string
 		run        func(t *testing.T, w *world) func() result
@@ -214,11 +176,6 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 		{"no --from on a fresh home", "no_source", func(t *testing.T, w *world) func() result {
 			src := copyRelease(t, a)
 			return func() result { return w.run(installerIn(src), w.env(), "install") }
-		}},
-		{"no --from over an install 0.1.0 recorded", "no_source", func(t *testing.T, w *world) func() result {
-			w.firstInstall(copyRelease(t, a))
-			w.recordedBy010(copyRelease(t, b))
-			return func() result { return w.rootRun(w.env(), "install") }
 		}},
 		{"--from a directory that is not there", "no_source", func(t *testing.T, w *world) func() result {
 			src := copyRelease(t, a)
@@ -385,43 +342,30 @@ func TestAReadOnlyReleaseDirectoryInstallsAndIsLeftUnwritten(t *testing.T) {
 	w.sameAs(before, snapshotWith(true, src), "the install wrote into the release directory")
 }
 
-// Intent 怎么做「安装程序在数据基准下 `mingos/programs/mingos-install`」「安装记录在数据基准下」「锁是缓存基准
-// 下 `mingos/install.lock`」; the root finds its manifests in
-// contract.ComponentsDir, which follows XDG_DATA_HOME (root/contract/FORMAT.md
-// 「Where」). Oracle: with XDG_DATA_HOME and XDG_CACHE_HOME pointing inside
-// the world, the installer, the manifest and the record land below the
-// first, the lock below the second, the root in $HOME/.local/bin (the
-// programs base has no variable); the root's help, under the same
-// environment, sees both words.
-func TestTheDataAndCacheBasesFollowTheXDGVariables(t *testing.T) {
+// Intent 2026-12-26 干净的开局 测什么「固定放在家目录下同一个位置」:「设了两个 XDG 变量 → 装、更新、卸都在原处，变量指
+// 的目录不出现」. Oracle: the places of the harness, written out; the update
+// and the uninstall go through the installed root, which has to find its
+// component under the same variables; the home as before afterwards.
+func TestTheXDGVariablesMoveNothing(t *testing.T) {
 	t.Parallel()
-	rel := built(t, "A")
+	a, b := built(t, "A"), built(t, "B")
 	w := newWorld(t)
-	data, cache := filepath.Join(w.base, "xdg-data"), filepath.Join(w.base, "xdg-cache")
-	env := w.env("XDG_DATA_HOME="+data, "XDG_CACHE_HOME="+cache)
-	src := copyRelease(t, rel)
-	w.run(installerIn(src), env, "install", "--from", src).outcome(t, "installed")
-	for _, p := range []string{
-		w.rootPath(),
-		filepath.Join(data, "mingos", "programs", "mingos-install"),
-		filepath.Join(data, "mingos", "components", "install.json"),
-		filepath.Join(data, "mingos", "install", "receipt.json"),
-		filepath.Join(cache, "mingos", "install.lock"),
-	} {
-		if !exists(p) {
-			t.Errorf("%s is not there", p)
-		}
+	w.furnish()
+	elsewhere := filepath.Join(w.base, "xdg")
+	env := w.env("XDG_DATA_HOME="+filepath.Join(elsewhere, "data"), "XDG_CACHE_HOME="+filepath.Join(elsewhere, "cache"))
+	first, next := copyRelease(t, a), copyRelease(t, b)
+	before := w.snap()
+	w.run(installerIn(first), env, "install", "--from", first).outcome(t, "installed")
+	w.hasVersion(a)
+	if !exists(w.lockPath()) {
+		t.Errorf("the lock is not at %s", w.lockPath())
 	}
-	if exists(w.dataDir()) {
-		t.Errorf("%s was made though XDG_DATA_HOME names another data base", w.dataDir())
-	}
-	r := w.rootRun(env, "--help")
-	claim := map[string]string{}
-	for _, x := range field[[]helpWord](t, r.one(t), "words") {
-		claim[x.Name] = x.Component
-	}
-	if claim["install"] != "install" || claim["uninstall"] != "install" {
-		t.Errorf("mingos --help under the same XDG_DATA_HOME: words %v; want install and uninstall from the component install", claim)
+	w.rootRun(env, "install", "--from", next).outcome(t, "installed")
+	w.hasVersion(b)
+	w.rootRun(env, "uninstall").outcome(t, "uninstalled")
+	w.sameAfterUninstall(before, w.snap(), "after uninstall the home differs from before the install")
+	if exists(elsewhere) {
+		t.Errorf("%s was made: the variables were followed", elsewhere)
 	}
 }
 

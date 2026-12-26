@@ -151,26 +151,3 @@ func TestTheInstallerReadsFormatFirstAndRefusesANewerOrMissingOne(t *testing.T) 
 		}
 	}
 }
-
-// Intent 测什么「⑥…`--help` 列出这个格式」; 开发标准「3.5」(the machine-readable
-// self-description reports the formats and their versions). Guards: an
-// installer that reads FORMAT while its help keeps silent about which
-// version it reads, so a caller cannot tell an installer that will refuse
-// a newer release from one that will not.
-// Oracle: help's formats hold the release format, named release, at
-// version 1, beside the install record (receipt, version 1) already there.
-func TestHelpListsTheReleaseFormatTheInstallerReads(t *testing.T) {
-	t.Parallel()
-	doc := installerHelp(t)
-	var release, receipt bool
-	for _, f := range field[[]struct {
-		Name    string `json:"name"`
-		Version int    `json:"version"`
-	}](t, doc, "formats") {
-		release = release || (f.Name == "release" && f.Version == 1)
-		receipt = receipt || (f.Name == "receipt" && f.Version == 1)
-	}
-	if !release || !receipt {
-		t.Errorf("help's formats %s; want the release format (release, version 1) and the install record (receipt, version 1)", doc["formats"])
-	}
-}

@@ -272,11 +272,9 @@ func (w *world) receiptPath() string  { return filepath.Join(w.dataDir(), "insta
 func (w *world) cacheDir() string     { return filepath.Join(w.home, ".cache", "mingos") }
 func (w *world) lockPath() string     { return filepath.Join(w.cacheDir(), "install.lock") }
 
-// installed lists the three installed files, by role.
-func (w *world) installed() map[receipt.Role]string {
-	return map[receipt.Role]string{
-		receipt.RoleRoot: w.rootPath(), receipt.RoleInstaller: w.installerPath(), receipt.RoleManifest: w.manifestPath(),
-	}
+// installed lists the three installed files.
+func (w *world) installed() []string {
+	return []string{w.rootPath(), w.installerPath(), w.manifestPath()}
 }
 
 // furnish gives the home the shape of the real machine (intent:「现在里面有一个
@@ -726,16 +724,6 @@ func (w *world) hasVersion(rel release) {
 	}
 	if c := w.rootVersion(); c != rel.commit {
 		w.t.Errorf("mingos --version reports commit %q; want %q", c, rel.commit)
-	}
-}
-
-func mapValues[K comparable, V any](m map[K]V) func(func(V) bool) {
-	return func(yield func(V) bool) {
-		for _, v := range m {
-			if !yield(v) {
-				return
-			}
-		}
 	}
 }
 

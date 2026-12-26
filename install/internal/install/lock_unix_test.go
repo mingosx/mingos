@@ -4,8 +4,6 @@ package install
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -98,8 +96,7 @@ func bigReleaseOf(commit string) release.Release {
 	rel := releaseOf(commit)
 	for _, f := range []*release.File{&rel.Root, &rel.Installer} {
 		f.Data = bytes.Repeat(f.Data, 1<<20)
-		sum := sha256.Sum256(f.Data)
-		f.SHA256 = hex.EncodeToString(sum[:])
+		f.SHA256 = fingerprint(f.Data)
 	}
 	return rel
 }
