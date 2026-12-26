@@ -58,7 +58,7 @@ func put(t *testing.T, c Config, rel release.Release) {
 func holds(t *testing.T, path string, want []byte) {
 	t.Helper()
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("%s holds %q (%v); want %q", path, got, err, want)
+		t.Fatalf("%s holds %.80q (%v); want %.80q", path, got, err, want)
 	}
 }
 
