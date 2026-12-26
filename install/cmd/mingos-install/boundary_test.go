@@ -109,10 +109,10 @@ func TestHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(t *testing.
 		Name    string `json:"name"`
 		Version int    `json:"version"`
 	}](t, doc, "formats") {
-		receiptFormat = receiptFormat || (f.Name == "receipt" && f.Version == 1)
+		receiptFormat = receiptFormat || (f.Name == "receipt" && f.Version == 2)
 	}
 	if !receiptFormat {
-		t.Errorf("help's formats %s do not report the install record (receipt, version 1)", doc["formats"])
+		t.Errorf("help's formats %s do not report the install record (receipt, version 2)", doc["formats"])
 	}
 }
 

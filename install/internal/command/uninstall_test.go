@@ -16,7 +16,6 @@ import (
 	"github.com/mingosx/mingos/install/internal/command"
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/testseal"
 )
@@ -66,13 +65,13 @@ type failure struct {
 
 // fails runs one command that must fail, started as a program outside the
 // home, and returns its error object.
-func (h home) fails(t *testing.T, clock install.Clock, args ...string) failure {
+func (h home) fails(t *testing.T, args ...string) failure {
 	t.Helper()
 	var out, errs bytes.Buffer
 	code := command.Run(command.Input{
 		Args: args, Base: h.env, Cwd: h.env.Home, Self: filepath.Join(t.TempDir(), "mingos-install"),
 		Module: "github.com/mingosx/mingos", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Clock: clock, Stdout: &out, Stderr: &errs,
+		Clock: install.Clock{Now: time.Now, Sleep: time.Sleep}, Stdout: &out, Stderr: &errs,
 	})
 	var f failure
 	if err := json.Unmarshal(out.Bytes(), &f); err != nil {
@@ -82,49 +81,6 @@ func (h home) fails(t *testing.T, clock install.Clock, args ...string) failure {
 		t.Fatalf("%q exited %d; want a failure\n%s", args, code, out.Bytes())
 	}
 	return f
-}
-
-var realClock = install.Clock{Now: time.Now, Sleep: time.Sleep, After: time.After}
-
-// Intent 2026-12-26 测什么「锁一直被占 → 到时限报忙」(「换成假钟」); 怎么做「卸载的失败一律指向卸载那一行」.
-// Takes the place of the two tests that sat out the minute. Oracle: the
-// lock held by this test throughout, on a clock that moves only when the
-// installer sleeps: busy, once install.LockWait has gone by on it and not
-// a second later; the lock still held, its file still at its path; the
-// uninstall's hint holds README's uninstall line.
-func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
-	for _, args := range [][]string{{"install", "--from", "release"}, {"uninstall"}} {
-		t.Run(args[0], func(t *testing.T) {
-			h := newHome(t)
-			held, err := lock.Acquire(h.places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer held.Release()
-			var waited time.Duration
-			f := h.fails(t, install.Clock{
-				Now: func() time.Time { return time.Unix(0, 0).Add(waited) },
-				Sleep: func(d time.Duration) {
-					if waited += d; waited > 10*install.LockWait {
-						t.Fatalf("still waiting after %s", waited)
-					}
-				},
-				After: time.After,
-			}, args...)
-			if f.Code != "busy" {
-				t.Errorf("code %q; want busy", f.Code)
-			}
-			if waited < install.LockWait || waited > install.LockWait+time.Second {
-				t.Errorf("gave up after %s; want %s", waited, install.LockWait)
-			}
-			if _, err := lock.Acquire(h.places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep}); err != lock.ErrBusy {
-				t.Errorf("after busy a third asking for the lock got %v; want it still held where it was", err)
-			}
-			if args[0] == "uninstall" && !strings.Contains(f.Hint, uninstallLine) {
-				t.Errorf("hint %q; want it to hold README's uninstall line %q", f.Hint, uninstallLine)
-			}
-		})
-	}
 }
 
 // Intent 2026-12-26 测什么「没有记录、根还在 → 报失败，说出程序在哪」, 他要什么「程序还在盘上，卸载就不许报「早就卸了」」.
@@ -141,7 +97,7 @@ func TestAnUninstallThatFindsAProgramAndNoRecordFailsAndSaysWhereItIs(t *testing
 			h := newHome(t)
 			program := at(h.places)
 			h.write(t, program, "a program")
-			f := h.fails(t, realClock, "uninstall")
+			f := h.fails(t, "uninstall")
 			if f.Code != "record_missing" || f.Details.Path != program {
 				t.Errorf("code %q, details.path %q; want record_missing and %q", f.Code, f.Details.Path, program)
 			}
@@ -164,7 +120,7 @@ func TestAnUninstallThatCannotUseTheRecordHintsTheUninstallLine(t *testing.T) {
 		t.Run(code, func(t *testing.T) {
 			h := newHome(t)
 			h.write(t, h.places.Receipt, record)
-			f := h.fails(t, realClock, "uninstall")
+			f := h.fails(t, "uninstall")
 			if f.Code != code || !strings.Contains(f.Hint, uninstallLine) {
 				t.Errorf("code %q, hint %q; want %s and README's uninstall line %q", f.Code, f.Hint, code, uninstallLine)
 			}

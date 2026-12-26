@@ -10,11 +10,11 @@ package main
 // and stamping never runs git in the real repository. A fake component is
 // built next to it from its own throw-away module.
 //
-// Every run gets a world of its own: a fake home, a data base
-// (XDG_DATA_HOME) holding mingos/components, a TMPDIR, and a log the fake
+// Every run gets a world of its own: a fake home holding
+// .local/share/mingos/components, a TMPDIR, and a log the fake
 // component appends one JSON line to each time it starts. The harness
 // checks after every run of the root that nothing changed under the fake
-// home, the data base, TMPDIR or the working directory it ran in — not a
+// home, TMPDIR or the working directory it ran in — not a
 // file added, removed, rewritten or replaced (identity, not only content)
 // — the root keeps no state (intent:「不带持久状态」). A write to a path
 // outside these (an absolute /tmp path, say) is not seen here; that is left
@@ -22,7 +22,7 @@ package main
 //
 // Contract read from the root (machine output, stdout, one JSON object):
 //   - --version: {version, commit}
-//   - --help:    {version, commit, components_dir{path,source,…},
+//   - --help:    {version, commit, components_dir{path,…},
 //     words[{name,description,component}], broken[{file,problem}],
 //     conflicts[{word,components}], exit_codes[{code,name}],
 //     formats[{name,version}]}
@@ -300,7 +300,6 @@ func build(root string) error {
 type world struct {
 	t    *testing.T
 	home string // fake HOME
-	data string // XDG_DATA_HOME
 	tmp  string // TMPDIR of the root
 	cwd  string // the root's working directory
 	aux  string // scripts, copies, logs: outside what the root may not change
@@ -311,10 +310,10 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	binaries(t)
 	base := t.TempDir()
-	w := &world{t: t, home: filepath.Join(base, "home"), data: filepath.Join(base, "data"),
+	w := &world{t: t, home: filepath.Join(base, "home"),
 		tmp: filepath.Join(base, "tmp"), cwd: filepath.Join(base, "cwd"), aux: filepath.Join(base, "aux")}
 	w.log = filepath.Join(w.aux, "fake.log")
-	for _, d := range []string{w.home, w.data, w.tmp, w.cwd, w.aux} {
+	for _, d := range []string{w.home, w.tmp, w.cwd, w.aux} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +329,9 @@ func (w *world) with(t *testing.T) *world {
 	return &c
 }
 
-func (w *world) components() string { return filepath.Join(w.data, "mingos", "components") }
+func (w *world) components() string {
+	return filepath.Join(w.home, ".local", "share", "mingos", "components")
+}
 
 func (w *world) writeManifest(name, content string) {
 	w.t.Helper()
@@ -361,7 +362,7 @@ func (w *world) manifest(component, program string, words ...string) {
 // reading; the root sees them all, in order).
 func (w *world) env(extra ...string) []string {
 	return append([]string{
-		"PATH=/usr/bin:/bin", "HOME=" + w.home, "XDG_DATA_HOME=" + w.data, "TMPDIR=" + w.tmp,
+		"PATH=/usr/bin:/bin", "HOME=" + w.home, "TMPDIR=" + w.tmp,
 		"FAKE_LOG=" + w.log,
 	}, extra...)
 }
@@ -374,7 +375,7 @@ type result struct {
 
 // run starts the root with args and env and waits for it (20 s at most:
 // a loop that is never stopped is killed and reported). Afterwards nothing
-// may have changed under home, data or tmp.
+// may have changed under home, tmp or cwd.
 func (w *world) run(env []string, args ...string) result {
 	w.t.Helper()
 	before := w.snapshot()
@@ -408,11 +409,11 @@ func (w *world) run(env []string, args ...string) result {
 	return r
 }
 
-// snapshot lists every entry under home, data, tmp and cwd with its mode,
+// snapshot lists every entry under home, tmp and cwd with its mode,
 // identity (device and inode), modification time and content hash.
 func (w *world) snapshot() map[string]string {
 	s := map[string]string{}
-	for _, root := range []string{w.home, w.data, w.tmp, w.cwd} {
+	for _, root := range []string{w.home, w.tmp, w.cwd} {
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				s[p] = "error: " + err.Error()

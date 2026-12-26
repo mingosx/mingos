@@ -1,9 +1,11 @@
 // Package release takes the two programs out of a release directory and
-// judges them without running them: of a format this installer reads
+// judges them there, before anything is installed. Take reads them into
+// memory without running them: of a format this installer reads
 // (FORMAT, read before anything else), complete (SHA256SUMS vouches for
 // FORMAT and for each program) and as expected (each one's build
 // information names the right main package, this platform, a commit, a
-// clean tree, and both the same commit). It only reads.
+// clean tree, and both the same commit). Starts then runs the root once;
+// the release's installer needs no trial: README's lines are running it.
 //
 // A release directory holds FORMAT, bare programs named
 // <program>_<goos>_<goarch> (.exe on Windows) and SHA256SUMS in the format
@@ -14,13 +16,16 @@ package release
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -94,6 +99,32 @@ func Take(dir string, want Want) (Release, error) {
 	}
 	r.Commit = rootCommit
 	return r, nil
+}
+
+// Starts runs the release's root where it lies, as `mingos --version` with
+// env, and fails with release_wont_start unless it ends by itself with 0
+// within limit; what it prints is not looked at. At the limit it is killed
+// and waited for. A root without any execute bit, as downloaded, is given
+// them; when that fails, running it says so.
+func (r Release) Starts(env []string, limit time.Duration) error {
+	path := filepath.Join(r.Dir, r.Root.Name)
+	if info, err := os.Stat(path); err == nil && info.Mode()&0o111 == 0 {
+		_ = os.Chmod(path, info.Mode()|0o111)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Env = env
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	why := err.Error()
+	if ctx.Err() != nil {
+		why = "no end within " + limit.String()
+	}
+	return program.Fail(program.CodeReleaseWontStart, map[string]string{"program": contract.RootName, "path": path},
+		"the release's %s does not start: its --version: %s", contract.RootName, why)
 }
 
 // readFormat reads FORMAT and holds its version to the one this installer

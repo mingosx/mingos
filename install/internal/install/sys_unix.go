@@ -4,15 +4,8 @@ package install
 
 import (
 	"io/fs"
-	"os"
-	"os/exec"
 	"strings"
-	"syscall"
 )
-
-// rootWaits says whether the root that forwarded a word waits for the
-// program it forwarded to: on Unix it has become that program.
-const rootWaits = false
 
 // removesRunning says whether the system removes the file of a program that
 // is running.
@@ -22,17 +15,10 @@ const removesRunning = true
 // any execute bit set.
 func runnable(info fs.FileInfo) bool { return info.Mode().Perm()&0o111 != 0 }
 
-// replace renames tmp onto target: one rename, so target is the old file
-// or the new one at every moment. A running program's file can be renamed
-// over; the process keeps the old one.
-func replace(tmp, target string) error { return os.Rename(tmp, target) }
-
-// isolate starts cmd in a process group of its own, so that it can be
-// ended with everything it started.
-func isolate(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
-
-// killTree ends cmd's process group.
-func killTree(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // a group already gone has nothing left to end
+// replacing puts the temporary file of the program at target in its place:
+// one rename, so target is the old file or the new one at every moment. A
+// running program's file can be renamed over; the process keeps the old one.
+func replacing(target string) []func() error { return []func() error{renaming(target)} }
 
 // Quote spells p for a POSIX shell: as it is when it holds only
 // characters the shell reads as themselves, else in single quotes.

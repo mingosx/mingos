@@ -3,10 +3,11 @@
 // again. Everything it does to a home goes through the install record
 // (package receipt) and one side lock (package lock).
 //
-// An install is one unit, in this order, every step inside the lock:
+// An install is given a release already in memory, judged and tried
+// (package release), and is one unit, in this order, every step inside the
+// lock:
 //
-//  1. read the record and the release, and judge the release — complete
-//     and as expected — without writing anything;
+//  1. read the record;
 //  2. look at every path it is to take: one holding what neither the
 //     record's installed files nor its install in flight put there is
 //     refused, and so is another manifest claiming one of its words;
@@ -17,30 +18,24 @@
 //     with the fingerprint it will hold, every directory to make;
 //  5. make the other directories and put every file that differs into a
 //     temporary file beside its target, flushed to disk;
-//  6. run each new program's --version on its temporary file, bounded;
-//  7. rename the temporary files into place one at a time — installer,
-//     manifest, root — and last write the record with the install done.
+//  6. put the temporary files in place one at a time — installer, manifest,
+//     root — and last write the record with the install done.
 //
-// A failure before the first rename undoes the run: temporary files gone,
-// the record as it was, the directories it made removed. Stopped after it,
-// the record still holds the install in flight, and the next run finishes
-// it: a path that holds a fingerprint of the record is its own.
+// What an install and an uninstall write is a list of steps, each changing
+// at most one thing on disk. A step that fails ends the run there, as a kill
+// would: nothing is taken back, and the next run finishes it. The record
+// holds the install in flight until the last step, and a path that holds a
+// fingerprint of the record is the installer's own.
 //
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.
 //
-// Aborted by a signal while a new program's --version runs, it ends that
-// program with its process group, undoes the run and ends by the signal; at
-// any other moment the signal ends it as a kill would.
-//
-// Known gaps, by ruling: a first install killed after making the record's
-// directory and before the record lands leaves directories the record
-// never names — empty, or holding the record's temporary file when it was
-// killed between writing and renaming it. An uninstall run then finds no
-// record, says it is done and leaves both; an install run clears the
-// temporary file and installs. An uninstall killed after removing the
-// record and before the directories leaves them empty; a rerun says it is
-// done.
+// Known gaps, by ruling: a first install stopped after making the record's
+// directory and before the record lands leaves directories no record names.
+// An uninstall then clears the record's temporary file, if there, says it is
+// done and leaves the directories, empty. An uninstall stopped after
+// removing the record and before the directories leaves them empty too; a
+// rerun says it is done.
 package install
 
 import (
@@ -65,44 +60,24 @@ import (
 	"github.com/mingosx/mingos/root/contract"
 )
 
-// The bounds of the two waits on something outside.
-const (
-	LockWait     = time.Minute      // for another install or uninstall to let go of the lock
-	VersionLimit = 15 * time.Second // for a new program's --version to end
-)
+// LockWait bounds the wait for another install or uninstall to let go of
+// the lock.
+const LockWait = time.Minute
 
 // RootName is the root's program name, as its identity says it (root/contract
 // FORMAT.md): the start of its file name in a release directory.
 const RootName = format.RootName
 
-// Clock is where the installer reads the time, sleeps and sets timers.
-type Clock struct {
-	Now   func() time.Time
-	Sleep func(time.Duration)
-	After func(time.Duration) <-chan time.Time
-}
+// Clock is where the wait for the lock reads the time and sleeps.
+type Clock = lock.Clock
 
 // Config is what the entry read and the command decided, handed down.
 type Config struct {
-	Places    layout.Places
-	Want      release.Want
-	Self      program.Identity // this process
-	Words     []contract.Word  // the manifest's words, from the command definition
-	Child     []string         // the environment of the programs it starts
-	PathList  string           // PATH, to say whether the root is found by name
-	Forwarded bool             // the root started this process
-	Program   string           // this process's own file
-	Clock     Clock
-}
-
-// Want is what a release must hold for this process: both programs built
-// from module for this platform.
-func Want(module, goos, goarch string) release.Want {
-	return release.Want{
-		GOOS: goos, GOARCH: goarch,
-		Root:      release.Program{Name: format.Root.Name, Package: module + "/" + format.Root.Package},
-		Installer: release.Program{Name: format.Installer.Name, Package: module + "/" + format.Installer.Package},
-	}
+	Places   layout.Places
+	Words    []contract.Word // the manifest's words, from the command definition
+	PathList string          // PATH, to say whether the root is found by name
+	Program  string          // this process's own file
+	Clock    Clock
 }
 
 // Outcome is how an install or uninstall ended.
@@ -122,26 +97,17 @@ type Source struct {
 	From string `json:"from"` // "option": --from
 }
 
-// Running is a process that runs an older build than the one installed:
-// replacing a program's file does not change a process already running it.
-type Running struct {
-	Program string `json:"program"`
-	Commit  string `json:"commit"`
-	Why     string `json:"why"`
-}
-
 // Result is what an install did, or with DryRun would do.
 type Result struct {
-	Outcome         Outcome   `json:"outcome"`
-	DryRun          bool      `json:"dry_run"`
-	Source          Source    `json:"source"`
-	InstalledCommit string    `json:"installed_commit"` // the commit of the release now in place
-	Writes          []string  `json:"writes"`           // every path written: files replaced, files and directories made, the lock when made
-	OnPath          bool      `json:"on_path"`          // a PATH entry is the root's directory
-	PathHint        string    `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
-	ShadowedBy      string    `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
-	StillOld        []Running `json:"still_running_old"`
-	Places          places    `json:"places"`
+	Outcome         Outcome  `json:"outcome"`
+	DryRun          bool     `json:"dry_run"`
+	Source          Source   `json:"source"`
+	InstalledCommit string   `json:"installed_commit"` // the commit of the release now in place
+	Writes          []string `json:"writes"`           // every path written: files replaced, files and directories made, the lock when made
+	OnPath          bool     `json:"on_path"`          // a PATH entry is the root's directory
+	PathHint        string   `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
+	ShadowedBy      string   `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
+	Places          places   `json:"places"`
 }
 
 type places struct {
@@ -151,11 +117,11 @@ type places struct {
 	Receipt   string `json:"receipt"`
 }
 
-// Install installs the release in from.
+// Install puts rel, a release already judged and tried, in place.
 // With dryRun it takes no lock and writes nothing: the result is a
 // snapshot of what a run now would do, the run's own result being what
 // counts.
-func Install(c Config, from string, dryRun bool) (Result, error) {
+func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
 	lockWrites, err := absentDirs(filepath.Dir(c.Places.Lock))
 	if err != nil {
 		return Result{}, err
@@ -163,22 +129,25 @@ func Install(c Config, from string, dryRun bool) (Result, error) {
 	if !exists(c.Places.Lock) {
 		lockWrites = append(lockWrites, c.Places.Lock)
 	}
-	if !dryRun {
-		l, err := acquire(c)
+	var r Result
+	work := func(*lock.Lock) error {
+		s, err := look(c, rel)
 		if err != nil {
-			return Result{}, err
+			return err
 		}
-		defer l.Release()
+		r = s.result(c, dryRun, lockWrites)
+		if dryRun || r.Outcome == AlreadyInstalled {
+			return nil
+		}
+		return run(s.steps(c))
 	}
-	s, err := look(c, from)
+	if dryRun {
+		err = work(nil)
+	} else {
+		err = locked(c, work)
+	}
 	if err != nil {
 		return Result{}, err
-	}
-	r := s.result(c, dryRun, lockWrites)
-	if r.Outcome == Installed && !dryRun {
-		if err := s.apply(c); err != nil {
-			return Result{}, err
-		}
 	}
 	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Root)
 	if !r.OnPath {
@@ -187,31 +156,33 @@ func Install(c Config, from string, dryRun bool) (Result, error) {
 	return r, nil
 }
 
-func acquire(c Config) (*lock.Lock, error) {
-	l, err := lock.Acquire(c.Places.Lock, LockWait, lock.Clock{Now: c.Clock.Now, Sleep: c.Clock.Sleep})
+// locked takes the lock, has work done and lets go of the lock.
+func locked(c Config, work func(*lock.Lock) error) error {
+	l, err := lock.Acquire(c.Places.Lock, LockWait, c.Clock)
 	switch {
 	case errors.Is(err, lock.ErrBusy):
-		return nil, program.Fail(program.CodeBusy, map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
+		return program.Fail(program.CodeBusy, map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
 			"another install or uninstall held %s for %s", c.Places.Lock, LockWait)
 	case err != nil:
-		return nil, program.IOFailed("locking", c.Places.Lock, err)
+		return program.IOFailed("locking", c.Places.Lock, err)
 	}
-	return l, nil
+	defer l.Release()
+	return work(l)
 }
 
 // survey is what an install found, before it writes anything.
 type survey struct {
 	record  receipt.Receipt
-	found   bool // a record is there
 	rel     release.Release
-	targets []target // in commit order: installer, manifest, root
-	dirs    []string // directories to make, each before those below it
+	targets []target       // in commit order: installer, manifest, root
+	others  []receipt.File // files of the record this version does not know: left alone and kept on it
+	dirs    []string       // directories to make, each before those below it
 	final   receipt.Receipt
 }
 
 // target is one file to put in place.
 type target struct {
-	file receipt.File // role, path and the fingerprint it will hold
+	file receipt.File // its path and the fingerprint it will hold
 	data []byte
 	mode fs.FileMode
 	now  state // what is at the path now
@@ -220,13 +191,10 @@ type target struct {
 func (t target) differs() bool { return t.now.sum != t.file.SHA256 }
 
 // look is steps 1 to 3: everything an install reads and judges.
-func look(c Config, from string) (*survey, error) {
-	s := &survey{}
+func look(c Config, rel release.Release) (*survey, error) {
+	s := &survey{rel: rel}
 	var err error
-	if s.record, s.found, err = readRecord(c.Places.Receipt); err != nil {
-		return nil, err
-	}
-	if s.rel, err = release.Take(from, c.Want); err != nil {
+	if s.record, _, err = c.record(); err != nil {
 		return nil, err
 	}
 	manifest, err := json.Marshal(contract.Manifest{
@@ -237,9 +205,9 @@ func look(c Config, from string) (*survey, error) {
 		panic("install: " + err.Error()) // a manifest holds nothing json cannot encode
 	}
 	s.targets = []target{
-		newTarget(receipt.RoleInstaller, c.Places.Installer, s.rel.Installer.Data, 0o755),
-		newTarget(receipt.RoleManifest, c.Places.Manifest, append(manifest, '\n'), 0o644),
-		newTarget(receipt.RoleRoot, c.Places.Root, s.rel.Root.Data, 0o755),
+		newTarget(c.Places.Installer, s.rel.Installer.Data, 0o755),
+		newTarget(c.Places.Manifest, append(manifest, '\n'), 0o644),
+		newTarget(c.Places.Root, s.rel.Root.Data, 0o755),
 	}
 	for _, p := range append(paths(s.targets), c.Places.Receipt) {
 		made, err := absentDirs(filepath.Dir(p))
@@ -262,16 +230,33 @@ func look(c Config, from string) (*survey, error) {
 	if err := wordsFree(filepath.Dir(c.Places.Manifest), c.Words); err != nil {
 		return nil, err
 	}
+	for _, f := range s.record.AllFiles() {
+		if !slices.Contains(paths(s.targets), f.Path) && !slices.Contains(s.others, f) {
+			s.others = append(s.others, f)
+		}
+	}
 	s.final = receipt.Receipt{
 		MinReaderVersion: receipt.FormatVersion, MinWriterVersion: receipt.FormatVersion,
-		Commit: s.rel.Commit, Files: files(s.targets),
+		Commit: s.rel.Commit, Files: append(files(s.targets), s.others...),
 		Dirs: union(s.record.AllDirs(), s.dirs),
 	}
 	return s, nil
 }
 
-func newTarget(role receipt.Role, path string, data []byte, mode fs.FileMode) target {
-	return target{file: receipt.File{Role: role, Path: path, SHA256: sum(data)}, data: data, mode: mode}
+func newTarget(path string, data []byte, mode fs.FileMode) target {
+	return target{file: receipt.File{Path: path, SHA256: sum(data)}, data: data, mode: mode}
+}
+
+// record is this home's install record; found is false when there is none.
+// A record written here names the installer's place, wherever the run stopped;
+// one that does not came with a home moved or copied from another path, and
+// what it names is not this home's.
+func (c Config) record() (r receipt.Receipt, found bool, err error) {
+	r, _, err = readRecord(c.Places.Receipt)
+	if err != nil || r.Owned()[c.Places.Installer] == nil {
+		return receipt.Receipt{}, false, err
+	}
+	return r, true, nil
 }
 
 func readRecord(path string) (receipt.Receipt, bool, error) {
@@ -292,7 +277,7 @@ func readRecord(path string) (receipt.Receipt, bool, error) {
 // result is what the run reports, decided before it writes; where PATH
 // finds the root is added once the files are in place.
 func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
-	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit, StillOld: []Running{},
+	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit,
 		Places: places{Root: c.Places.Root, Installer: c.Places.Installer, Manifest: c.Places.Manifest, Receipt: c.Places.Receipt}}
 	r.Writes = append([]string{}, lockWrites...) // a list even when empty
 	if s.done() {
@@ -305,7 +290,6 @@ func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
 			}
 		}
 		r.Writes = append(r.Writes, layout.TempName(c.Places.Receipt), c.Places.Receipt)
-		r.StillOld = s.stillOld(c)
 	}
 	return r
 }
@@ -314,23 +298,6 @@ func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
 // leave.
 func (s *survey) done() bool {
 	return !slices.ContainsFunc(s.targets, target.differs) && bytes.Equal(receipt.Encode(s.record), receipt.Encode(s.final))
-}
-
-// stillOld lists the processes that go on running the old build once the
-// files are replaced: this one, and on a system where the root waits for
-// the program it forwards to, the root.
-func (s *survey) stillOld(c Config) []Running {
-	out := []Running{}
-	for _, t := range s.targets {
-		switch {
-		case !t.differs():
-		case t.file.Role == receipt.RoleInstaller && c.Self.Commit != s.rel.Commit:
-			out = append(out, Running{Program: program.Name, Commit: c.Self.Commit, Why: "this process; it ends with this install"})
-		case t.file.Role == receipt.RoleRoot && c.Forwarded && rootWaits:
-			out = append(out, Running{Program: RootName, Why: "the root that forwarded this install waits for it to end"})
-		}
-	}
-	return out
 }
 
 // wordsFree refuses when another component's manifest claims one of

@@ -349,8 +349,19 @@ var variants = map[string]func(name string) (release, error){
 		}
 		return releaseFromTree(name, tr)
 	},
-	"C": func(name string) (release, error) {
-		tr, err := newTree(name, nil, map[string]string{"root/cmd/mingos/main.go": "\n// One line changed for release C.\n"})
+	// root-exit: the module plus a file whose init() ends --version with 7
+	// before main runs, committed, so only running the root tells.
+	"root-exit": func(name string) (release, error) {
+		tr, err := newTree(name, map[string]string{"root/cmd/mingos/zz_exit.go": `package main
+
+import "os"
+
+func init() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		os.Exit(7)
+	}
+}
+`}, nil)
 		if err != nil {
 			return release{}, err
 		}

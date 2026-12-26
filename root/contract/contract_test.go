@@ -18,7 +18,6 @@ import (
 	"testing"
 
 	"github.com/mingosx/mingos/root/contract"
-	"github.com/mingosx/mingos/shared/basedir"
 )
 
 const known = contract.FormatVersion
@@ -110,32 +109,6 @@ func TestNewerWriterUnknownFieldIsIgnored(t *testing.T) {
 	}
 	if m.Program != "/opt/c/bin/c" || len(m.Words) != 1 || m.Words[0].Name != "context" {
 		t.Errorf("decoded %+v; want program /opt/c/bin/c and the word context", m)
-	}
-}
-
-// Plan 「五」第 1 样「去哪找」: Mac and Linux keep manifests in
-// <XDG_DATA_HOME or ~/.local/share>/mingos/components; R2: the source of
-// the base, and a relative XDG_DATA_HOME being ignored, are echoed.
-// Oracle: paths written out by hand; the source fields come from the base
-// directory unchanged.
-func TestComponentsDirSitsUnderTheDataBase(t *testing.T) {
-	rows := []struct {
-		name string
-		env  basedir.Env
-		want basedir.Dir
-	}{
-		{"XDG_DATA_HOME set", basedir.Env{Home: "/home/u", XDGDataHome: "/srv/data"},
-			basedir.Dir{Path: "/srv/data/mingos/components", Source: "XDG_DATA_HOME"}},
-		{"relative XDG_DATA_HOME ignored", basedir.Env{Home: "/home/u", XDGDataHome: "rel"},
-			basedir.Dir{Path: "/home/u/.local/share/mingos/components", Source: "HOME", Ignored: "XDG_DATA_HOME"}},
-	}
-	for _, r := range rows {
-		t.Run(r.name, func(t *testing.T) {
-			got, err := contract.ComponentsDir(r.env)
-			if err != nil || got.Path != r.want.Path || got.Source != r.want.Source || got.Ignored != r.want.Ignored {
-				t.Errorf("ComponentsDir(%+v) = %+v, %v; want %+v", r.env, got, err, r.want)
-			}
-		})
 	}
 }
 

@@ -71,15 +71,6 @@ type Places struct {
 	Manifest  string // its manifest in the root's components directory
 	Receipt   string // the install record
 	Lock      string // the side lock file
-	Bases     Bases
-}
-
-// Bases are the base directories the places were built on, each with the
-// variable it came from.
-type Bases struct {
-	Programs basedir.Dir `json:"programs"`
-	Data     basedir.Dir `json:"data"`
-	Cache    basedir.Dir `json:"cache"`
 }
 
 // Resolve builds the places on the base directories of env, spelled the
@@ -102,15 +93,14 @@ func Resolve(env basedir.Env) (Places, error) {
 	if err != nil {
 		return Places{}, err
 	}
-	below := func(base basedir.Dir, elems []string) string {
-		return filepath.Join(append([]string{base.Path}, elems...)...)
+	below := func(base string, elems []string) string {
+		return filepath.Join(append([]string{base}, elems...)...)
 	}
 	return Places{
 		Root:      below(programs, sp.Root),
 		Installer: below(data, sp.Installer),
-		Manifest:  filepath.Join(components.Path, Component+".json"),
+		Manifest:  filepath.Join(components, Component+".json"),
 		Receipt:   below(data, sp.Receipt),
 		Lock:      below(cache, sp.Lock),
-		Bases:     Bases{Programs: programs, Data: data, Cache: cache},
 	}, nil
 }

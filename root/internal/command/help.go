@@ -3,7 +3,6 @@ package command
 import (
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/root/internal/registry"
-	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
@@ -52,25 +51,15 @@ type conflictDoc struct {
 	Components []string `json:"components"`
 }
 
-// dirDoc is the components directory and where its path came from; Error
-// is set when it could not be found or read.
+// dirDoc is the components directory; Error is set when it could not be
+// found or read.
 type dirDoc struct {
-	Path    string      `json:"path"`
-	Source  string      `json:"source"`
-	Ignored *ignoredDoc `json:"ignored,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	Path  string `json:"path"`
+	Error string `json:"error,omitempty"`
 }
 
-type ignoredDoc struct {
-	Variable string `json:"variable"`
-	Reason   string `json:"reason"`
-}
-
-func dirOut(d basedir.Dir, err error) dirDoc {
-	doc := dirDoc{Path: d.Path, Source: d.Source}
-	if d.Ignored != "" {
-		doc.Ignored = &ignoredDoc{Variable: d.Ignored, Reason: "not an absolute path; the XDG Base Directory specification says to ignore it"}
-	}
+func dirOut(path string, err error) dirDoc {
+	doc := dirDoc{Path: path}
 	if err != nil {
 		doc.Error = err.Error()
 	}
@@ -106,7 +95,7 @@ func help(in Input) HelpDoc {
 		h.ComponentsDir = dirOut(dir, err)
 		return h
 	}
-	reg, err := registry.Load(dir.Path)
+	reg, err := registry.Load(dir)
 	h.ComponentsDir = dirOut(dir, err)
 	if err != nil {
 		return h

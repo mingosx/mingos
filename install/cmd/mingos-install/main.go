@@ -45,8 +45,6 @@ func main() {
 			Args: os.Args[1:],
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
-				XDGDataHome:  os.Getenv(basedir.VarXDGDataHome),
-				XDGCacheHome: os.Getenv(basedir.VarXDGCacheHome),
 				LocalAppData: os.Getenv(basedir.VarLocalAppData),
 			},
 			Cwd:       cwd,
@@ -58,7 +56,7 @@ func main() {
 			Module:    module,
 			GOOS:      runtime.GOOS,
 			GOARCH:    runtime.GOARCH,
-			Clock:     install.Clock{Now: time.Now, Sleep: time.Sleep, After: time.After},
+			Clock:     install.Clock{Now: time.Now, Sleep: time.Sleep},
 			Stdout:    os.Stdout,
 			Stderr:    os.Stderr,
 		})

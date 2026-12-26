@@ -91,7 +91,7 @@ var Options = []Option{
 	{Name: optFrom, Value: "DIR", Words: []string{WordInstall},
 		Description: "the release directory to install from, needed, once; relative to the working directory. --from=DIR is the same"},
 	{Name: optDryRun, Words: []string{WordInstall},
-		Description: "write nothing, take no lock: report what the install would write and what it would say now (a snapshot; the run's own result counts)"},
+		Description: "install nothing, take no lock: report what the install would write and what it would say now (a snapshot; the run's own result counts)"},
 	{Name: optEnd, Words: []string{},
 		Description: "end of the options: what follows is an argument even when it starts with -"},
 }

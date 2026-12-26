@@ -1,4 +1,4 @@
-package basedir_test
+package release_test
 
 import (
 	"testing"

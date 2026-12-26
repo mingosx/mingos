@@ -19,15 +19,8 @@ package main
 //
 //   - A: the module as it is; B: A plus one comment line in the root's
 //     main.go (intent:「提交一行根的改动、编好再敲 `mingos install`」), committed:
-//     both programs carry another commit; C likewise, a third version.
-//   - Programs that do not start right (intent 替身:「坏的发布物用改一个字节、截短、假
-//     `--version` 程序造」): the module plus a file whose init() takes over
-//     --version before main runs (exit 7, hang, a wrong program name, a wrong
-//     commit), committed, so the build information is clean and agrees.
-//   - The environment probe: both programs' --version append the environment
-//     the kernel handed them to a log, then carry on as the real programs.
-//   - The gate: a root whose --version waits on a named pipe the test holds,
-//     then carries on as the real root.
+//     both programs carry another commit.
+//   - root-exit: a root that does not start.
 //
 // Worlds. Every test runs the installer against a fake home of its own
 // (intent:「测试一律用临时的假家目录」「所有被测子进程的家目录、数据目录与缓存目录都指向测试
@@ -63,8 +56,8 @@ package main
 //     release_damaged (SHA256SUMS does
 //     not vouch for a file: a byte changed, its line missing, cut short);
 //     release_unexpected (the build information is not what is expected,
-//     or this platform's program is missing); release_wont_start (a
-//     program's --version fails, hangs or names another program or commit);
+//     or this platform's program is missing); release_wont_start (the
+//     root's --version fails or hangs);
 //     target_not_ours (a path to take holds something it did not install);
 //     word_claimed (another manifest claims install or uninstall); busy
 //     (another install holds the lock past the bounded wait). Exit 2 for
@@ -81,15 +74,11 @@ package main
 //     path in the way and what it is; word_claimed carries
 //     details{word, component}: the word and the component claiming it.
 //
-// Assumptions the gates rest on, besides the intent's order ([裁] 2026-12-16
-// ①②: the release is read inside the lock, read-only, before anything is
-// written): SHA256SUMS is opened and read to its end of file (not judged by
-// its size or file type first); a process waiting for the lock holds the
+// Assumption the gates rest on: a process waiting for the lock holds the
 // lock file open while it waits.
 //
-// The install record is read and, for the preset interrupted states,
-// written through the stub type receipt.Receipt (intent 替身:「预置状态是写测试的
-// 人想出来的」): its shape is part of the contract.
+// The install record is read through receipt.Receipt: its shape is part of
+// the contract.
 
 import (
 	"bytes"
@@ -98,7 +87,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,105 +130,6 @@ func (tr *tree) clone(name string) (*tree, error) {
 		return nil, err
 	}
 	return &tree{src: src, env: goEnv(dir), commit: tr.commit}, nil
-}
-
-// probeLog is where the probe variants that report back write, below the
-// shared build directory (baked into their source).
-func probeLog(name string) string { return filepath.Join(shared.dir, "probe-"+name+".log") }
-
-// versionTakeover is a file of package main whose init() takes over a
-// --version call before main runs.
-func versionTakeover(body string, imports ...string) string {
-	return "package main\n\nimport (\n\t\"os\"\n" + func() string {
-		var s string
-		for _, i := range imports {
-			s += "\t\"" + i + "\"\n"
-		}
-		return s
-	}() + ")\n\nfunc init() {\n\tif len(os.Args) == 2 && os.Args[1] == \"--version\" {\n" + body + "\n\t}\n}\n"
-}
-
-const rawEnvSource = `
-func probeRawEnv() string {
-	if runtime.GOOS == "linux" {
-		data, err := os.ReadFile("/proc/self/environ")
-		if err != nil {
-			return "error: " + err.Error()
-		}
-		return strings.ReplaceAll(string(data), "\x00", " ")
-	}
-	out, err := exec.Command("/bin/ps", "-E", "-ww", "-o", "command=", "-p", strconv.Itoa(os.Getpid())).Output()
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return strings.ReplaceAll(string(out), "\n", " ")
-}
-`
-
-const identityPrinter = `
-func probeCommit() string {
-	info, _ := debug.ReadBuildInfo()
-	for _, s := range info.Settings {
-		if s.Key == "vcs.revision" {
-			return s.Value
-		}
-	}
-	return ""
-}
-`
-
-func init() { maps.Copy(variants, unixVariants) }
-
-// unixVariants are the releases only the Unix tests ask for.
-var unixVariants = map[string]func(name string) (release, error){
-	"probe-env": func(name string) (release, error) {
-		probe := func(who string) string {
-			body := fmt.Sprintf("\t\tif f, err := os.OpenFile(%q, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {\n\t\t\t_, _ = f.WriteString(%q + probeRawEnv() + \"\\n\")\n\t\t\t_ = f.Close()\n\t\t}", probeLog(name), who+": ")
-			return versionTakeover(body, "os/exec", "runtime", "strconv", "strings") + rawEnvSource
-		}
-		tr, err := newTree(name, map[string]string{
-			"root/cmd/mingos/zz_probe.go":            probe("root"),
-			"install/cmd/mingos-install/zz_probe.go": probe("installer"),
-		}, nil)
-		if err != nil {
-			return release{}, err
-		}
-		return releaseFromTree(name, tr)
-	},
-	"root-exit": takeover("root/cmd/mingos", "\t\tos.Exit(7)"),
-	// root-gate: while a named pipe sits at its gate path, --version first
-	// reads that pipe to its end, then answers as the real root — a gate the
-	// test holds while the installer runs the new root's --version on its
-	// temporary file, inside the lock, between placing and renaming.
-	"root-gate": func(name string) (release, error) {
-		body := fmt.Sprintf("\t\tif fi, err := os.Stat(%q); err == nil && fi.Mode()&os.ModeNamedPipe != 0 {\n\t\t\tif f, err := os.Open(%q); err == nil {\n\t\t\t\t_, _ = io.Copy(io.Discard, f)\n\t\t\t\t_ = f.Close()\n\t\t\t}\n\t\t}", probeLog(name), probeLog(name))
-		return takeover("root/cmd/mingos", body, "io")(name)
-	},
-	"root-hang": func(name string) (release, error) {
-		body := fmt.Sprintf("\t\tif f, err := os.OpenFile(%q, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {\n\t\t\t_, _ = f.WriteString(strconv.Itoa(os.Getpid()) + \"\\n\")\n\t\t\t_ = f.Close()\n\t\t}\n\t\tfor {\n\t\t\ttime.Sleep(time.Hour)\n\t\t}", probeLog(name))
-		return takeover("root/cmd/mingos", body, "strconv", "time")(name)
-	},
-	"root-wrong-name": takeover("root/cmd/mingos",
-		"\t\t_, _ = os.Stdout.WriteString(`{\"program\":\"mingos-other\",\"version\":\"0.1.0\",\"commit\":\"` + probeCommit() + `\",\"modified\":false}` + \"\\n\")\n\t\tos.Exit(0)",
-		"runtime/debug"),
-	"root-wrong-commit": takeover("root/cmd/mingos",
-		"\t\t_, _ = os.Stdout.WriteString(`{\"program\":\"mingos\",\"version\":\"0.1.0\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"modified\":false}` + \"\\n\")\n\t\tos.Exit(0)"),
-	"installer-exit": takeover("install/cmd/mingos-install", "\t\tos.Exit(7)"),
-}
-
-// takeover is a variant whose program in dir has --version replaced by body.
-func takeover(dir, body string, imports ...string) func(string) (release, error) {
-	return func(name string) (release, error) {
-		src := versionTakeover(body, imports...)
-		if slices.Contains(imports, "runtime/debug") {
-			src += identityPrinter
-		}
-		tr, err := newTree(name, map[string]string{dir + "/zz_probe.go": src}, nil)
-		if err != nil {
-			return release{}, err
-		}
-		return releaseFromTree(name, tr)
-	}
 }
 
 // single builds one program from a tree of A's sources in a way of its own
@@ -383,11 +272,9 @@ func (w *world) receiptPath() string  { return filepath.Join(w.dataDir(), "insta
 func (w *world) cacheDir() string     { return filepath.Join(w.home, ".cache", "mingos") }
 func (w *world) lockPath() string     { return filepath.Join(w.cacheDir(), "install.lock") }
 
-// installed lists the three installed files, by role.
-func (w *world) installed() map[receipt.Role]string {
-	return map[receipt.Role]string{
-		receipt.RoleRoot: w.rootPath(), receipt.RoleInstaller: w.installerPath(), receipt.RoleManifest: w.manifestPath(),
-	}
+// installed lists the three installed files.
+func (w *world) installed() []string {
+	return []string{w.rootPath(), w.installerPath(), w.manifestPath()}
 }
 
 // furnish gives the home the shape of the real machine (intent:「现在里面有一个
@@ -401,21 +288,11 @@ func (w *world) furnish() {
 	// Another program's file whose name starts with the installer's
 	// temporary name for the root (intent 弃了的「按前缀清临时文件（会误删 `~/.local/bin`
 	// 里别人恰好同前缀的文件）」): a prefix match takes it, the one fixed name does not.
-	if b := w.bystander(); b != "" {
-		w.writeFile(b, "not the installer's\n", 0o644)
-	}
+	w.writeFile(layout.TempName(w.rootPath())+".agy", "not the installer's\n", 0o644)
 	for _, rc := range []string{".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile"} {
 		w.writeFile(filepath.Join(w.home, rc), "export PATH=\"$HOME/bin:$PATH\"\n", 0o644)
 	}
 	w.writeFile(filepath.Join(w.share(), "otherapp", "data.txt"), "another program's data\n", 0o644)
-}
-
-// bystander is that file's path; "" while TempName gives nothing.
-func (w *world) bystander() string {
-	if tmp := layout.TempName(w.rootPath()); tmp != "" {
-		return tmp + ".agy"
-	}
-	return ""
 }
 
 // otherComponent puts another component's manifest into the components
@@ -479,10 +356,9 @@ type result struct {
 }
 
 type runOpts struct {
-	stdin   io.Reader
-	stdout  *os.File      // instead of a buffer
-	timeout time.Duration // default 60 s
-	dir     string        // working directory; default the world's cwd
+	stdin  io.Reader
+	stdout *os.File // instead of a buffer
+	dir    string   // working directory; default the world's cwd
 }
 
 // proc is a program under test started in the background.
@@ -580,25 +456,9 @@ func (p *proc) wait(t *testing.T, limit time.Duration) result {
 	return r
 }
 
-// kill ends p with SIGKILL (the process alone, as a crash would: what it
-// started is left running) and waits for it, bounded.
-func (p *proc) kill(t *testing.T) {
-	t.Helper()
-	_ = p.cmd.Process.Signal(syscall.SIGKILL)
-	select {
-	case <-p.done:
-	case <-time.After(30 * time.Second):
-		t.Fatalf("%q did not end within 30 s of SIGKILL", p.args)
-	}
-}
-
 func (w *world) runWith(o runOpts, bin string, env []string, args ...string) result {
 	w.t.Helper()
-	limit := o.timeout
-	if limit == 0 {
-		limit = 60 * time.Second
-	}
-	return w.start(o, bin, env, args...).wait(w.t, limit)
+	return w.start(o, bin, env, args...).wait(w.t, time.Minute)
 }
 
 func (w *world) run(bin string, env []string, args ...string) result {
@@ -837,17 +697,6 @@ func exists(p string) bool {
 	return err == nil
 }
 
-// ident is a file's identity: device and inode.
-func ident(t *testing.T, p string) string {
-	t.Helper()
-	info, err := os.Lstat(p)
-	if err != nil {
-		t.Fatalf("lstat %s: %v", p, err)
-	}
-	st := info.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("dev=%d ino=%d", st.Dev, st.Ino)
-}
-
 func (w *world) readReceipt() receipt.Receipt {
 	w.t.Helper()
 	var r receipt.Receipt
@@ -856,15 +705,6 @@ func (w *world) readReceipt() receipt.Receipt {
 		w.t.Fatalf("the install record %s: %v\n%s", w.receiptPath(), err, data)
 	}
 	return r
-}
-
-func (w *world) writeReceipt(r receipt.Receipt) {
-	w.t.Helper()
-	data, err := json.Marshal(r)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.writeBytes(w.receiptPath(), data, 0o644)
 }
 
 // hasVersion checks that the three installed files are those of release
@@ -884,27 +724,6 @@ func (w *world) hasVersion(rel release) {
 	}
 	if c := w.rootVersion(); c != rel.commit {
 		w.t.Errorf("mingos --version reports commit %q; want %q", c, rel.commit)
-	}
-}
-
-// noTempFiles checks no temporary file of the installer is left beside any
-// of its targets.
-func (w *world) noTempFiles() {
-	w.t.Helper()
-	for _, p := range append(slices.Collect(mapValues(w.installed())), w.receiptPath()) {
-		if tmp := layout.TempName(p); tmp != "" && exists(tmp) {
-			w.t.Errorf("temporary file %s is left behind", tmp)
-		}
-	}
-}
-
-func mapValues[K comparable, V any](m map[K]V) func(func(V) bool) {
-	return func(yield func(V) bool) {
-		for _, v := range m {
-			if !yield(v) {
-				return
-			}
-		}
 	}
 }
 
@@ -953,13 +772,10 @@ func snapshotWith(dirTimes bool, roots ...string) map[string]string {
 
 func (w *world) snap() map[string]string { return snapshot(w.home) }
 
-// snapAll covers every place a program under test is given a path to: the
-// test's whole temporary root — the home, TMPDIR, the working directory,
-// and the release copies (copyRelease puts them there too).
-func (w *world) snapAll() map[string]string { return snapshot(w.root) }
-
-// snapStrict is snapAll with directory times: for the calls that must write
-// nothing at all, not even a file they remove again.
+// snapStrict covers every place a program under test is given a path to —
+// the test's whole temporary root: the home, TMPDIR, the working directory
+// and the release copies — with directory times: for the calls that must
+// write nothing at all, not even a file they remove again.
 func (w *world) snapStrict() map[string]string { return snapshotWith(true, w.root) }
 
 // without drops the given paths from a snapshot.
@@ -1022,7 +838,7 @@ func (w *world) sameAfterUninstall(before, after map[string]string, what string)
 
 // withoutLock drops the lock file and the directories above it up to the
 // home from a snapshot ([裁] 2026-12-16 00:51 ②: the side lock is the one
-// thing a refusal and an uninstall may leave; --dry-run may not).
+// thing a refusal under the lock may leave).
 func (w *world) withoutLock(s map[string]string) map[string]string {
 	out := map[string]string{}
 	skip := map[string]bool{w.lockPath(): true}
@@ -1077,26 +893,6 @@ func timeless(v string) string {
 		f = f[:3]
 	}
 	return strings.Join(f, " ")
-}
-
-// noStrayEntries checks that the directories the installer writes in hold
-// nothing new since s0 but its own files: whatever names an implementation
-// gives its temporary files, none is left.
-func (w *world) noStrayEntries(s0 map[string]string) {
-	w.t.Helper()
-	own := map[string]bool{w.receiptPath(): true}
-	for _, p := range w.installed() {
-		own[p] = true
-	}
-	for _, dir := range []string{w.bin(), filepath.Dir(w.installerPath()), w.components(), filepath.Dir(w.receiptPath())} {
-		entries, _ := os.ReadDir(dir)
-		for _, e := range entries {
-			p := filepath.Join(dir, e.Name())
-			if _, was := s0[p]; !was && !own[p] {
-				w.t.Errorf("%s is left in %s: not one of the installer's files, and not there before", e.Name(), dir)
-			}
-		}
-	}
 }
 
 // diff lists what differs between two snapshots, one line each.
@@ -1159,13 +955,6 @@ func newFifoGate(t *testing.T, path string) *fifoGate {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	return newFifoAt(t, path, content)
-}
-
-// newFifoAt makes a named pipe at path (where nothing is) serving content,
-// removed again when the test ends.
-func newFifoAt(t *testing.T, path string, content []byte) *fifoGate {
-	t.Helper()
 	if err := syscall.Mkfifo(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1209,14 +998,6 @@ func (g *fifoGate) waitReader(t *testing.T, p *proc, limit time.Duration) {
 	}
 }
 
-// writePart writes the first n bytes through the open write end.
-func (g *fifoGate) writePart(t *testing.T, n int) {
-	t.Helper()
-	if _, err := g.w.Write(g.content[:n]); err != nil {
-		t.Fatalf("writing into the gate: %v", err)
-	}
-}
-
 // release lets the waiting reader through with the whole content, then
 // puts a regular file with that content where the pipe was: the reader
 // that opened the pipe reads the content once and its end, and every later
@@ -1240,30 +1021,5 @@ func (g *fifoGate) release(t *testing.T) {
 func (g *fifoGate) close() {
 	if g.w != nil {
 		_ = g.w.Close()
-	}
-}
-
-// pidsIn reads the process ids a probe wrote, one per line.
-func pidsIn(t *testing.T, p string) []int {
-	t.Helper()
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return nil
-	}
-	var pids []int
-	for _, line := range strings.Fields(string(data)) {
-		var pid int
-		if _, err := fmt.Sscanf(line, "%d", &pid); err == nil {
-			pids = append(pids, pid)
-		}
-	}
-	return pids
-}
-
-func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
-
-func killPids(pids []int) {
-	for _, pid := range pids {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 }

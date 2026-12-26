@@ -13,19 +13,9 @@ decodes, `<problem>*.json` is refused with that problem).
 
 ## Where
 
-One directory per user, built on the data base directory:
-
-- macOS and Linux: `$XDG_DATA_HOME/mingos/components` when `XDG_DATA_HOME`
-  holds an absolute path, otherwise `$HOME/.local/share/mingos/components`.
-  A relative `XDG_DATA_HOME` is ignored, as the XDG Base Directory
-  specification says; `mingos --help` shows the directory, the variable it
-  came from and the one it ignored.
-- Windows: `%LOCALAPPDATA%\mingos\components`; no XDG variable counts.
-
-The directory follows the environment of the process that reads it: a
-value set only in a shell's start-up file is not seen by a program started
-from the desktop or by a system service. A directory that does not exist
-holds no component.
+One directory per user: `$HOME/.local/share/mingos/components` on macOS and
+Linux, `%LOCALAPPDATA%\mingos\components` on Windows; one that does not
+exist holds no component.
 
 ## One file per component
 

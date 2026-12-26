@@ -16,8 +16,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -95,19 +93,6 @@ type Identity struct {
 	Version  string `json:"version"`
 	Commit   string `json:"commit"`   // the commit it was built from; "" when the build recorded none
 	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
-}
-
-// DecodeIdentity reads an installer's --version output: one JSON object.
-// Fields a later installer adds are ignored.
-func DecodeIdentity(data []byte) (Identity, error) {
-	var id *Identity
-	if err := json.Unmarshal(data, &id); err != nil {
-		return Identity{}, err
-	}
-	if id == nil {
-		return Identity{}, errors.New("contract: the identity is null, not a JSON object")
-	}
-	return *id, nil
 }
 
 // FormatName is the file that carries the release format's version: one

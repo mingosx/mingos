@@ -82,7 +82,7 @@ func fmSumsLine(drop bool) fmEdit {
 
 // Oracle: written out by hand per row — the code the installer must give,
 // or that it installs (the control, in the same table); for a refusal, the
-// world exactly as before but the side lock (snapStrict: content, identity
+// world exactly as before (snapStrict: content, identity
 // and times of everything below the test's root — the install record, the
 // installed root and installer on PATH, their directories). Both ways a
 // release reaches the installer: a fresh machine running the release's own
@@ -137,7 +137,7 @@ func TestTheInstallerReadsFormatFirstAndRefusesANewerOrMissingOne(t *testing.T) 
 					return
 				}
 				obj := res.errorObject(t, r.code)
-				w.sameButLock(before, w.snapStrict(), "an install refused for its release's FORMAT wrote")
+				w.sameAs(before, w.snapStrict(), "an install refused for its release's FORMAT wrote")
 				if r.code != "release_too_new" {
 					return
 				}
@@ -149,28 +149,5 @@ func TestTheInstallerReadsFormatFirstAndRefusesANewerOrMissingOne(t *testing.T) 
 				}
 			})
 		}
-	}
-}
-
-// Intent 测什么「⑥…`--help` 列出这个格式」; 开发标准「3.5」(the machine-readable
-// self-description reports the formats and their versions). Guards: an
-// installer that reads FORMAT while its help keeps silent about which
-// version it reads, so a caller cannot tell an installer that will refuse
-// a newer release from one that will not.
-// Oracle: help's formats hold the release format, named release, at
-// version 1, beside the install record (receipt, version 1) already there.
-func TestHelpListsTheReleaseFormatTheInstallerReads(t *testing.T) {
-	t.Parallel()
-	doc := installerHelp(t)
-	var release, receipt bool
-	for _, f := range field[[]struct {
-		Name    string `json:"name"`
-		Version int    `json:"version"`
-	}](t, doc, "formats") {
-		release = release || (f.Name == "release" && f.Version == 1)
-		receipt = receipt || (f.Name == "receipt" && f.Version == 1)
-	}
-	if !release || !receipt {
-		t.Errorf("help's formats %s; want the release format (release, version 1) and the install record (receipt, version 1)", doc["formats"])
 	}
 }

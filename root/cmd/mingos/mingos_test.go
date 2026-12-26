@@ -43,8 +43,8 @@ func TestVersionReportsVersionAndCommitEvenWhenTheComponentsDirCannotBeRead(t *t
 		t.Fatal(err)
 	}
 	for name, env := range map[string][]string{
-		"components dir unreadable":    w.env(),
-		"no HOME and no XDG_DATA_HOME": {"PATH=/usr/bin:/bin", "TMPDIR=" + w.tmp},
+		"components dir unreadable": w.env(),
+		"no HOME":                   {"PATH=/usr/bin:/bin", "TMPDIR=" + w.tmp},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := w.with(t)
@@ -225,47 +225,6 @@ func TestHelpWithNoComponentsExitsZeroWithAnEmptyWordList(t *testing.T) {
 			h := w.help(w.env())
 			if raw := strings.TrimSpace(string(h["words"])); raw != "[]" {
 				t.Errorf("help words = %s; want []", raw)
-			}
-		})
-	}
-}
-
-// Plan R2 and 「五」第 4 样 (intent:「做法照…R1–R10」): help echoes the components
-// directory and where it came from; a relative XDG_DATA_HOME is ignored per
-// the XDG spec and the echo says so. This is the one place the root's
-// start-up reading of HOME and XDG_DATA_HOME shows. Oracle: paths built by
-// hand from the world's directories.
-func TestHelpEchoesTheComponentsDirAndItsSource(t *testing.T) {
-	w := newWorld(t)
-	rows := []struct {
-		name       string
-		env        []string
-		path       string
-		source     string
-		mentionXDG bool
-	}{
-		{"XDG_DATA_HOME set", w.env(), filepath.Join(w.data, "mingos", "components"), "XDG_DATA_HOME", false},
-		{"XDG_DATA_HOME unset", []string{"PATH=/usr/bin:/bin", "HOME=" + w.home, "TMPDIR=" + w.tmp},
-			filepath.Join(w.home, ".local", "share", "mingos", "components"), "HOME", false},
-		{"XDG_DATA_HOME relative", []string{"PATH=/usr/bin:/bin", "HOME=" + w.home, "XDG_DATA_HOME=rel/data", "TMPDIR=" + w.tmp},
-			filepath.Join(w.home, ".local", "share", "mingos", "components"), "HOME", true},
-	}
-	for _, r := range rows {
-		t.Run(r.name, func(t *testing.T) {
-			w := w.with(t)
-			h := w.help(r.env)
-			dir := decode[map[string]json.RawMessage](t, h, "components_dir")
-			if p := str(t, dir, "path"); p != r.path {
-				t.Errorf("components_dir.path %q; want %q", p, r.path)
-			}
-			if s := str(t, dir, "source"); s != r.source {
-				t.Errorf("components_dir.source %q; want %q", s, r.source)
-			}
-			if r.mentionXDG {
-				delete(dir, "source")
-				if !strings.Contains(mustJSON(dir), "XDG_DATA_HOME") {
-					t.Errorf("components_dir %s does not say XDG_DATA_HOME was ignored", h["components_dir"])
-				}
 			}
 		})
 	}
@@ -604,9 +563,8 @@ func TestAWordNobodyClaimsIsAUsageErrorUnlessAManifestIsBroken(t *testing.T) {
 		t.Errorf("unclaimed word, every manifest readable: exit %d; want 2", r.code)
 	}
 	obj := r.errorObject(t, "word_not_found")
-	// R2: the components directory and where it came from.
-	if j := mustJSON(obj); !strings.Contains(j, w.components()) || !strings.Contains(j, "XDG_DATA_HOME") {
-		t.Errorf("error object %s does not echo the components directory %s and its source XDG_DATA_HOME", j, w.components())
+	if j := mustJSON(obj); !strings.Contains(j, w.components()) {
+		t.Errorf("error object %s does not echo the components directory %s", j, w.components())
 	}
 	// 开发标准 3.5「`-h` / `--help` 在…`--` 之前…拦截」: after a leading --, --help is a
 	// word like any other — here one nobody can claim — not the root's help.
@@ -626,7 +584,7 @@ func TestAWordNobodyClaimsIsAUsageErrorUnlessAManifestIsBroken(t *testing.T) {
 	}
 }
 
-// Plan 「五」第 1 样「根怎么取不到组件目录」: without HOME and XDG_DATA_HOME there is no
+// Plan 「五」第 1 样「根怎么取不到组件目录」: without HOME there is no
 // components directory to read (basedir.ErrUnset in process). Oracle: a
 // word then fails with components_dir_unreadable and the registered
 // runtime code, not a silent guess.
