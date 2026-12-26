@@ -23,7 +23,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -60,44 +59,65 @@ func git(t *testing.T, dir string, args ...string) string {
 // drive's \Users\<name>.
 var homePath = regexp.MustCompile(`(^|[^A-Za-z0-9._-])/(Users|home)/[A-Za-z0-9._-]+|[A-Za-z]:(\\\\|\\)Users(\\\\|\\)[A-Za-z0-9._-]+`)
 
-// private lists what the files git tracks in the repository at root hold
-// that must not be public, and how many files it read: a word of the list
-// in a file's content or path (a " !docs" word is allowed below the
-// top-level docs/), and a path into a home directory in a file that is not
-// a Go test. A report says where, never what: no word, and no path of a
-// file whose path holds one.
-func private(t *testing.T, root string, words []wordlist.Word) (found []string, files int) {
-	t.Helper()
-	line := func(content []byte, at int) int { return 1 + bytes.Count(content[:at], []byte("\n")) }
-	for n, path := range strings.Split(strings.TrimSuffix(git(t, root, "ls-files", "-z"), "\x00"), "\x00") {
-		name := path
-		var inPath, inContent []string
-		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
-		lower := bytes.ToLower(content)
-		for _, w := range words {
-			if w.DocsExempt && strings.HasPrefix(path, "docs/") {
-				continue
-			}
-			if strings.Contains(strings.ToLower(path), w.Text) {
-				name = fmt.Sprintf("file %d of git ls-files", n+1)
-				inPath = append(inPath, fmt.Sprintf("its path holds the word on line %d of the list", w.Line))
-			}
-			if at := bytes.Index(lower, []byte(w.Text)); at >= 0 {
-				inContent = append(inContent, fmt.Sprintf("line %d holds the word on line %d of the list", line(lower, at), w.Line))
-			}
-		}
-		if at := homePath.FindIndex(content); at != nil && !strings.HasSuffix(path, "_test.go") {
-			inContent = append(inContent, fmt.Sprintf("line %d holds a path into a home directory", line(content, at[1])))
-		}
-		if err != nil { // its text repeats the path
-			inContent = append(inContent, "cannot be read (deleted, and that not committed?)")
-		}
-		for _, what := range append(inPath, inContent...) {
-			found = append(found, name+": "+what)
-		}
-		files++
+// mark is one private thing in a text: the line it stands on, and what it is.
+type mark struct {
+	line int
+	what string
+}
+
+// marks judges one text of the tracked file at path — its content, or that
+// path itself, both public and judged alike: the words of the list, letter
+// case ignored (a " !docs" word is allowed below the top-level docs/), and a
+// path into a home directory, allowed in a Go test.
+func marks(path string, text []byte, words []wordlist.Word) (found []mark) {
+	add := func(before []byte, what string) {
+		found = append(found, mark{1 + bytes.Count(before, []byte("\n")), what})
 	}
-	return found, files
+	lower := bytes.ToLower(text)
+	for _, w := range words {
+		if w.DocsExempt && strings.HasPrefix(path, "docs/") {
+			continue
+		}
+		if at := bytes.Index(lower, []byte(w.Text)); at >= 0 {
+			add(lower[:at], fmt.Sprintf("the word on line %d of the list", w.Line))
+		}
+	}
+	if at := homePath.FindIndex(text); at != nil && !strings.HasSuffix(path, "_test.go") {
+		add(text[:at[1]], "a path into a home directory")
+	}
+	return found
+}
+
+// private lists what the tracked files paths hold that must not be public.
+// A report says where, never what: no word, and never the path of a file
+// whose path holds something, whatever else is wrong with that file.
+func private(paths []string, read func(path string) ([]byte, error), words []wordlist.Word) (found []string) {
+	for n, path := range paths {
+		name := path
+		inPath := marks(path, []byte(path), words)
+		if len(inPath) > 0 {
+			name = fmt.Sprintf("file %d of git ls-files", n+1)
+		}
+		for _, m := range inPath {
+			found = append(found, name+": its path holds "+m.what)
+		}
+		content, err := read(path)
+		if err != nil { // its text repeats the path
+			found = append(found, name+": cannot be read (deleted, and that not committed?)")
+		}
+		for _, m := range marks(path, content, words) {
+			found = append(found, fmt.Sprintf("%s: line %d holds %s", name, m.line, m.what))
+		}
+	}
+	return found
+}
+
+// tracked lists the files git tracks in the repository at root, committed
+// or only added, and reads one of them as it is in the working tree.
+func tracked(t *testing.T, root string) (paths []string, read func(path string) ([]byte, error)) {
+	t.Helper()
+	paths = strings.Split(strings.TrimSuffix(git(t, root, "ls-files", "-z"), "\x00"), "\x00")
+	return paths, func(path string) ([]byte, error) { return os.ReadFile(filepath.Join(root, filepath.FromSlash(path))) }
 }
 
 // Intent 测什么「『私有字样进不了公开仓』：常驻，受管文件的内容或路径里有词、`*_test.go` 之外有这种路径 → 红，
@@ -105,65 +125,93 @@ func private(t *testing.T, root string, words []wordlist.Word) (found []string, 
 // without the list (.github/test.sh is red on a skip); 怎么做「编完把文件放进签出目录、
 // `git add`，点名跑扫词那条测试」 stands on a file added and not committed
 // being read, programs included.
-// Oracle: a scratch repository of files written by hand with made-up words,
-// added and not committed, and the reports they must give, written out:
-// where, and no more — a file whose path holds a word is never named,
-// whatever else is wrong with it. Then the real files. The real words come from the
-// private list named by MINGOS_FORBIDDEN_WORDS_FILE, outside this public
-// repository; without it the home directories are judged all the same.
+// Oracle: one table of texts written by hand with made-up words, each put
+// once into a file's content and once into a file's path, with one answer
+// for both; then a file with something wrong in every place, whose path no
+// report may give; then what is read, in a scratch repository. Then the
+// real files. The real words come from the private list named by
+// MINGOS_FORBIDDEN_WORDS_FILE, outside this public repository; without it
+// the home directories are judged all the same.
 func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 	made := []wordlist.Word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}, {Text: "造词", Line: 3}}
-	mac, win := "/Users/someone/.local/bin", `C:\Users\someone\AppData`
+	const (
+		zorblax  = "the word on line 1 of the list"
+		quuxfrob = "the word on line 2 of the list"
+		chinese  = "the word on line 3 of the list"
+		home     = "a path into a home directory"
+	)
+	for _, r := range []struct {
+		dir, ext, text string
+		what           string // "" for nothing
+		line           int
+		contentOnly    bool // the text cannot stand in one name of a path
+	}{
+		{"", ".md", "nothing to see", "", 0, false},
+		{"", ".md", "zorblax", zorblax, 1, false},
+		{"", ".go", "x ZORBLAX@example.invalid", zorblax, 1, false},
+		{"", ".go", "package x\n\n// Zorblax", zorblax, 3, true},
+		{"", "_test.go", "zorblax", zorblax, 1, false},
+		{"", ".md", "QuuxFrob", quuxfrob, 1, false},
+		{"docs/", ".md", "QuuxFrob", "", 0, false},
+		{"docs/", ".md", "Zorblax", zorblax, 1, false},
+		{"f/docs/", ".md", "quuxfrob", quuxfrob, 1, false},
+		{"", ".md", "写着造词的", chinese, 1, false},
+		{"", "", "\x7fELF\x00\xe4\xff造词\x00\xe9", chinese, 1, true},
+		{"", ".md", "`/Users/` and `/home/` name nobody, nor does $HOME/.local/bin", "", 0, true},
+		{"", ".md", "/home/someone", home, 1, true},
+		{"", ".md", "clean\n/home/someone/x", home, 2, true},
+		{"", ".md", "clean\nroot: /Users/someone/.local/bin", home, 2, true},
+		{"docs/", ".md", "in /Users/someone", home, 1, true},
+		{"", ".txt", `C:\Users\someone\AppData`, home, 1, false},
+		{"", ".json", `"C:\\Users\\someone\\AppData"`, home, 1, false},
+		{"", "_test.go", "in /Users/someone/.local/bin", "", 0, true},
+		{"", "_test.go", `C:\Users\someone\AppData`, "", 0, false},
+	} {
+		if r.contentOnly != strings.ContainsAny(r.text, "/\n\x00") {
+			t.Fatalf("%q: a text without a slash, a newline or a zero byte is put into a path too, and no other is", r.text)
+		}
+		check := func(where, path, content, want string) {
+			t.Helper()
+			got := private([]string{"clean.md", path}, func(p string) ([]byte, error) {
+				return []byte(map[string]string{path: content}[p]), nil
+			}, made)
+			if r.what == "" && len(got) != 0 || r.what != "" && !slices.Equal(got, []string{want + r.what}) {
+				t.Errorf("%q in the %s of a file %s…%s: reported %q; want %q", r.text, where, r.dir, r.ext, got, r.what)
+			}
+		}
+		check("content", r.dir+"x"+r.ext, r.text, fmt.Sprintf("%sx%s: line %d holds ", r.dir, r.ext, r.line))
+		if !r.contentOnly {
+			check("path", r.dir+r.text+"/x"+r.ext, "clean", "file 2 of git ls-files: its path holds ")
+		}
+	}
+
 	scratch := t.TempDir()
 	git(t, scratch, "init", "-q")
-	for path, content := range map[string]string{
-		"a-clean.md":             "`/Users/` and `/home/` name nobody, nor does $HOME/.local/bin\n",
-		"b-word.go":              "package b\n\n// x ZORBLAX@example.invalid\n",
-		"c-zorblax/x.go":         "clean",
-		"c-zorblax/y.go":         "a zorblax\nin " + mac + "\n",
-		"c-zorblax/z.go":         "deleted below",
-		"d-program":              "\x7fELF\x00\xe4\xff造词\x00\xe9",
-		"docs/e.md":              "a QuuxFrob is allowed here\na zorblax is not\n",
-		"f/docs/x.md":            "only the top-level docs/ is exempt: quuxfrob\n",
-		"g-home.md":              "clean\nroot: " + mac + "\n",
-		"h-home.md":              "at the start of a line\n/home/someone\n",
-		"i-home.json":            strconv.Quote(win) + "\n",
-		"j-home.txt":             win + "\n",
-		"k_test.go":              "// a sample: " + mac + "\n",
-		"l_test.go":              "// a sample: " + mac + " of zorblax\n",
-		"docs/quuxfrob/clean.md": "clean",
-	} {
+	write := func(path, content string) {
 		p := filepath.Join(scratch, filepath.FromSlash(path))
 		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(content), 0o644)); err != nil {
 			t.Fatal(err)
 		}
 	}
+	write("a file added.md", "a zorblax")
+	write("clean.md", "clean")
+	write("d-ZORBLAX/gone.md", "clean")
+	write("d-ZORBLAX/x.md", "a zorblax\nin /Users/someone\n")
 	git(t, scratch, "add", ".")
-	if err := os.WriteFile(filepath.Join(scratch, "untracked.md"), []byte("zorblax\n"), 0o644); err != nil {
+	write("untracked.md", "a zorblax")
+	if err := os.Remove(filepath.Join(scratch, "d-ZORBLAX", "gone.md")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(scratch, "c-zorblax", "z.go")); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"b-word.go: line 3 holds the word on line 1 of the list",
-		"file 3 of git ls-files: its path holds the word on line 1 of the list",
-		"file 4 of git ls-files: its path holds the word on line 1 of the list",
-		"file 4 of git ls-files: line 1 holds the word on line 1 of the list",
-		"file 4 of git ls-files: line 2 holds a path into a home directory",
-		"file 5 of git ls-files: its path holds the word on line 1 of the list",
-		"file 5 of git ls-files: cannot be read (deleted, and that not committed?)",
-		"d-program: line 1 holds the word on line 3 of the list",
-		"docs/e.md: line 2 holds the word on line 1 of the list",
-		"f/docs/x.md: line 1 holds the word on line 2 of the list",
-		"g-home.md: line 2 holds a path into a home directory",
-		"h-home.md: line 2 holds a path into a home directory",
-		"i-home.json: line 1 holds a path into a home directory",
-		"j-home.txt: line 1 holds a path into a home directory",
-		"l_test.go: line 1 holds the word on line 1 of the list",
-	}
-	if got, _ := private(t, scratch, made); !slices.Equal(got, want) {
-		t.Errorf("the scan of the samples reports\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	paths, read := tracked(t, scratch)
+	if got, want := private(paths, read, made), []string{
+		"a file added.md: line 1 holds " + zorblax,
+		"file 3 of git ls-files: its path holds " + zorblax,
+		"file 3 of git ls-files: cannot be read (deleted, and that not committed?)",
+		"file 4 of git ls-files: its path holds " + zorblax,
+		"file 4 of git ls-files: line 1 holds " + zorblax,
+		"file 4 of git ls-files: line 2 holds " + home,
+	}; !slices.Equal(got, want) {
+		t.Errorf("the scratch repository gives\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 
 	var words []wordlist.Word
@@ -174,11 +222,11 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 			t.Fatalf("the word list %s names cannot be used: %v", testseal.WordsVar, err)
 		}
 	}
-	found, files := private(t, repoRoot(t), words)
-	for _, f := range found {
+	paths, read = tracked(t, repoRoot(t))
+	for _, f := range private(paths, read, words) {
 		t.Error(f)
 	}
-	t.Logf("read %d tracked files for %d words and for paths into a home directory", files, len(words))
+	t.Logf("read %d tracked files for %d words and for paths into a home directory", len(paths), len(words))
 	if list == "" {
 		t.Skipf("%s is not set: no word was looked for", testseal.WordsVar)
 	}
