@@ -30,9 +30,9 @@ func TestSkillGivesTheRootAtTheInstallersWindowsPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("layout.Resolve: %v", err)
 	}
-	below, ok := strings.CutPrefix(pl.Root, lad+`\`)
+	below, ok := strings.CutPrefix(pl.Root.Path, lad+`\`)
 	if !ok || below == "" {
-		t.Fatalf("the root's place %q is not below LOCALAPPDATA %q", pl.Root, lad)
+		t.Fatalf("the root's place %q is not below LOCALAPPDATA %q", pl.Root.Path, lad)
 	}
 	want := `%LOCALAPPDATA%\` + below
 	// %LOCALAPPDATA% is cmd's spelling and the intent's; neither

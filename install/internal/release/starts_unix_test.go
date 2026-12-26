@@ -21,9 +21,9 @@ import (
 func root(t *testing.T, mode os.FileMode, end string) (rel release.Release, ran string) {
 	t.Helper()
 	dir := t.TempDir()
-	rel = release.Release{Dir: dir, Root: release.File{Name: "mingos_test"}}
+	rel = release.Release{Dir: dir, Files: map[string]release.File{"mingos": {Name: "mingos_test"}}}
 	script := "#!/bin/sh\n[ \"$*\" = --version ] && [ \"$GIVEN\" = yes ] && echo $$ >\"${0%/*}/ran\"\n" + end + "\n"
-	if err := os.WriteFile(filepath.Join(dir, rel.Root.Name), []byte(script), mode); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "mingos_test"), []byte(script), mode); err != nil {
 		t.Fatal(err)
 	}
 	return rel, filepath.Join(dir, "ran")

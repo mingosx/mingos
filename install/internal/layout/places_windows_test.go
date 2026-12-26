@@ -19,9 +19,9 @@ func TestThePlacesAreFixedBelowLocalAppData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, x := range [][2]string{
-		{p.Root, `C:\Users\u\AppData\Local\Programs\mingos\mingos.exe`},
-		{p.Installer, `C:\Users\u\AppData\Local\mingos\programs\mingos-install.exe`},
-		{p.Manifest, `C:\Users\u\AppData\Local\mingos\components\install.json`},
+		{p.Root.Path, `C:\Users\u\AppData\Local\Programs\mingos\mingos.exe`},
+		{p.Installer.Path, `C:\Users\u\AppData\Local\mingos\programs\mingos-install.exe`},
+		{p.Installer.Manifest, `C:\Users\u\AppData\Local\mingos\components\install.json`},
 		{p.Receipt, `C:\Users\u\AppData\Local\mingos\install\receipt.json`},
 		{p.Lock, `C:\Users\u\AppData\Local\mingos\install.lock`},
 	} {

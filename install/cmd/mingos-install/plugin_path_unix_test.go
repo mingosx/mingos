@@ -48,9 +48,9 @@ func TestSkillGivesTheRootAtTheInstallersUnixPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("layout.Resolve: %v", err)
 	}
-	below, ok := strings.CutPrefix(pl.Root, home+"/")
+	below, ok := strings.CutPrefix(pl.Root.Path, home+"/")
 	if !ok || below == "" {
-		t.Fatalf("the root's place %q is not below HOME %q", pl.Root, home)
+		t.Fatalf("the root's place %q is not below HOME %q", pl.Root.Path, home)
 	}
 	skillPath := "$HOME/" + below
 	ok1 := "Run `" + skillPath + " --version`; files in ~/mingos-download, the installer ./mingos-install_darwin_arm64, " +

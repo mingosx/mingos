@@ -41,18 +41,18 @@ func homeIn(t *testing.T, dir string) Config {
 // of is c for the installer of the release commit: the words it registers
 // are its own.
 func (c Config) of(commit string) Config {
-	c.Words = []contract.Word{{Name: "install", Description: "the word of " + commit}}
+	c.Places.Installer.Words = []contract.Word{{Name: "install", Description: "the word of " + commit}}
 	return c
 }
 
 // releaseOf is a judged release whose two programs are short texts naming
 // commit: an install neither runs nor reads them.
 func releaseOf(commit string) release.Release {
-	file := func(name string) release.File {
-		data := []byte(name + " of " + commit + "\n")
-		return release.File{Name: name, Data: data, SHA256: fingerprint(data)}
+	files := map[string]release.File{}
+	for _, name := range []string{"mingos", "mingos-install"} {
+		files[name] = release.File{Name: name, Data: []byte(name + " of " + commit + "\n")}
 	}
-	return release.Release{Commit: commit, Root: file("mingos"), Installer: file("mingos-install")}
+	return release.Release{Commit: commit, Files: files}
 }
 
 func fingerprint(data []byte) string {
@@ -66,8 +66,13 @@ func put(t *testing.T, c Config, rel release.Release) {
 	if _, err := Install(c.of(rel.Commit), rel, false); err != nil {
 		t.Fatal(err)
 	}
-	holds(t, c.Places.Root, rel.Root.Data)
-	holds(t, c.Places.Installer, rel.Installer.Data)
+	holdsPrograms(t, c, rel)
+}
+
+func holdsPrograms(t *testing.T, c Config, rel release.Release) {
+	t.Helper()
+	holds(t, c.Places.Root.Path, rel.Files["mingos"].Data)
+	holds(t, c.Places.Installer.Path, rel.Files["mingos-install"].Data)
 }
 
 func holds(t *testing.T, path string, want []byte) {
@@ -128,7 +133,7 @@ func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
 	a := releaseOf("A")
 	put(t, c, a)
 	aside := t.TempDir()
-	old := map[string][]byte{c.Places.Root: a.Root.Data, c.Places.Installer: a.Installer.Data}
+	old := map[string][]byte{c.Places.Root.Path: a.Files["mingos"].Data, c.Places.Installer.Path: a.Files["mingos-install"].Data}
 	for path := range old {
 		if err := os.Link(path, filepath.Join(aside, filepath.Base(path))); err != nil {
 			t.Fatal(err)
@@ -164,8 +169,7 @@ func TestARecordThatCannotBeUsedStopsEveryWord(t *testing.T) {
 				if !errors.As(err, &e) || string(e.Code) != r.code {
 					t.Errorf("got %s, %v; want %s", outcome, err, r.code)
 				}
-				holds(t, c.Places.Root, a.Root.Data)
-				holds(t, c.Places.Installer, a.Installer.Data)
+				holdsPrograms(t, c, a)
 				holds(t, c.Places.Receipt, []byte(r.record))
 			})
 		}
@@ -204,8 +208,7 @@ func TestARecordOfAHomeAtAnotherPathIsNoRecord(t *testing.T) {
 				if !errors.As(err, &e) || e.Code != code {
 					t.Errorf("got %s, %v; want %s", outcome, err, code)
 				}
-				holds(t, c.Places.Root, a.Root.Data)
-				holds(t, c.Places.Installer, a.Installer.Data)
+				holdsPrograms(t, c, a)
 				holds(t, c.Places.Receipt, record)
 
 				for _, word := range []string{first, "install", "uninstall"} {
@@ -214,8 +217,8 @@ func TestARecordOfAHomeAtAnotherPathIsNoRecord(t *testing.T) {
 						return err
 					})
 				}
-				if _, err := os.Lstat(c.Places.Root); err == nil {
-					t.Errorf("%s is still there", c.Places.Root)
+				if _, err := os.Lstat(c.Places.Root.Path); err == nil {
+					t.Errorf("%s is still there", c.Places.Root.Path)
 				}
 				sameTree(t, left, tree(t, old))
 			})

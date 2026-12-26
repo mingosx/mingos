@@ -70,7 +70,6 @@ func (h home) fails(t *testing.T, args ...string) failure {
 	var out, errs bytes.Buffer
 	code := command.Run(command.Input{
 		Args: args, Base: h.env, Cwd: h.env.Home, Self: filepath.Join(t.TempDir(), "mingos-install"),
-		Module: "github.com/mingosx/mingos", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Clock: install.Clock{Now: time.Now, Sleep: time.Sleep}, Stdout: &out, Stderr: &errs,
 	})
 	var f failure
@@ -90,8 +89,8 @@ func (h home) fails(t *testing.T, args ...string) failure {
 // not (怎么做「卸载删锁文件挂在拿到锁之后的每一条返回路上」).
 func TestAnUninstallThatFindsAProgramAndNoRecordFailsAndSaysWhereItIs(t *testing.T) {
 	for name, at := range map[string]func(layout.Places) string{
-		"the root":      func(p layout.Places) string { return p.Root },
-		"the installer": func(p layout.Places) string { return p.Installer },
+		"the root":      func(p layout.Places) string { return p.Root.Path },
+		"the installer": func(p layout.Places) string { return p.Installer.Path },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)

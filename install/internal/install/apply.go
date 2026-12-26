@@ -46,7 +46,7 @@ func (s *survey) steps(c Config) []func() error {
 		add(writing(t.file.Path, t.data, t.mode))
 	}
 	for _, t := range changed {
-		if t.file.Path == c.Places.Manifest {
+		if t.file.Path == c.Places.Installer.Manifest {
 			add(renaming(t.file.Path))
 		} else {
 			add(replacing(t.file.Path)...)

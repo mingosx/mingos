@@ -74,9 +74,8 @@ type Clock = lock.Clock
 // Config is what the entry read and the command decided, handed down.
 type Config struct {
 	Places   layout.Places
-	Words    []contract.Word // the manifest's words, from the command definition
-	PathList string          // PATH, to say whether the root is found by name
-	Program  string          // this process's own file
+	PathList string // PATH, to say whether the root is found by name
+	Program  string // this process's own file
 	Clock    Clock
 }
 
@@ -149,9 +148,9 @@ func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Root)
+	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Root.Path)
 	if !r.OnPath {
-		r.PathHint = filepath.Dir(c.Places.Root) + " is not on PATH: add it to PATH to run " + RootName + " by name; the installer changes no shell start-up file"
+		r.PathHint = filepath.Dir(c.Places.Root.Path) + " is not on PATH: add it to PATH to run " + RootName + " by name; the installer changes no shell start-up file"
 	}
 	return r, nil
 }
@@ -199,15 +198,15 @@ func look(c Config, rel release.Release) (*survey, error) {
 	}
 	manifest, err := json.Marshal(contract.Manifest{
 		MinReaderVersion: contract.FormatVersion, MinWriterVersion: contract.FormatVersion,
-		Program: c.Places.Installer, Words: c.Words,
+		Program: c.Places.Installer.Path, Words: c.Places.Installer.Words,
 	})
 	if err != nil {
 		panic("install: " + err.Error()) // a manifest holds nothing json cannot encode
 	}
 	s.targets = []target{
-		newTarget(c.Places.Installer, s.rel.Installer.Data, 0o755),
-		newTarget(c.Places.Manifest, append(manifest, '\n'), 0o644),
-		newTarget(c.Places.Root, s.rel.Root.Data, 0o755),
+		newTarget(c.Places.Installer.Path, s.rel.Files[format.InstallerName].Data, 0o755),
+		newTarget(c.Places.Installer.Manifest, append(manifest, '\n'), 0o644),
+		newTarget(c.Places.Root.Path, s.rel.Files[RootName].Data, 0o755),
 	}
 	for _, p := range append(paths(s.targets), c.Places.Receipt) {
 		made, err := absentDirs(filepath.Dir(p))
@@ -227,7 +226,7 @@ func look(c Config, rel release.Release) (*survey, error) {
 				"%s holds a %s the installer did not put there", t.file.Path, t.now.kind)
 		}
 	}
-	if err := wordsFree(filepath.Dir(c.Places.Manifest), c.Words); err != nil {
+	if err := wordsFree(filepath.Dir(c.Places.Installer.Manifest), c.Places.Installer.Words); err != nil {
 		return nil, err
 	}
 	for _, f := range s.record.AllFiles() {
@@ -253,7 +252,7 @@ func newTarget(path string, data []byte, mode fs.FileMode) target {
 // what it names is not this home's.
 func (c Config) record() (r receipt.Receipt, found bool, err error) {
 	r, _, err = readRecord(c.Places.Receipt)
-	if err != nil || r.Owned()[c.Places.Installer] == nil {
+	if err != nil || r.Owned()[c.Places.Installer.Path] == nil {
 		return receipt.Receipt{}, false, err
 	}
 	return r, true, nil
@@ -278,7 +277,7 @@ func readRecord(path string) (receipt.Receipt, bool, error) {
 // finds the root is added once the files are in place.
 func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
 	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit,
-		Places: places{Root: c.Places.Root, Installer: c.Places.Installer, Manifest: c.Places.Manifest, Receipt: c.Places.Receipt}}
+		Places: places{Root: c.Places.Root.Path, Installer: c.Places.Installer.Path, Manifest: c.Places.Installer.Manifest, Receipt: c.Places.Receipt}}
 	r.Writes = append([]string{}, lockWrites...) // a list even when empty
 	if s.done() {
 		r.Outcome = AlreadyInstalled

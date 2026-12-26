@@ -87,13 +87,12 @@ func gitBin() string { return lookTool("git", "/usr/bin/git") }
 
 // shared holds what is built once per test binary.
 var shared struct {
-	once    sync.Once
-	dir     string
-	files   map[string][]byte // the module's non-test sources, by slash path
-	err     error
-	mu      sync.Mutex
-	builds  map[string]*buildOnce
-	counter int
+	once   sync.Once
+	dir    string
+	files  map[string][]byte // the module's non-test sources, by slash path
+	err    error
+	mu     sync.Mutex
+	builds map[string]*buildOnce
 }
 
 type buildOnce struct {
@@ -108,7 +107,6 @@ type release struct {
 	dir    string
 	commit string // the commit both programs were built from
 	files  map[string][]byte
-	tree   *tree // the committed copy it was built from
 }
 
 func setup(t testing.TB) {
@@ -243,18 +241,13 @@ func (tr *tree) git(args ...string) (string, error) {
 }
 
 // build compiles pkg (./root/cmd/mingos or ./install/cmd/mingos-install)
-// into out, with -buildvcs=true unless vcs is false; extraEnv sets GOOS,
-// GOARCH for a cross build. git stays pinned to the copy.
-func (tr *tree) build(pkg, out string, vcs bool, extraEnv ...string) error {
-	flag := "-buildvcs=true"
-	if !vcs {
-		flag = "-buildvcs=false"
-	}
-	cmd := exec.Command(goBin(), "build", flag, "-o", out, pkg)
+// into out. git stays pinned to the copy.
+func (tr *tree) build(pkg, out string) error {
+	cmd := exec.Command(goBin(), "build", "-buildvcs=true", "-o", out, pkg)
 	cmd.Dir = tr.src
-	cmd.Env = append(append(slices.Clone(tr.env), "GIT_DIR="+filepath.Join(tr.src, ".git"), "GIT_WORK_TREE="+tr.src), extraEnv...)
+	cmd.Env = append(slices.Clone(tr.env), "GIT_DIR="+filepath.Join(tr.src, ".git"), "GIT_WORK_TREE="+tr.src)
 	if o, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build %s %s: %v\n%s", flag, pkg, err, o)
+		return fmt.Errorf("go build %s: %v\n%s", pkg, err, o)
 	}
 	return nil
 }
@@ -317,10 +310,10 @@ func releaseFromTree(name string, tr *tree) (release, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return release{}, err
 	}
-	if err := tr.build(rootPkg, filepath.Join(dir, relName(rootProg)), true); err != nil {
+	if err := tr.build(rootPkg, filepath.Join(dir, relName(rootProg))); err != nil {
 		return release{}, err
 	}
-	if err := tr.build(installerPkg, filepath.Join(dir, relName(installerProg)), true); err != nil {
+	if err := tr.build(installerPkg, filepath.Join(dir, relName(installerProg))); err != nil {
 		return release{}, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, fmFormatName), []byte("1\n"), 0o644); err != nil {
@@ -330,7 +323,7 @@ func releaseFromTree(name string, tr *tree) (release, error) {
 		return release{}, err
 	}
 	files, err := readDirFiles(dir)
-	return release{dir: dir, commit: tr.commit, files: files, tree: tr}, err
+	return release{dir: dir, commit: tr.commit, files: files}, err
 }
 
 // variants: name → how to make its release.

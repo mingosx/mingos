@@ -77,6 +77,6 @@ func help(in Input) HelpDoc {
 		h.Places = placesOut{Error: err.Error()}
 		return h
 	}
-	h.Places = placesOut{Root: p.Root, Installer: p.Installer, Manifest: p.Manifest, Receipt: p.Receipt, Lock: p.Lock}
+	h.Places = placesOut{Root: p.Root.Path, Installer: p.Installer.Path, Manifest: p.Installer.Manifest, Receipt: p.Receipt, Lock: p.Lock}
 	return h
 }

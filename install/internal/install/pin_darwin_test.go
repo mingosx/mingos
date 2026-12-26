@@ -28,7 +28,7 @@ func TestAFirstInstallThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 		t.Run(line, func(t *testing.T) {
 			dir := t.TempDir()
 			c := homeIn(t, dir)
-			bin := filepath.Dir(c.Places.Root)
+			bin := filepath.Dir(c.Places.Root.Path)
 			if err := os.MkdirAll(bin, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -37,7 +37,7 @@ func TestAFirstInstallThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 			if outcome, err := words["install"](c, releaseOf("B")); err == nil {
 				t.Errorf("got %q and no error", outcome)
 			}
-			if record, _, err := readRecord(c.Places.Receipt); err != nil || record.Pending == nil {
+			if record, _, err := c.record(); err != nil || record.Pending == nil {
 				t.Errorf("failed with the record %+v, %v; want the install in flight", record, err)
 			}
 			unpin()

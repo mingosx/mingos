@@ -64,8 +64,9 @@ func Run(in Input) int {
 	if err != nil {
 		return o.fail(program.Fail(program.CodeBaseDirUnknown, map[string]string{"error": err.Error()}, "no base directory: %v", err))
 	}
+	places.Installer.Words = ManifestWords()
 	c := install.Config{
-		Places: places, Words: ManifestWords(), PathList: in.PathList, Program: in.Self, Clock: in.Clock,
+		Places: places, PathList: in.PathList, Program: in.Self, Clock: in.Clock,
 	}
 	if req.Word == WordUninstall {
 		r, err := install.Uninstall(c)
@@ -87,12 +88,11 @@ func Run(in Input) int {
 }
 
 // wanted is what a release must hold for this process: both programs built
-// from its module for its platform.
-func wanted(in Input) release.Want {
-	return release.Want{
-		GOOS: in.GOOS, GOARCH: in.GOARCH,
-		Root:      release.Program{Name: format.Root.Name, Package: in.Module + "/" + format.Root.Package},
-		Installer: release.Program{Name: format.Installer.Name, Package: in.Module + "/" + format.Installer.Package},
+// from its module.
+func wanted(in Input) []layout.Program {
+	return []layout.Program{
+		{Name: format.Root.Name, Package: in.Module + "/" + format.Root.Package},
+		{Name: format.Installer.Name, Package: in.Module + "/" + format.Installer.Package},
 	}
 }
 

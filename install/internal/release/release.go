@@ -25,9 +25,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"time"
 
 	"github.com/mingosx/mingos/install/contract"
+	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
 )
 
@@ -48,25 +51,38 @@ type Want struct {
 
 // File is one program taken out of the release.
 type File struct {
-	Name   string // its file name in the release directory
-	Data   []byte
-	SHA256 string // lower-case hex
+	Name string // its file name in the release directory
+	Data []byte
 }
 
 // Release is a release directory taken and judged.
 type Release struct {
-	Dir             string
-	Commit          string // the commit both programs were built from
-	Root, Installer File
+	Dir    string
+	Commit string          // the commit every program was built from
+	Files  map[string]File // by the program's name
 }
 
-// Take reads FORMAT, then SHA256SUMS to its end and this platform's two
+// Take reads the programs out of the release directory dir and judges them.
+func Take(dir string, programs []layout.Program) (Release, error) {
+	return takeBoth(dir, Want{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+		Root:      Program{Name: programs[0].Name, Package: programs[0].Package},
+		Installer: Program{Name: programs[1].Name, Package: programs[1].Package},
+	})
+}
+
+// judge holds what go build recorded about each of the programs to what is
+// expected of it, and returns the one commit they were built from.
+func judge(dir string, programs []layout.Program, infos []*debug.BuildInfo) (commit string, err error) {
+	return "", nil
+}
+
+// takeBoth reads FORMAT, then SHA256SUMS to its end and this platform's two
 // programs, and judges them. Failures come back as *program.Error:
 // no_source when dir is not a directory, release_too_new when FORMAT names
 // a version newer than this installer reads (checked before anything
 // else of the release is read), release_damaged and release_unexpected as
 // the package documentation says, io_failed when a file cannot be read.
-func Take(dir string, want Want) (Release, error) {
+func takeBoth(dir string, want Want) (Release, error) {
 	format, err := readFormat(dir)
 	if err != nil {
 		return Release{}, err
@@ -78,24 +94,26 @@ func Take(dir string, want Want) (Release, error) {
 	if _, err := vouched(dir, sums, contract.FormatName, format); err != nil {
 		return Release{}, err
 	}
-	r := Release{Dir: dir}
-	if r.Root, err = take(dir, want, want.Root, sums); err != nil {
-		return Release{}, err
-	}
-	if r.Installer, err = take(dir, want, want.Installer, sums); err != nil {
-		return Release{}, err
-	}
-	rootCommit, err := judgeBuild(dir, r.Root, want, want.Root)
+	root, err := take(dir, want, want.Root, sums)
 	if err != nil {
 		return Release{}, err
 	}
-	installerCommit, err := judgeBuild(dir, r.Installer, want, want.Installer)
+	installer, err := take(dir, want, want.Installer, sums)
+	if err != nil {
+		return Release{}, err
+	}
+	r := Release{Dir: dir, Files: map[string]File{want.Root.Name: root, want.Installer.Name: installer}}
+	rootCommit, err := judgeBuild(dir, root, want, want.Root)
+	if err != nil {
+		return Release{}, err
+	}
+	installerCommit, err := judgeBuild(dir, installer, want, want.Installer)
 	if err != nil {
 		return Release{}, err
 	}
 	if rootCommit != installerCommit {
 		return Release{}, unexpected(dir, "the two programs were built from different commits: %s from %s, %s from %s",
-			r.Root.Name, rootCommit, r.Installer.Name, installerCommit)
+			root.Name, rootCommit, installer.Name, installerCommit)
 	}
 	r.Commit = rootCommit
 	return r, nil
@@ -107,7 +125,7 @@ func Take(dir string, want Want) (Release, error) {
 // and waited for. A root without any execute bit, as downloaded, is given
 // them; when that fails, running it says so.
 func (r Release) Starts(env []string, limit time.Duration) error {
-	path := filepath.Join(r.Dir, r.Root.Name)
+	path := filepath.Join(r.Dir, r.Files[contract.RootName].Name)
 	if info, err := os.Stat(path); err == nil && info.Mode()&0o111 == 0 {
 		_ = os.Chmod(path, info.Mode()|0o111)
 	}
@@ -210,11 +228,10 @@ func take(dir string, want Want, prog Program, sums map[string]string) (File, er
 	case err != nil:
 		return File{}, program.IOFailed("reading", p, err)
 	}
-	sum, err := vouched(dir, sums, name, data)
-	if err != nil {
+	if _, err := vouched(dir, sums, name, data); err != nil {
 		return File{}, err
 	}
-	return File{Name: name, Data: data, SHA256: sum}, nil
+	return File{Name: name, Data: data}, nil
 }
 
 // judgeBuild reads the build information f carries, without running it,

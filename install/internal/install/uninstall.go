@@ -40,9 +40,9 @@ type UninstallResult struct {
 // The installed installer cannot do this on a system that removes no
 // running program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
-	if !removesRunning && sameFile(c.Program, c.Places.Installer) {
-		return UninstallResult{}, program.Fail(program.CodeSelfUninstall, map[string]string{"path": c.Places.Installer},
-			"%s is running and cannot remove itself", c.Places.Installer)
+	if !removesRunning && sameFile(c.Program, c.Places.Installer.Path) {
+		return UninstallResult{}, program.Fail(program.CodeSelfUninstall, map[string]string{"path": c.Places.Installer.Path},
+			"%s is running and cannot remove itself", c.Places.Installer.Path)
 	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
 	err := locked(c, func(l *lock.Lock) error {
@@ -91,7 +91,7 @@ func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error {
 // noProgram fails when something is at the root's place or the
 // installer's, which no record names; the root is told of first.
 func noProgram(p layout.Places) error {
-	for _, path := range []string{p.Root, p.Installer} {
+	for _, path := range []string{p.Root.Path, p.Installer.Path} {
 		st, err := stateOf(path)
 		if err != nil {
 			return err

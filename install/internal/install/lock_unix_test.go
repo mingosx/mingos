@@ -94,9 +94,9 @@ func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 
 func bigReleaseOf(commit string) release.Release {
 	rel := releaseOf(commit)
-	for _, f := range []*release.File{&rel.Root, &rel.Installer} {
+	for name, f := range rel.Files {
 		f.Data = bytes.Repeat(f.Data, 1<<20)
-		f.SHA256 = fingerprint(f.Data)
+		rel.Files[name] = f
 	}
 	return rel
 }

@@ -34,7 +34,7 @@ var jobs = map[string]job{
 	// Intent 2026-12-26 干净的开局 测什么「多一个程序不必再改格式」:「记录里多一个文件 → 直接卸、再装一次再卸，都卸净」.
 	"an update of an install with one program more": {"install", AlreadyInstalled, func(t *testing.T, c Config) []func() error {
 		put(t, c, releaseOf("A"))
-		more := filepath.Join(filepath.Dir(c.Places.Installer), "mingos-more")
+		more := filepath.Join(filepath.Dir(c.Places.Installer.Path), "mingos-more")
 		if err := os.WriteFile(more, []byte("one program more\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +43,7 @@ var jobs = map[string]job{
 	}},
 	"an uninstall": {"uninstall", AlreadyUninstalled, func(t *testing.T, c Config) []func() error {
 		put(t, c, releaseOf("A"))
-		record, _, err := readRecord(c.Places.Receipt)
+		record, _, err := c.record()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,12 +55,12 @@ var jobs = map[string]job{
 // fields this version does not know, and more among the files.
 func recordAs020(t *testing.T, c Config, more string) {
 	t.Helper()
-	now, _, err := readRecord(c.Places.Receipt)
+	now, _, err := c.record()
 	if err != nil {
 		t.Fatal(err)
 	}
 	files := []map[string]string{}
-	for _, f := range [][2]string{{"installer", c.Places.Installer}, {"manifest", c.Places.Manifest}, {"root", c.Places.Root}, {"more", more}} {
+	for _, f := range [][2]string{{"installer", c.Places.Installer.Path}, {"manifest", c.Places.Installer.Manifest}, {"root", c.Places.Root.Path}, {"more", more}} {
 		data, err := os.ReadFile(f[1])
 		if err != nil {
 			t.Fatal(err)
@@ -263,7 +263,7 @@ func oneChange(t *testing.T, was, is map[string]entry) (wrote string) {
 // noBrokenManifest reads the components directory as the root does.
 func noBrokenManifest(t *testing.T, c Config) {
 	t.Helper()
-	dir := filepath.Dir(c.Places.Manifest)
+	dir := filepath.Dir(c.Places.Installer.Manifest)
 	entries, _ := os.ReadDir(dir) // none yet: no manifest either
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".json") {

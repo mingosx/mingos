@@ -66,11 +66,19 @@ const Component = "install"
 // Places are the absolute paths of everything the installer reads and
 // writes on this system, built on the base directories.
 type Places struct {
-	Root      string // the root program, on PATH
-	Installer string // the installer program, off PATH
-	Manifest  string // its manifest in the root's components directory
-	Receipt   string // the install record
-	Lock      string // the side lock file
+	Root      Program // on PATH
+	Installer Program // off PATH
+	Receipt   string  // the install record
+	Lock      string  // the side lock file
+}
+
+// Program is one of the programs mingos is made of.
+type Program struct {
+	Name     string          // the "program" of its identity and the start of its file name in a release
+	Package  string          // the import path of its main package
+	Path     string          // where it goes, absolute
+	Words    []contract.Word // the words it claims; none: it has no manifest
+	Manifest string          // where its manifest goes, absolute; "" when it has none
 }
 
 // Resolve builds the places on the base directories of env, spelled the
@@ -97,9 +105,8 @@ func Resolve(env basedir.Env) (Places, error) {
 		return filepath.Join(append([]string{base}, elems...)...)
 	}
 	return Places{
-		Root:      below(programs, sp.Root),
-		Installer: below(data, sp.Installer),
-		Manifest:  filepath.Join(components, Component+".json"),
+		Root:      Program{Path: below(programs, sp.Root)},
+		Installer: Program{Path: below(data, sp.Installer), Manifest: filepath.Join(components, Component+".json")},
 		Receipt:   below(data, sp.Receipt),
 		Lock:      below(cache, sp.Lock),
 	}, nil

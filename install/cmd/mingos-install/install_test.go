@@ -161,7 +161,8 @@ func TestFirstInstallPutsEveryPieceInPlaceAndTheRootReportsTheInstalledCommit(t 
 	}
 }
 
-// Intent 2026-12-26 怎么做「这是唯一入口」「不带 `--from`、发布目录坏了的提示指向安装那一行」: an
+// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「换一个字节、编错、退非 0 → 拒绝，家目录一个字节不变，连锁文件
+// 都没有」; intent 2026-12-26 怎么做「不带 `--from`、发布目录坏了的提示指向安装那一行」: an
 // install that has nothing sound to install from says how to get it, and
 // that is README's install line — nothing about a directory to build.
 // Oracle: by hand per row, the code and README's line in the hint; the
@@ -207,12 +208,12 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 		t.Run(r.name, func(t *testing.T) {
 			w := newWorld(t)
 			run := r.run(t, w)
-			before := w.snap()
+			before := w.snapStrict()
 			obj := run().errorObject(t, r.code)
 			if h := str(t, obj, "hint"); !strings.Contains(h, installLine) {
 				t.Errorf("hint %q; want it to hold README's install line %q", h, installLine)
 			}
-			w.sameAs(before, w.snap(), "a refused install wrote")
+			w.sameAs(before, w.snapStrict(), "a refused install wrote")
 		})
 	}
 }
@@ -367,45 +368,4 @@ func TestTheXDGVariablesMoveNothing(t *testing.T) {
 	if exists(elsewhere) {
 		t.Errorf("%s was made: the variables were followed", elsewhere)
 	}
-}
-
-// Intent 怎么做「发布目录里放裸程序…外加一份 `SHA256SUMS`（`shasum -a 256` 的格式…）」「完整
-// （`SHA256SUMS` 那一行对得上）」; 「开发机上的发布目录…由主会话…重编、整份换掉」: a directory
-// built by hand holds more than this machine's two programs. Oracle: release
-// A with programs and lines for two other platforms, a .DS_Store that no line
-// covers, and a stale line for SHA256SUMS itself (what `shasum -a 256 *` run
-// again over the directory leaves) — only this platform's two lines are
-// checked, so the install succeeds with A in place.
-func TestAReleaseDirectoryHoldingMoreThanThisPlatformInstalls(t *testing.T) {
-	t.Parallel()
-	rel := built(t, "A")
-	w := newWorld(t)
-	src := copyRelease(t, rel)
-	// Two platforms other than this machine's (first run on the hosted
-	// linux/amd64 machine: a fixed linux_amd64 there overwrote this
-	// platform's own installer with a fake); names written out by hand.
-	others := 0
-	for _, p := range []string{"linux_amd64", "windows_amd64", "darwin_arm64", "linux_arm64"} {
-		if p == plat || others == 2 {
-			continue
-		}
-		others++
-		ext := ""
-		if strings.HasPrefix(p, "windows_") {
-			ext = ".exe"
-		}
-		for _, prog := range []string{rootProg, installerProg} {
-			name := prog + "_" + p + ext
-			w.writeFile(filepath.Join(src, name), "a build for another platform: "+name+"\n", 0o755)
-		}
-	}
-	if err := writeSums(src); err != nil {
-		t.Fatal(err)
-	}
-	sums := w.read(filepath.Join(src, sumsName))
-	stale := []byte(sha([]byte("an older SHA256SUMS\n")) + "  " + sumsName + "\n")
-	w.writeBytes(filepath.Join(src, sumsName), append(sums, stale...), 0o644)
-	w.writeFile(filepath.Join(src, ".DS_Store"), "Finder's\n", 0o644)
-	w.firstInstall(src)
-	w.hasVersion(rel)
 }

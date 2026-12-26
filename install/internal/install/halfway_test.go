@@ -19,9 +19,9 @@ import (
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	for name, word := range words {
 		for stuck, place := range map[string]func(Config) string{
-			"the root":      func(c Config) string { return c.Places.Root },
-			"the installer": func(c Config) string { return c.Places.Installer },
-			"the manifest":  func(c Config) string { return c.Places.Manifest },
+			"the root":      func(c Config) string { return c.Places.Root.Path },
+			"the installer": func(c Config) string { return c.Places.Installer.Path },
+			"the manifest":  func(c Config) string { return c.Places.Installer.Manifest },
 			"the record":    func(c Config) string { return c.Places.Receipt },
 		} {
 			for line, paste := range lines {
