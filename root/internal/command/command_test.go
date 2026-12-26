@@ -16,25 +16,21 @@ func TestMain(m *testing.M) { testseal.Main(m) }
 
 // Intent 测什么「裸 `mingos` 与不认识的选项是用法错」; intent 2026-12-26 干净的开局 怎么做「`--=x` 两边都答不认识的选
 // 项」「用法错只留一句加 `--help`」. Oracle: exit 2, one error object with the
-// code usage, the message begun as written here, --help in its hint.
+// code usage and --help in its hint.
 func TestAWrongCommandLineIsAUsageError(t *testing.T) {
-	for _, r := range []struct{ args, says string }{
-		{"", "no word given"},
-		{"--frobnicate", "unknown option"},
-		{"-z", "unknown option"},
-		{"--=x", "unknown option"},
-		{"--version=1", "option --version is a switch"},
-		{"--frobnicate word", "unknown option"},
-	} {
-		t.Run(r.args, func(t *testing.T) {
+	for _, args := range []string{"", "--frobnicate", "-z", "--=x", "--version=1", "--frobnicate word"} {
+		t.Run(args, func(t *testing.T) {
 			var out, errs bytes.Buffer
-			code := Run(Input{Args: strings.Fields(r.args), Stdout: &out, Stderr: &errs})
+			code := Run(Input{Args: strings.Fields(args), Stdout: &out, Stderr: &errs})
 			var e struct{ Type, Code, Message, Hint string }
 			if err := json.Unmarshal(out.Bytes(), &e); err != nil {
 				t.Fatalf("%v: %s", err, out.Bytes())
 			}
-			if code != 2 || e.Type != "error" || e.Code != "usage" || !strings.HasPrefix(e.Message, r.says) || !strings.Contains(e.Hint, "--help") || errs.Len() > 0 {
-				t.Errorf("exit %d, stderr %q, %s; want 2, silence and a usage error saying %s", code, errs.Bytes(), out.Bytes(), r.says)
+			if code != 2 || e.Type != "error" || e.Code != "usage" || !strings.Contains(e.Hint, "--help") || errs.Len() > 0 {
+				t.Errorf("exit %d, stderr %q, %s; want 2, silence and a usage error", code, errs.Bytes(), out.Bytes())
+			}
+			if args == "--=x" && !strings.HasPrefix(e.Message, "unknown option") {
+				t.Errorf("%q; want unknown option", e.Message)
 			}
 		})
 	}

@@ -191,13 +191,14 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 	return all, file != ""
 }
 
-// entry is one thing below a directory: what it is, and a file's content.
+// entry is one thing below a directory: what it is, and a file's content or a
+// link's target.
 type entry struct {
 	info    fs.FileInfo
 	content string
 }
 
-func (e entry) same(o entry) bool { return e.info.IsDir() == o.info.IsDir() && e.content == o.content }
+func (e entry) same(o entry) bool { return e.info.Mode() == o.info.Mode() && e.content == o.content }
 
 // tree is everything below dir by its path.
 func tree(t *testing.T, dir string) map[string]entry {
@@ -212,7 +213,10 @@ func tree(t *testing.T, dir string) map[string]entry {
 			return err
 		}
 		os.SameFile(e.info, e.info) // Windows looks up which file it is only when asked
-		if !d.IsDir() {
+		switch {
+		case e.info.Mode()&fs.ModeSymlink != 0:
+			e.content, err = os.Readlink(p)
+		case !d.IsDir():
 			var data []byte
 			data, err = os.ReadFile(p)
 			e.content = string(data)

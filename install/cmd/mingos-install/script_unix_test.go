@@ -119,7 +119,7 @@ func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 // Intent 2026-12-26 测什么「卸载脚本（三系统）…→ 放过的文件含锁都不在，同目录里别人的文件还在；没装过时再卸一次，也
 // 不留锁文件」. Oracle: the home before the install, entry for entry, other
 // programs' files in the same directories with it; the control: the root
-// was there in between. (`mingos uninstall` itself: uninstall_test.go.)
+// was there in between. (`mingos uninstall` itself: install_test.go.)
 func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

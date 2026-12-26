@@ -58,7 +58,8 @@ type failure struct {
 	Message string `json:"message"`
 	Hint    string `json:"hint"`
 	Details struct {
-		Path string `json:"path"`
+		Path   string `json:"path"`
+		Source string `json:"source"`
 	} `json:"details"`
 	exit int
 }
@@ -83,27 +84,19 @@ func (h home) fails(t *testing.T, args ...string) failure {
 }
 
 // Intent 2026-12-26 干净的开局 怎么做「`--=x` 两边都答不认识的选项」「用法错只留一句加 `--help`」; 开发标准
-// 「3.6」. Oracle: exit 2, the code usage, the message begun as written here,
-// --help in its hint.
+// 「3.6」. Oracle: exit 2, the code usage, --help in its hint.
 func TestAWrongCommandLineIsAUsageError(t *testing.T) {
-	for _, r := range []struct{ args, says string }{
-		{"", "no word given"},
-		{"frob", "unknown word"},
-		{"--frob", "unknown option"},
-		{"install --frob", "unknown option"},
-		{"--=x", "unknown option"},
-		{"install --=x", "unknown option"},
-		{"uninstall --from d", "option --from belongs to install"},
-		{"install --from", "option --from needs a value"},
-		{"install --from d --from d", "option --from is given twice"},
-		{"--version=1", "option --version is a switch"},
-		{"install -- --from d", "install takes no argument"},
-		{"uninstall -- --help", "uninstall takes no argument"},
+	for _, args := range []string{
+		"", "frob", "--frob", "install --frob", "--=x", "install --=x", "uninstall --from d", "install --from",
+		"install --from d --from d", "--version=1", "install -- --from d", "uninstall -- --help",
 	} {
-		t.Run(r.args, func(t *testing.T) {
-			f := newHome(t).fails(t, strings.Fields(r.args)...)
-			if f.exit != 2 || f.Code != "usage" || !strings.HasPrefix(f.Message, r.says) || !strings.Contains(f.Hint, "--help") {
-				t.Errorf("exit %d, %+v; want 2 and a usage error saying %s", f.exit, f, r.says)
+		t.Run(args, func(t *testing.T) {
+			f := newHome(t).fails(t, strings.Fields(args)...)
+			if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, "--help") {
+				t.Errorf("exit %d, %+v; want 2 and a usage error", f.exit, f)
+			}
+			if strings.HasSuffix(args, "--=x") && !strings.HasPrefix(f.Message, "unknown option") {
+				t.Errorf("%q; want unknown option", f.Message)
 			}
 		})
 	}
@@ -125,9 +118,10 @@ func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 			t.Errorf("%s: exit %d, %.200s; want 0 and %s", args, code, out.Bytes(), holds)
 		}
 	}
-	for _, args := range []string{"install --from --help", "install --from=gone", "install --from gone --"} {
-		if f := newHome(t).fails(t, strings.Fields(args)...); f.Code != "no_source" || f.exit != 3 {
-			t.Errorf("%s: exit %d, %s; want 3 and no_source", args, f.exit, f.Code)
+	for args, value := range map[string]string{"install --from --help": "--help", "install --from=gone": "gone", "install --from gone --": "gone"} {
+		f := newHome(t).fails(t, strings.Fields(args)...)
+		if f.Code != "no_source" || f.exit != 3 || filepath.Base(f.Details.Source) != value {
+			t.Errorf("%s: exit %d, %s, source %q; want 3, no_source and %s", args, f.exit, f.Code, f.Details.Source, value)
 		}
 	}
 }

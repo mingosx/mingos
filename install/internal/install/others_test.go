@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mingosx/mingos/install/internal/lock"
+	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
@@ -58,8 +59,12 @@ func TestWhatIsSomeoneElsesStopsAnInstall(t *testing.T) {
 			return c.Places.Root.Path
 		}},
 		{"its word claimed by another component", "word_claimed", func(t *testing.T, c Config) string {
-			write(t, filepath.Join(filepath.Dir(c.Places.Installer.Manifest), "rival.json"),
-				`{"min_reader_version": 1, "min_writer_version": 1, "program": "/x/rival.exe", "words": [{"name": "install", "description": ""}]}`)
+			rival, err := json.Marshal(contract.Manifest{MinReaderVersion: 1, MinWriterVersion: 1,
+				Program: filepath.Join(t.TempDir(), "rival.exe"), Words: []contract.Word{{Name: "install"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(filepath.Dir(c.Places.Installer.Manifest), "rival.json"), string(rival))
 			return "rival"
 		}},
 	} {
@@ -128,7 +133,10 @@ func TestAnInstallThatWaitedOutAnUninstallInstalls(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		done := make(chan struct{})
+		defer func() { <-done }() // whatever the install does
 		go func() {
+			defer close(done)
 			time.Sleep(time.Millisecond) // the install waits by then
 			r := new(UninstallResult)
 			if err := errors.Join(r.uninstall(c), r.removeLock(held, c.Places.Lock)); err != nil {

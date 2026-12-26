@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"maps"
 	"path/filepath"
 	"strings"
@@ -43,10 +44,16 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 		}
 	}
 	help := w.run(w.rootPath(), env, "--help").says(t, 0, rootProg)
-	for _, claim := range []string{`"name":"install","description":`, `"name":"uninstall","description":`, `"name":"other","description":`} {
-		if !strings.Contains(string(help["words"]), claim) {
-			t.Errorf("mingos --help lists the words %s; want %s among them", help["words"], claim)
-		}
+	var words []struct{ Name, Component string }
+	claimed := map[string]string{}
+	if err := json.Unmarshal(help["words"], &words); err != nil {
+		t.Error(err)
+	}
+	for _, word := range words {
+		claimed[word.Name] = word.Component
+	}
+	if want := map[string]string{"install": "install", "uninstall": "install", "other": "other"}; !maps.Equal(claimed, want) {
+		t.Errorf("mingos --help says who claims what: %v; want %v", claimed, want)
 	}
 	if string(help["broken"]) != "[]" {
 		t.Errorf("mingos --help finds broken %s", help["broken"])

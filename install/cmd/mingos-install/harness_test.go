@@ -240,16 +240,10 @@ func timeless(s map[string]string) map[string]string {
 	return out
 }
 
-// asBefore checks that after an uninstall the home is as it was: the base of
-// all programs' caches may stay, empty.
+// asBefore checks that after an uninstall the home is as it was.
 func (w *world) asBefore(before map[string]string) {
 	w.t.Helper()
-	after := timeless(snapshot(w.home))
-	base := filepath.Join(w.home, ".cache")
-	if _, was := before[base]; !was {
-		delete(after, base)
-	}
-	w.same(timeless(before), after, "after the uninstall the home differs from before the install")
+	w.same(timeless(before), timeless(snapshot(w.home)), "after the uninstall the home differs from before the install")
 }
 
 func diff(before, after map[string]string) []string {

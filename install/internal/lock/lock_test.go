@@ -79,7 +79,10 @@ func TestAWaiterTakesTheLockThoughItsDirectoryWasRemoved(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		done := make(chan struct{})
+		defer func() { <-done }() // whatever the second does
 		go func() {
+			defer close(done)
 			time.Sleep(time.Millisecond) // the second waits by then
 			held.Release()
 			if err := os.RemoveAll(filepath.Dir(path)); err != nil {
