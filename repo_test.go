@@ -113,11 +113,18 @@ func private(paths []string, read func(path string) ([]byte, error), words []wor
 }
 
 // tracked lists the files git tracks in the repository at root, committed
-// or only added, and reads one of them as it is in the working tree.
+// or only added, and reads one of them as it is in the working tree: of a
+// symbolic link, the target it names, which is what git keeps of it.
 func tracked(t *testing.T, root string) (paths []string, read func(path string) ([]byte, error)) {
 	t.Helper()
 	paths = strings.Split(strings.TrimSuffix(git(t, root, "ls-files", "-z"), "\x00"), "\x00")
-	return paths, func(path string) ([]byte, error) { return os.ReadFile(filepath.Join(root, filepath.FromSlash(path))) }
+	return paths, func(path string) ([]byte, error) {
+		p := filepath.Join(root, filepath.FromSlash(path))
+		if target, err := os.Readlink(p); err == nil {
+			return []byte(target), nil
+		}
+		return os.ReadFile(p)
+	}
 }
 
 // Intent 测什么「『私有字样进不了公开仓』：常驻，受管文件的内容或路径里有词、`*_test.go` 之外有这种路径 → 红，
@@ -154,6 +161,7 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 		{"", ".md", "QuuxFrob", quuxfrob, 1, false},
 		{"docs/", ".md", "QuuxFrob", "", 0, false},
 		{"docs/", ".md", "Zorblax", zorblax, 1, false},
+		{"docs/", ".md", "quuxfrob, then 造词", chinese, 1, false},
 		{"f/docs/", ".md", "quuxfrob", quuxfrob, 1, false},
 		{"", ".md", "写着造词的", chinese, 1, false},
 		{"", "", "\x7fELF\x00\xe4\xff造词\x00\xe9", chinese, 1, true},
@@ -162,6 +170,7 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 		{"", ".md", "clean\n/home/someone/x", home, 2, true},
 		{"", ".md", "clean\nroot: /Users/someone/.local/bin", home, 2, true},
 		{"docs/", ".md", "in /Users/someone", home, 1, true},
+		{"", ".go", "in /Users/someone", home, 1, true},
 		{"", ".txt", `C:\Users\someone\AppData`, home, 1, false},
 		{"", ".json", `"C:\\Users\\someone\\AppData"`, home, 1, false},
 		{"", "_test.go", "in /Users/someone/.local/bin", "", 0, true},
@@ -197,6 +206,13 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 	write("clean.md", "clean")
 	write("d-ZORBLAX/gone.md", "clean")
 	write("d-ZORBLAX/x.md", "a zorblax\nin /Users/someone\n")
+	if runtime.GOOS != "windows" { // making a link takes a right of its own there
+		if err := os.Symlink("/Users/someone/x", filepath.Join(scratch, "e-link")); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		write("e-link", "/Users/someone/x")
+	}
 	git(t, scratch, "add", ".")
 	write("untracked.md", "a zorblax")
 	if err := os.Remove(filepath.Join(scratch, "d-ZORBLAX", "gone.md")); err != nil {
@@ -210,6 +226,7 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 		"file 4 of git ls-files: its path holds " + zorblax,
 		"file 4 of git ls-files: line 1 holds " + zorblax,
 		"file 4 of git ls-files: line 2 holds " + home,
+		"e-link: line 1 holds " + home,
 	}; !slices.Equal(got, want) {
 		t.Errorf("the scratch repository gives\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
