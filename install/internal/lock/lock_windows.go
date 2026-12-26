@@ -17,7 +17,7 @@ const errorSharingViolation = syscall.Errno(32)
 // other process can open, rename or remove it, and the system closes it
 // when the holder dies. Waiting is trying again; a waiter does not keep
 // the file open (it cannot: the holder shares it with nobody).
-func hold(path string, until time.Time, c Clock) (*os.File, error) {
+func hold(path string, until time.Time) (*os.File, error) {
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -30,10 +30,10 @@ func hold(path string, until time.Time, c Clock) (*os.File, error) {
 			return os.NewFile(uintptr(h), path), nil
 		case !errors.Is(err, errorSharingViolation):
 			return nil, err
-		case !c.Now().Before(until):
+		case !time.Now().Before(until):
 			return nil, ErrBusy
 		}
-		c.Sleep(poll)
+		time.Sleep(poll)
 	}
 }
 

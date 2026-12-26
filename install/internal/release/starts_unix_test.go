@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/release"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // root is a release whose root is a shell script; it writes its process id
@@ -40,7 +40,7 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 			rel, ran := root(t, 0o755, end)
 			began := time.Now()
 			err := rel.Starts(env, time.Second)
-			var e *program.Error
+			var e *cli.Error
 			if !errors.As(err, &e) || e.Code != "release_wont_start" {
 				t.Errorf("got %v; want release_wont_start", err)
 			}

@@ -13,8 +13,24 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"sync"
 )
+
+// Version is the version every mingos program carries.
+const Version = "0.3.0"
+
+// Identity is what every output of a program says about the program itself;
+// --version prints it alone.
+type Identity struct {
+	Program  string `json:"program"`
+	Version  string `json:"version"`
+	Commit   string `json:"commit"`   // the commit it was built from; "" when the build recorded none
+	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
+}
+
+// NewIdentity is the identity of program, built as info says.
+func NewIdentity(program string, info *debug.BuildInfo) Identity { return Identity{} }
 
 // Exit codes every command shares. A program's own failure codes live in
 // its code table and must fall in FirstFailure..LastFailure.

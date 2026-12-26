@@ -11,10 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mingosx/mingos/install/internal/command"
-	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/testseal"
@@ -57,10 +55,12 @@ func (h home) write(t *testing.T, path, content string) {
 type failure struct {
 	Type    string `json:"type"`
 	Code    string `json:"code"`
+	Message string `json:"message"`
 	Hint    string `json:"hint"`
 	Details struct {
 		Path string `json:"path"`
 	} `json:"details"`
+	exit int
 }
 
 // fails runs one command that must fail, started as a program outside the
@@ -69,8 +69,7 @@ func (h home) fails(t *testing.T, args ...string) failure {
 	t.Helper()
 	var out, errs bytes.Buffer
 	code := command.Run(command.Input{
-		Args: args, Base: h.env, Cwd: h.env.Home, Self: filepath.Join(t.TempDir(), "mingos-install"),
-		Clock: install.Clock{Now: time.Now, Sleep: time.Sleep}, Stdout: &out, Stderr: &errs,
+		Args: args, Base: h.env, Cwd: h.env.Home, Stdout: &out, Stderr: &errs,
 	})
 	var f failure
 	if err := json.Unmarshal(out.Bytes(), &f); err != nil {
@@ -79,7 +78,34 @@ func (h home) fails(t *testing.T, args ...string) failure {
 	if code == 0 || f.Type != "error" {
 		t.Fatalf("%q exited %d; want a failure\n%s", args, code, out.Bytes())
 	}
+	f.exit = code
 	return f
+}
+
+// Intent 2026-12-26 干净的开局 怎么做「`--=x` 两边都答不认识的选项」「用法错只留一句加 `--help`」; 开发标准
+// 「3.6」. Oracle: exit 2, the code usage, the message begun as written here,
+// --help in its hint.
+func TestAWrongCommandLineIsAUsageError(t *testing.T) {
+	for _, r := range []struct{ args, says string }{
+		{"", "no word given"},
+		{"frob", "unknown word"},
+		{"--frob", "unknown option"},
+		{"install --frob", "unknown option"},
+		{"--=x", "unknown option"},
+		{"install --=x", "unknown option"},
+		{"uninstall --from d", "option --from belongs to install"},
+		{"install --from", "option --from needs a value"},
+		{"install --from d --from d", "option --from is given twice"},
+		{"--version=1", "option --version is a switch"},
+		{"install -- --from d", "install takes no argument"},
+	} {
+		t.Run(r.args, func(t *testing.T) {
+			f := newHome(t).fails(t, strings.Fields(r.args)...)
+			if f.exit != 2 || f.Code != "usage" || !strings.HasPrefix(f.Message, r.says) || !strings.Contains(f.Hint, "--help") {
+				t.Errorf("exit %d, %+v; want 2 and a usage error saying %s", f.exit, f, r.says)
+			}
+		})
+	}
 }
 
 // Intent 2026-12-26 测什么「没有记录、根还在 → 报失败，说出程序在哪」, 他要什么「程序还在盘上，卸载就不许报「早就卸了」」.

@@ -95,7 +95,7 @@ func forward(o output, in Input, req Request) int {
 	if !found {
 		return notClaimed(o, reg, dir, req.Word)
 	}
-	env, err := dispatch.Env(in.Env)
+	env, err := componentEnv(in.Env)
 	if err != nil {
 		return o.fail(ExitFailed, CodeDispatchDepthExceeded,
 			fmt.Sprintf("forwarding %q would be hop %d of at most %d: a component's program leads back to the root", req.Word, dispatch.Limit, dispatch.Limit-1),
@@ -182,3 +182,6 @@ func (o output) write(exit int, e *cli.Error) int {
 func Crash(id contract.Identity, w io.Writer, v any) int {
 	return output{id: id, w: w}.write(ExitInternal, cli.NewError(string(CodeInternal), fmt.Sprintf("the root crashed: %v", v), crashHint, nil))
 }
+
+// componentEnv is the environment a component is started with.
+func componentEnv(env []string) ([]string, error) { return dispatch.Env(env) }

@@ -29,7 +29,6 @@ type Input struct {
 	Forwarded bool        // the root started this process
 	Self      string      // this program's absolute path; "" when it could not be read
 	Identity  program.Identity
-	Clock     install.Clock
 	Stdout    io.Writer
 	Stderr    io.Writer
 }
@@ -61,7 +60,7 @@ func Run(in Input) int {
 		return o.fail(program.Fail(program.CodeBaseDirUnknown, map[string]string{"error": err.Error()}, "no base directory: %v", err))
 	}
 	c := install.Config{
-		Places: places, PathList: in.PathList, Program: in.Self, Clock: in.Clock,
+		Places: places, PathList: in.PathList, Program: in.Self,
 	}
 	if req.Word == layout.Uninstall.Name {
 		r, err := install.Uninstall(c)
@@ -78,7 +77,7 @@ func Run(in Input) int {
 	if err := rel.Starts(in.Child, versionLimit); err != nil {
 		return o.fail(err)
 	}
-	r, err := install.Install(c, rel, req.DryRun)
+	r, err := install.Install(c, rel)
 	return o.done(err, installOut{in.Identity, r})
 }
 
@@ -160,10 +159,10 @@ func (o output) fail(err error) int {
 		panic(fmt.Sprintf("command: an error without a code: %v", err)) // every failure is built with one
 	}
 	exit := ExitFailed
-	if e.Code == program.CodeUsage {
+	if e.Code == string(program.CodeUsage) {
 		exit = cli.ExitUsage
 	}
-	return o.emit(false, exit, errorOut{cli.NewError(string(e.Code), e.Message, program.HintFor(e, o.instead), e.Details), o.id})
+	return o.emit(false, exit, errorOut{cli.NewError(e.Code, e.Message, program.HintFor(e, o.instead), e.Details), o.id})
 }
 
 func (o output) emit(readOnly bool, exit int, v any) int {

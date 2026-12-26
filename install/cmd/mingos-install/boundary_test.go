@@ -56,7 +56,7 @@ func TestHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(t *testing.
 	before := w.snapStrict()
 	for _, args := range [][]string{
 		{"--help"}, {"-h"}, {"install", "--help"}, {"install", "-h"}, {"uninstall", "--help"},
-		{"install", "--from", src, "--help"}, {"install", "--dry-run", "-h"},
+		{"install", "--from", src, "--help"},
 	} {
 		r := w.run(installerIn(src), w.env(), args...)
 		if r.code != 0 {
@@ -135,7 +135,6 @@ func TestEachWordRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) {
 		{}, {"--bogus"}, {"frob"},
 		{"install", "--bogus", "--from", src}, {"uninstall", "--bogus"},
 		{"install", "--from", src, "--from", src},
-		{"install", "--dry-run=yes", "--from", src},
 		{"install", "--", "--from", src},
 		{"uninstall", "--", "--help"},
 	} {

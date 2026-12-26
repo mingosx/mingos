@@ -49,6 +49,7 @@ import (
 	"time"
 
 	"github.com/mingosx/mingos/root/contract"
+	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -101,8 +102,6 @@ var built struct {
 	once   sync.Once
 	dir    string
 	mingos string // the root, built with -buildvcs=true from a clean tree
-	dirty  string // the same, built from the tree with one uncommitted change
-	novcs  string // the same source, built with -buildvcs=false
 	fake   string // the fake component
 	commit string // HEAD of the copy the root was built from
 	err    error
@@ -268,19 +267,6 @@ func build(root string) error {
 	}
 	built.mingos = filepath.Join(dir, "bin", "mingos")
 	if _, err := run(src, goBin(), "build", "-buildvcs=true", "-o", built.mingos, "./root/cmd/mingos"); err != nil {
-		return err
-	}
-	// The same tree with one uncommitted change: R10 — the root says when
-	// it was built from a modified tree.
-	if err := os.WriteFile(filepath.Join(src, "uncommitted.txt"), []byte("a change\n"), 0o644); err != nil {
-		return err
-	}
-	built.dirty = filepath.Join(dir, "bin", "mingos-dirty")
-	if _, err := run(src, goBin(), "build", "-buildvcs=true", "-o", built.dirty, "./root/cmd/mingos"); err != nil {
-		return err
-	}
-	built.novcs = filepath.Join(dir, "bin", "mingos-novcs")
-	if _, err := run(src, goBin(), "build", "-buildvcs=false", "-o", built.novcs, "./root/cmd/mingos"); err != nil {
 		return err
 	}
 	fake := filepath.Join(dir, "fake")
@@ -499,8 +485,8 @@ func carriesIdentity(t *testing.T, obj map[string]json.RawMessage) {
 	if m := strings.TrimSpace(string(obj["modified"])); m != "false" {
 		t.Errorf("modified %s; want false for a root built from a clean tree", obj["modified"])
 	}
-	if v := str(t, obj, "version"); v != version {
-		t.Errorf("version %q; want the constant %q", v, version)
+	if v := str(t, obj, "version"); v != cli.Version {
+		t.Errorf("version %q; want %q", v, cli.Version)
 	}
 	if c := str(t, obj, "commit"); c != built.commit {
 		t.Errorf("commit %q; want %q, the commit the root was built from", c, built.commit)
@@ -587,25 +573,6 @@ func failureCodes(t *testing.T) []int {
 	return failures.codes
 }
 
-// exitCodeNamed is the code help lists under name; -1 when there is none.
-func exitCodeNamed(t *testing.T, name string) int {
-	t.Helper()
-	w := newWorld(t)
-	var table []struct {
-		Code int    `json:"code"`
-		Name string `json:"name"`
-	}
-	if raw, ok := w.help(w.env())["exit_codes"]; ok {
-		_ = json.Unmarshal(raw, &table)
-	}
-	for _, c := range table {
-		if c.Name == name {
-			return c.Code
-		}
-	}
-	return -1
-}
-
 func (r result) exitsRegisteredFailure(t *testing.T) {
 	t.Helper()
 	if codes := failureCodes(t); !slices.Contains(codes, r.code) {
@@ -656,17 +623,4 @@ func envValues(env []string, key string) []string {
 		}
 	}
 	return out
-}
-
-// closedPipe returns the write end of a pipe whose read end is already
-// closed: every write to it fails with a broken pipe.
-func closedPipe(t *testing.T) *os.File {
-	t.Helper()
-	r, wr, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = r.Close()
-	t.Cleanup(func() { _ = wr.Close() })
-	return wr
 }

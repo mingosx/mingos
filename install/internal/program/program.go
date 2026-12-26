@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 
 	"github.com/mingosx/mingos/shared/basedir"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // Name is the installer's program name: the "program" of every output and
@@ -152,18 +153,11 @@ func (r row) hint(instead string) string {
 const CrashHint = "report it at https://github.com/mingosx/mingos/issues with the message"
 
 // Error is a failure the installer reports as its error object.
-type Error struct {
-	Code    Code
-	Message string
-	Hint    string // the whole next step for this case; "" for the table's
-	Details any    // nil when there are none
-}
-
-func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
+type Error = cli.Error
 
 // Fail builds an *Error.
 func Fail(code Code, details any, format string, args ...any) *Error {
-	return &Error{Code: code, Message: fmt.Sprintf(format, args...), Details: details}
+	return cli.NewError(string(code), fmt.Sprintf(format, args...), "", details)
 }
 
 // IOFailed is the error for a file system operation op on path.
@@ -178,9 +172,9 @@ func HintFor(e *Error, instead string) string {
 		return e.Hint
 	}
 	for _, r := range codeTable {
-		if r.code == e.Code {
+		if string(r.code) == e.Code {
 			return r.hint(instead)
 		}
 	}
-	panic("program: error code without a row in the table: " + string(e.Code))
+	panic("program: error code without a row in the table: " + e.Code)
 }

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/receipt"
 	"github.com/mingosx/mingos/root/contract"
 )
@@ -200,6 +199,16 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 			}
 			return func() result { return w.run(installerIn(src), w.env(), "install", "--from", src) }
 		}},
+		{"a release without this system's installer", "release_unexpected", func(t *testing.T, w *world) func() result {
+			src := copyRelease(t, a)
+			if err := os.Remove(filepath.Join(src, relName(installerProg))); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeSums(src); err != nil {
+				t.Fatal(err)
+			}
+			return func() result { return w.run(installerIn(a.dir), w.env(), "install", "--from", src) }
+		}},
 		{"a release with another program under the root's name", "release_unexpected", func(t *testing.T, w *world) func() result {
 			src := copyRelease(t, a)
 			w.writeBytes(filepath.Join(src, relName(rootProg)), a.files[relName(installerProg)], 0o755)
@@ -224,107 +233,6 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 			w.sameAs(before, w.snapStrict(), "a refused install wrote")
 		})
 	}
-}
-
-// Intent 测什么「同一版再装一次，什么都不动、报本已达成」:「退 0、四样文件的身份与修改时间都不变」; 怎么做
-// 「全部已是这一版时退 0、报本已达成、不碰任何文件」.
-// Oracle: the outcome already_installed, and the whole home — the four
-// files with it — with TMPDIR and the working directory unchanged in
-// identity, time and content, directory times included, so a file written
-// and removed again shows (the lock file, and directories made for it by
-// this run, are left out). Whichever directory holds the release.
-func TestInstallingTheSameVersionAgainTouchesNothing(t *testing.T) {
-	t.Parallel()
-	rel := built(t, "A")
-	w := newWorld(t)
-	w.furnish()
-	src, again := copyRelease(t, rel), copyRelease(t, rel)
-	w.firstInstall(src)
-	for name, run := range map[string]func() result{
-		"release installer with --from": func() result {
-			return w.run(installerIn(src), w.env(), "install", "--from", src)
-		},
-		// Intent 2026-12-26「同一版再跑一次，一个字节不动」: the install line downloads
-		// into a new directory each time.
-		"the same release in another directory": func() result {
-			return w.run(installerIn(again), w.env(), "install", "--from", again)
-		},
-		"dry run of the installed version": func() result {
-			return w.run(installerIn(src), w.env(), "install", "--dry-run", "--from", src)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := w.with(t)
-			before := w.snapStrict()
-			obj := run().outcome(t, "already_installed")
-			w.sameButLock(before, w.snapStrict(), "installing the installed version again changed files")
-			// Code review r1 中2; 开发标准「3.8」「3.5」「3.3」: writes is a list, and
-			// with this version installed nothing is written: empty, never
-			// null or absent.
-			if raw := strings.TrimSpace(string(obj["writes"])); raw != "[]" {
-				t.Errorf("writes is %q; want [] — nothing is written", raw)
-			}
-		})
-	}
-}
-
-// Intent 测什么「它守命令接口的那套规矩」:「`install --dry-run` 前后假家目录的目录树完全一致、列出要写的路
-// 径」; 怎么做「`install --dry-run` 列出要写的路径、零写入：不取锁、不建目录」.
-// Oracle: the home, TMPDIR and working directory unchanged to the last
-// entry, directory times and the lock file included; on a first install the
-// list is complete — every entry the real install then adds to the home
-// (files, the directories it makes, the lock and its directories) is on it
-// — and holds nothing the install does not write. On an installed home
-// (A, dry run of B) the list holds the two programs and the record.
-func TestDryRunListsThePathsItWouldWriteAndWritesNothing(t *testing.T) {
-	t.Parallel()
-	a, b := built(t, "A"), built(t, "B")
-	t.Run("first install", func(t *testing.T) {
-		w := newWorld(t)
-		w.furnish()
-		src := copyRelease(t, a)
-		before, strict := w.snap(), w.snapStrict()
-		obj := w.run(installerIn(src), w.env(), "install", "--dry-run", "--from", src).outcome(t, "installed")
-		if !flag(t, obj, "dry_run") {
-			t.Errorf("a --dry-run output without dry_run true")
-		}
-		w.sameAs(strict, w.snapStrict(), "install --dry-run wrote")
-		writes := field[[]string](t, obj, "writes")
-		w.firstInstall(src)
-		temporary := map[string]bool{layout.TempName(w.receiptPath()): true}
-		for _, p := range w.installed() {
-			temporary[layout.TempName(p)] = true
-		}
-		for _, p := range writes {
-			if !strings.HasPrefix(p, w.home+string(filepath.Separator)) {
-				t.Errorf("--dry-run lists %s, outside the home", p)
-			} else if _, was := before[p]; was {
-				t.Errorf("--dry-run lists %s, which was there before and is not the install's to write", p)
-			} else if !exists(p) && !temporary[p] {
-				t.Errorf("--dry-run listed %s, which the install did not write", p)
-			}
-		}
-		for p := range w.snap() {
-			if _, was := before[p]; !was && !slices.Contains(writes, p) {
-				t.Errorf("the install wrote %s, which --dry-run did not list (%q)", p, writes)
-			}
-		}
-	})
-	t.Run("upgrade", func(t *testing.T) {
-		w := newWorld(t)
-		w.furnish()
-		w.firstInstall(copyRelease(t, a))
-		src := copyRelease(t, b)
-		strict := w.snapStrict()
-		obj := w.run(w.installerPath(), w.env(), "install", "--dry-run", "--from", src).outcome(t, "installed")
-		w.sameAs(strict, w.snapStrict(), "install --dry-run on an installed home wrote")
-		writes := field[[]string](t, obj, "writes")
-		for _, must := range []string{w.rootPath(), w.installerPath(), w.receiptPath()} {
-			if !slices.Contains(writes, must) {
-				t.Errorf("--dry-run of an upgrade does not list %s among %q", must, writes)
-			}
-		}
-	})
 }
 
 // Intent 测什么「两条路只差程序从哪来」:「发布目录设成只读也照装，不往里写任何东西」.

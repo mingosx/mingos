@@ -64,15 +64,11 @@ import (
 // the lock.
 const LockWait = time.Minute
 
-// Clock is where the wait for the lock reads the time and sleeps.
-type Clock = lock.Clock
-
 // Config is what the entry read and the command decided, handed down.
 type Config struct {
 	Places   layout.Places
 	PathList string // PATH, to say whether the root is found by name
 	Program  string // this process's own file
-	Clock    Clock
 }
 
 // Outcome is how an install or uninstall ended.
@@ -109,7 +105,8 @@ type Result struct {
 // With dryRun it takes no lock and writes nothing: the result is a
 // snapshot of what a run now would do, the run's own result being what
 // counts.
-func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
+func Install(c Config, rel release.Release) (Result, error) {
+	const dryRun = false
 	lockWrites, err := absentDirs(filepath.Dir(c.Places.Lock))
 	if err != nil {
 		return Result{}, err
@@ -146,7 +143,7 @@ func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
 
 // locked takes the lock, has work done and lets go of the lock.
 func locked(c Config, work func(*lock.Lock) error) error {
-	l, err := lock.Acquire(c.Places.Lock, LockWait, c.Clock)
+	l, err := lock.Acquire(c.Places.Lock, LockWait)
 	switch {
 	case errors.Is(err, lock.ErrBusy):
 		return program.Fail(program.CodeBusy, map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},

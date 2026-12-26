@@ -460,7 +460,7 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 	for _, program := range []string{w.root(), w.installer()} {
 		if !t.Run(filepath.Base(program), func(t *testing.T) {
 			w := w.with(t)
-			held, err := lock.Acquire(w.lock(), 0, lock.Clock{Now: time.Now, Sleep: time.Sleep})
+			held, err := lock.Acquire(w.lock(), 0)
 			if err != nil {
 				t.Fatalf("holding the lock: %v", err)
 			}

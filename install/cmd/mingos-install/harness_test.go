@@ -40,14 +40,9 @@ package main
 //   - --version: those four only are read
 //   - --help: words[{name,description}], options[], exit_codes[{code,name}],
 //     error_codes[{code,meaning,hint}], formats[{name,version}]
-//   - install: outcome "installed" | "already_installed"; writes[] (as
-//     for --dry-run; [] when this version is installed already);
-//     source{path, from: "option"}; on_path (bool); path_hint
+//   - install: outcome "installed" | "already_installed"; on_path (bool); path_hint
 //     (string, non-empty when on_path is false); shadowed_by (absolute path
 //     of a mingos earlier on PATH, absent or "" when none)
-//   - install --dry-run: the outcome the real run would report, dry_run
-//     true, writes[] (absolute paths it would write: files, the lock, and
-//     every directory it would create)
 //   - uninstall: outcome "uninstalled" | "already_uninstalled";
 //     kept[{path,…}] (installed files left because they were changed)
 //   - errors: type "error", code, message, hint, details. Codes, grouped

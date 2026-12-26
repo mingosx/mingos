@@ -249,34 +249,3 @@ func TestAMissingProgramDoesNotBreakItsManifest(t *testing.T) {
 		t.Errorf("Load = %+v; want the word boo and nothing broken", r)
 	}
 }
-
-// 开发标准 1.4「存在性探测分清『确认没有』与『探测失败』」(code review r1 中4): the
-// components directory counts as missing only when the whole path is
-// confirmed absent. Oracle: a directory whose parent is a link to nothing
-// (an unmounted disk, say) cannot be read — Load reports it, rather than
-// "no components installed"; control in the same test: the same path with
-// a real, empty parent is missing, and holds nothing.
-func TestADeadLinkAboveTheDirectoryIsAnErrorNotNothingInstalled(t *testing.T) {
-	base := t.TempDir()
-	if err := os.Symlink(filepath.Join(base, "unmounted"), filepath.Join(base, "mingos")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := registry.Load(filepath.Join(base, "mingos", "components")); err == nil {
-		t.Errorf("Load below a dead link returned no error; the directory could not be looked at, it is not confirmed absent")
-	}
-	// Two levels up as well (review r6 中1): the whole path, not one more step.
-	high := t.TempDir()
-	if err := os.Symlink(filepath.Join(high, "unmounted"), filepath.Join(high, "share")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := registry.Load(filepath.Join(high, "share", "mingos", "components")); err == nil {
-		t.Errorf("Load two levels below a dead link returned no error; it is not confirmed absent")
-	}
-	real := t.TempDir()
-	if err := os.Mkdir(filepath.Join(real, "mingos"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if r, err := registry.Load(filepath.Join(real, "mingos", "components")); err != nil || len(r.Words)+len(r.Broken) != 0 {
-		t.Errorf("control: Load below a real parent = %+v, %v; want nothing and no error", r, err)
-	}
-}

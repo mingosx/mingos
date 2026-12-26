@@ -15,10 +15,10 @@ import (
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
-	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
+	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -35,7 +35,7 @@ func homeIn(t *testing.T, dir string) Config {
 	if err := os.MkdirAll(filepath.Dir(filepath.Dir(places.Lock)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return Config{Places: places, Clock: Clock{Now: time.Now, Sleep: time.Sleep}}
+	return Config{Places: places}
 }
 
 // of is c for the installer of the release commit: the words it registers
@@ -63,7 +63,7 @@ func fingerprint(data []byte) string {
 // put installs rel, which must go through, and checks both programs are its.
 func put(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
-	if _, err := Install(c.of(rel.Commit), rel, false); err != nil {
+	if _, err := Install(c.of(rel.Commit), rel); err != nil {
 		t.Fatal(err)
 	}
 	holdsPrograms(t, c, rel)
@@ -85,7 +85,7 @@ func holds(t *testing.T, path string, want []byte) {
 // words are the two that change a home, install putting the release in place.
 var words = map[string]func(Config, release.Release) (Outcome, error){
 	"install": func(c Config, rel release.Release) (Outcome, error) {
-		r, err := Install(c.of(rel.Commit), rel, false)
+		r, err := Install(c.of(rel.Commit), rel)
 		return r.Outcome, err
 	},
 	"uninstall": func(c Config, _ release.Release) (Outcome, error) {
@@ -102,7 +102,7 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 	for name, word := range words {
 		t.Run(name, func(t *testing.T) {
 			c := homeIn(t, t.TempDir())
-			held, err := lock.Acquire(c.Places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep})
+			held, err := lock.Acquire(c.Places.Lock, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +110,7 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
 				_, err := word(c, releaseOf("B"))
-				var e *program.Error
+				var e *cli.Error
 				if !errors.As(err, &e) || e.Code != "busy" {
 					t.Errorf("got %v; want busy", err)
 				}
@@ -118,7 +118,7 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 					t.Errorf("gave up after %s; want %s", waited, LockWait)
 				}
 			})
-			if _, err := lock.Acquire(c.Places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep}); err != lock.ErrBusy {
+			if _, err := lock.Acquire(c.Places.Lock, 0); err != lock.ErrBusy {
 				t.Errorf("after that, a third asking for the lock got %v; want ErrBusy", err)
 			}
 		})
@@ -165,8 +165,8 @@ func TestARecordThatCannotBeUsedStopsEveryWord(t *testing.T) {
 					t.Fatal(err)
 				}
 				outcome, err := word(c, releaseOf("B"))
-				var e *program.Error
-				if !errors.As(err, &e) || string(e.Code) != r.code {
+				var e *cli.Error
+				if !errors.As(err, &e) || e.Code != r.code {
 					t.Errorf("got %s, %v; want %s", outcome, err, r.code)
 				}
 				holdsPrograms(t, c, a)
@@ -187,7 +187,7 @@ func TestARecordOfAHomeAtAnotherPathIsNoRecord(t *testing.T) {
 		"moved":  os.Rename,
 		"copied": func(from, to string) error { return os.CopyFS(to, os.DirFS(from)) },
 	} {
-		for first, code := range map[string]program.Code{"install": "target_not_ours", "uninstall": "record_missing"} {
+		for first, code := range map[string]string{"install": "target_not_ours", "uninstall": "record_missing"} {
 			t.Run(name+", then "+first, func(t *testing.T) {
 				old, dir := t.TempDir(), t.TempDir()
 				from, to := filepath.Join(old, "home"), filepath.Join(dir, "home")
@@ -204,7 +204,7 @@ func TestARecordOfAHomeAtAnotherPathIsNoRecord(t *testing.T) {
 				}
 
 				outcome, err := words[first](c, releaseOf("B"))
-				var e *program.Error
+				var e *cli.Error
 				if !errors.As(err, &e) || e.Code != code {
 					t.Errorf("got %s, %v; want %s", outcome, err, code)
 				}
@@ -235,7 +235,7 @@ func byHand(t *testing.T, home string, word func() error) {
 		if err == nil {
 			return
 		}
-		var e *program.Error
+		var e *cli.Error
 		if !errors.As(err, &e) {
 			t.Fatal(err)
 		}

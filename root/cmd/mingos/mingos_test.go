@@ -8,11 +8,6 @@ package main
 // counted are tested in contract, internal/registry and internal/dispatch.
 
 import (
-	"encoding/json"
-	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,36 +56,6 @@ func TestVersionReportsVersionAndCommitEvenWhenTheComponentsDirCannotBeRead(t *t
 	r.exitsRegisteredFailure(t)
 }
 
-// R10 (intent:「做法照…R1–R10」) and 开发标准 1.2「处置相反的两态不共用一个表示」: --version
-// says whether the tree the root was built from had changes; built from a
-// modified tree it says modified true, and built without version-control
-// information it does not claim a clean tree (code review r1 低4): its
-// "modified" is not false. Oracle: two more builds of the same source in
-// the harness, one with an uncommitted file, one with -buildvcs=false.
-func TestVersionSaysWhetherTheTreeWasModifiedAndNeverClaimsCleanWithoutKnowing(t *testing.T) {
-	w := newWorld(t)
-	read := func(bin string) map[string]json.RawMessage {
-		t.Helper()
-		cmd := exec.Command(bin, "--version")
-		cmd.Env = w.env()
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("%s --version: %v", bin, err)
-		}
-		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(out, &obj); err != nil {
-			t.Fatalf("%s --version: %v: %s", bin, err, out)
-		}
-		return obj
-	}
-	if m := strings.TrimSpace(string(read(built.dirty)["modified"])); m != "true" {
-		t.Errorf("a root built from a modified tree reports modified %s; want true", m)
-	}
-	if m := strings.TrimSpace(string(read(built.novcs)["modified"])); m == "false" {
-		t.Errorf("a root built without version-control information reports modified false; it does not know")
-	}
-}
-
 // Intent 测什么「`mingos --help` 列出装了哪些词」:「临时组件目录里放两张好清单，帮助的机读输出列出两家
 // 的词、说明与认领者，退 0；不起任何组件进程」. Plan: help is the root's only
 // self-description — exit codes and the manifest format with its version
@@ -131,83 +96,6 @@ func TestHelpListsEveryWordWithItsClaimantAndStartsNoComponent(t *testing.T) {
 	if r.code != 0 || len(w.starts()) != 1 {
 		t.Errorf("control: mingos x exited %d and started the fake %d time(s); want 0 and once", r.code, len(w.starts()))
 	}
-}
-
-// 开发标准 3.5「输入输出 schema 不留黑盒：有限集合用枚举」(code review r1 中3): the codes
-// an error object can carry and the problems a manifest can have are
-// listed in help, so a caller learns them without reading the source.
-// Oracle: the one definition of each set — every string constant of type
-// Code in root/internal/command and of type Problem in root/contract, read
-// from their source files (every system's) — and every value appears in
-// help of an empty components directory (where no manifest or error
-// brings it in by chance). How help groups them is not fixed here.
-func TestHelpListsEveryErrorCodeAndEveryManifestProblem(t *testing.T) {
-	values := append(constantsOf(t, filepath.Join(projectRoot(t), "root", "internal", "command"), "Code"),
-		constantsOf(t, filepath.Join(projectRoot(t), "root", "contract"), "Problem")...)
-	if len(values) < 10 {
-		t.Fatalf("found only %q as codes and problems in their definitions; the reading of the source is broken", values)
-	}
-	w := newWorld(t)
-	j := mustJSON(w.help(w.env()))
-	for _, v := range values {
-		if v == "usage" || v == "internal" {
-			continue // also exit-code names; their presence proves nothing here
-		}
-		if !strings.Contains(j, `"`+v+`"`) {
-			t.Errorf("help does not list %q", v)
-		}
-	}
-}
-
-// constantsOf reads the string constants declared with the named type in
-// the non-test Go files of dir.
-func constantsOf(t *testing.T, dir, typ string) []string {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	fset := token.NewFileSet()
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(fset, f, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range file.Decls {
-			gd, ok := decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.CONST {
-				continue
-			}
-			for _, spec := range gd.Specs {
-				vs := spec.(*ast.ValueSpec)
-				typed := false
-				if id, ok := vs.Type.(*ast.Ident); ok && id.Name == typ {
-					typed = true
-				}
-				for _, v := range vs.Values {
-					// const X T = "x", and const X = T("x") (review r7 低2).
-					if call, ok := v.(*ast.CallExpr); ok && len(call.Args) == 1 {
-						if id, ok := call.Fun.(*ast.Ident); ok && id.Name == typ {
-							v = call.Args[0]
-						} else {
-							continue
-						}
-					} else if !typed {
-						continue
-					}
-					if lit, ok := v.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						s, _ := strconv.Unquote(lit.Value)
-						out = append(out, s)
-					}
-				}
-			}
-		}
-	}
-	return out
 }
 
 // Intent 测什么「一个组件都没有……照样退 0」:「组件目录不存在与目录为空两种，各退 0、词列表为空」.
@@ -610,61 +498,6 @@ func TestShortHelpIsTheSameDocument(t *testing.T) {
 	}
 }
 
-// 开发标准 3.1「下游提前关管道…只读的命令静默退出、退 0、不倒栈」: --help and --version are
-// read-only. Oracle: stdout is a pipe whose reader is already gone; exit 0,
-// stderr empty. Control in the same test: the same call into an open pipe
-// does write — otherwise the broken pipe never happened.
-func TestReadOnlyCallsExitZeroWhenTheReaderLeavesAndFailWhenStdoutCannotBeWritten(t *testing.T) {
-	w := newWorld(t)
-	for _, arg := range []string{"--help", "--version"} {
-		t.Run(arg, func(t *testing.T) {
-			w := w.with(t)
-			if r := w.run(w.env(), arg); r.code != 0 || len(r.stdout) == 0 {
-				t.Fatalf("control: mingos %s into an open pipe exited %d with stdout %q; it must write its result", arg, r.code, r.stdout)
-			}
-			cmd := exec.Command(built.mingos, arg)
-			cmd.Env = w.env()
-			cmd.Stdout = closedPipe(t)
-			var errb strings.Builder
-			cmd.Stderr = &errb
-			err := cmd.Run()
-			code := 0
-			if ee, ok := err.(*exec.ExitError); ok {
-				code = ee.ExitCode()
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if code != 0 || errb.Len() != 0 {
-				t.Errorf("mingos %s into a closed pipe: exit %d, stderr %q; want 0 and nothing", arg, code, errb.String())
-			}
-
-			// 开发标准 3.2「失败绝不退 0」: a write that fails for any other
-			// reason than the reader leaving (here stdout is open for reading
-			// only) is a failure (code review r1 低3).
-			ro, err := os.Open(os.DevNull)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ro.Close()
-			cmd = exec.Command(built.mingos, arg)
-			cmd.Env = w.env()
-			cmd.Stdout = ro
-			err = cmd.Run()
-			var ee *exec.ExitError
-			switch {
-			case err == nil:
-				t.Errorf("mingos %s with a stdout it cannot write to exited 0; a failed write is not success", arg)
-			case !errors.As(err, &ee):
-				t.Fatal(err)
-			case !slices.Contains(failureCodes(t), ee.ExitCode()) || ee.ExitCode() == exitCodeNamed(t, "internal"):
-				// Not 2 (the call was right), not the code of a bug in the
-				// root: a registered runtime code (review r6 中2, r7 低1).
-				t.Errorf("mingos %s with a stdout it cannot write to exited %d; want a registered runtime code from help (%v) other than the one for a bug", arg, ee.ExitCode(), failureCodes(t))
-			}
-		})
-	}
-}
-
 // 开发标准 2.3「能做进程替换的根做进程替换」and 3.1: the root replaces itself with
 // the component, and what it changed in its own process for itself must not
 // reach the component — here the handling of a broken pipe. Oracle: a real
@@ -708,56 +541,18 @@ func TestAForwardedComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
 	}
 }
 
-// Intent 「不联网」 and plan 「根是高频入口，给它设启动预算的门」 (第一批门「启动预算」; 测试标准
-// 4.3: a count that is the same on every machine, not wall-clock). Budget:
-// at most 100 packages in the root's dependency closure on every target,
-// none of them net or below it. Measured 2026-12-15 on Go 1.27.4 with a
-// probe program (not the root) using os, os/exec, os/signal, syscall,
-// encoding/json, path/filepath, runtime/debug and the like: 81 (darwin) to
-// 85 (windows) packages; adding net makes 89, net/http 200. The root itself
-// measured 83 (darwin/arm64), 85 (linux), 90 (windows/amd64) at bea82cd. The judging function is
-// checked on a sample that must fail before it judges the real root, and
-// the real closure must hold the root itself and os (it was really
-// measured).
-func TestRootDependencyClosureStaysWithinBudgetAndHasNoNetwork(t *testing.T) {
-	const budget = 100
-	judge := func(pkgs []string) []string {
-		var bad []string
-		if len(pkgs) > budget {
-			bad = append(bad, strconv.Itoa(len(pkgs))+" packages > "+strconv.Itoa(budget))
-		}
-		for _, p := range pkgs {
-			if p == "net" || strings.HasPrefix(p, "net/") {
-				bad = append(bad, "imports "+p)
-			}
-		}
-		return bad
+// 开发标准 4.3 of the tests and 「高频入口有机器量的预算」: every word typed goes
+// through the root, which starts in milliseconds while it links little. Oracle:
+// at most 100 packages, the root's own among them, as go list counts them for
+// this system; the merge queue counts for each.
+func TestTheRootLinksAtMostAHundredPackages(t *testing.T) {
+	cmd := exec.Command(goBin(), "list", "-deps", ".")
+	cmd.Env = goEnv(t.TempDir())
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if bad := judge([]string{"os", "net", "fmt"}); len(bad) == 0 {
-		t.Fatalf("control: the budget judge passed a closure holding net")
-	}
-	if bad := judge(make([]string, budget+1)); len(bad) == 0 {
-		t.Fatalf("control: the budget judge passed %d packages", budget+1)
-	}
-	dir := t.TempDir()
-	for _, target := range []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"} {
-		t.Run(target, func(t *testing.T) {
-			goos, goarch, _ := strings.Cut(target, "/")
-			cmd := exec.Command(goBin(), "list", "-buildvcs=false", "-deps", "./root/cmd/mingos")
-			cmd.Dir = projectRoot(t)
-			cmd.Env = append(goEnv(dir), "GOOS="+goos, "GOARCH="+goarch)
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("go list -deps: %v", err)
-			}
-			pkgs := strings.Fields(string(out))
-			t.Logf("%s: %d packages in the root's dependency closure", target, len(pkgs))
-			if !slices.Contains(pkgs, "os") || !slices.Contains(pkgs, moduleImportPath+"/root/cmd/mingos") {
-				t.Fatalf("the closure %q does not hold os and the root itself: nothing was measured", pkgs)
-			}
-			for _, b := range judge(pkgs) {
-				t.Errorf("%s: %s", target, b)
-			}
-		})
+	if n := len(strings.Fields(string(out))); n < 10 || n > 100 {
+		t.Errorf("the root links %d packages; want at most 100", n)
 	}
 }

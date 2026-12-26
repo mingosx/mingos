@@ -13,12 +13,6 @@ import (
 	"time"
 )
 
-// Clock is where the waiting reads the time and sleeps.
-type Clock struct {
-	Now   func() time.Time
-	Sleep func(time.Duration)
-}
-
 // poll is how long a waiter sleeps between two tries.
 const poll = 50 * time.Millisecond
 
@@ -32,20 +26,20 @@ type Lock struct{ f *os.File }
 // tries again until wait has passed; then it returns ErrBusy. An uninstall
 // may remove the file and its directory at any moment before the lock is
 // taken: hold then says fs.ErrNotExist, and both are made again.
-func Acquire(path string, wait time.Duration, c Clock) (*Lock, error) {
-	until := c.Now().Add(wait)
+func Acquire(path string, wait time.Duration) (*Lock, error) {
+	until := time.Now().Add(wait)
 	for {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, err
 		}
-		f, err := hold(path, until, c)
+		f, err := hold(path, until)
 		switch {
 		case err == nil:
 			return &Lock{f: f}, nil
-		case !errors.Is(err, fs.ErrNotExist) || !c.Now().Before(until):
+		case !errors.Is(err, fs.ErrNotExist) || !time.Now().Before(until):
 			return nil, err
 		}
-		c.Sleep(poll)
+		time.Sleep(poll)
 	}
 }
 

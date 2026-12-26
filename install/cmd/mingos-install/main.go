@@ -9,10 +9,8 @@ package main
 import (
 	"os"
 	"runtime/debug"
-	"time"
 
 	"github.com/mingosx/mingos/install/internal/command"
-	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
@@ -48,7 +46,6 @@ func main() {
 			Forwarded: dispatch.Present,
 			Self:      self,
 			Identity:  id,
-			Clock:     install.Clock{Now: time.Now, Sleep: time.Sleep},
 			Stdout:    os.Stdout,
 			Stderr:    os.Stderr,
 		})

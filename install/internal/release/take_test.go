@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // two are the programs of the releases here.
@@ -35,9 +35,9 @@ func file(program string) string {
 
 // code is the error code err carries, "" for none.
 func code(err error) string {
-	var e *program.Error
+	var e *cli.Error
 	if errors.As(err, &e) {
-		return string(e.Code)
+		return e.Code
 	}
 	return ""
 }
@@ -110,7 +110,7 @@ func TestTakeJudgesFormatThenFingerprintsThenPrograms(t *testing.T) {
 				t.Fatalf("got %v; want %s", err, r.code)
 			}
 			if r.code == "release_too_new" {
-				var e *program.Error
+				var e *cli.Error
 				errors.As(err, &e)
 				details, _ := json.Marshal(e.Details)
 				var d struct{ Format, Supported int }
@@ -140,8 +140,7 @@ func goProgram(t *testing.T) string {
 
 // Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「编错 → 拒绝」. Oracle: what go build records about two
 // programs of one clean commit is taken; with one thing changed about either,
-// or no commit recorded for both, release_unexpected; and a release that lacks
-// either program too.
+// or no commit recorded for both, release_unexpected.
 func TestAReleaseNotBuiltAsExpectedIsRefused(t *testing.T) {
 	infos := func() []*debug.BuildInfo {
 		var out []*debug.BuildInfo
@@ -173,17 +172,6 @@ func TestAReleaseNotBuiltAsExpectedIsRefused(t *testing.T) {
 			commit, err := judge("", two, of)
 			refused(p.Name+" with "+of[i].Settings[n].Key+" "+value, commit, err)
 		}
-
-		dir := t.TempDir()
-		there := two[1-i].Name
-		for name, content := range map[string]string{"FORMAT": "1\n", file(there): goProgram(t),
-			"SHA256SUMS": fmt.Sprintf("%x  FORMAT\n%x  %s\n", sha256.Sum256([]byte("1\n")), sha256.Sum256([]byte(goProgram(t))), file(there))} {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		_, err = Take(dir, []layout.Program{two[i]})
-		refused("a release without "+p.Name, "", err)
 	}
 	unknown := infos()
 	for _, info := range unknown {

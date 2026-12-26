@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/root/contract"
@@ -78,7 +77,7 @@ func recordAs020(t *testing.T, c Config, more string) {
 }
 
 func installSteps(t *testing.T, c Config, commit string) []func() error {
-	held, err := lock.Acquire(c.Places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep})
+	held, err := lock.Acquire(c.Places.Lock, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

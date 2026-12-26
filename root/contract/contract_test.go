@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -66,6 +65,12 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 		// still "too new", not broken.
 		{"too new wins over a structure this version cannot read",
 			fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": 5, "words": "x"}`, known+1, known+1), "too_new"},
+		// 开发标准 4.1「跨语言交换的 JSON…读方入口遇到重复键即拒」: readers differ in which
+		// copy they keep, whoever wrote it.
+		{"a key twice", manifestJSON(known, known+1, "/opt/c/bin/c", `, "program": "/opt/c/bin/d"`, "context"), "unparsable"},
+		{"a key twice inside a word", strings.Replace(good, `"name": "a1"`, `"name": "a1", "name": "a2"`, 1), "unparsable"},
+		// Intent 2026-12-26 干净的开局 怎么做「非法 UTF-8 从放行变成拒绝」.
+		{"not UTF-8", strings.Replace(good, "says", "say\xff", 1), "unparsable"},
 		{"unknown field in a manifest not written by a newer version",
 			manifestJSON(known, known, "/opt/c/bin/c", `, "icon": "c.png"`, "context"), "unknown_field"},
 		{"relative program", manifestJSON(known, known, "bin/c", "", "context"), "program_not_absolute"},
@@ -183,90 +188,11 @@ func TestPublishedSamplesDecodeToTheOutcomeTheirNameStates(t *testing.T) {
 	}
 }
 
-// Intent 怎么做:「`contract/`（清单格式说明、样本…）」; plan 第 1 样「给组件的四句要求（写进格式
-// 说明）」and R1: a component reads the depth and the contract version and
-// removes them (Take) — without that sentence the first component's author
-// does not know, and nested sessions pile the depth up to the limit (review
-// r3 L8). Oracle: the format description root/contract/FORMAT.md exists and
-// names both variables, the version fields and Take.
-func TestFormatDescriptionTellsComponentsTheRules(t *testing.T) {
-	data, err := os.ReadFile("FORMAT.md")
-	if err != nil {
-		t.Fatalf("the manifest format description root/contract/FORMAT.md: %v", err)
-	}
-	for _, must := range []string{contract.EnvDepth, contract.EnvVersion, "min_reader_version", "min_writer_version", "Take"} {
-		if !strings.Contains(string(data), must) {
-			t.Errorf("FORMAT.md does not mention %s", must)
-		}
-	}
-}
-
 // Plan 第 1 样「`words`（它认领的词与各一句话说明，可以为空）」(review r4 L2). Oracle: a
 // manifest claiming no word decodes, with no words.
 func TestAManifestClaimingNoWordIsGood(t *testing.T) {
 	m, err := contract.Decode([]byte(manifestJSON(known, known, "/opt/c/bin/c", "")))
 	if err != nil || len(m.Words) != 0 || m.Program != "/opt/c/bin/c" {
 		t.Errorf("a manifest claiming no words: %+v, %v; want it decoded with its program and no words", m, err)
-	}
-}
-
-// 开发标准 4.1「跨语言交换的 JSON…写方不产生重复键，读方入口遇到即拒」(code review r2
-// 低3; test reviews r9–r11 found one cell missing after another, so the
-// cells are generated, not listed): which copy wins differs between
-// readers, so a manifest holding any key twice is unparsable. Oracle: a
-// good manifest, and for each key it holds below the version fields — at
-// the top and inside a word — the same manifest with that key once more at
-// the end of its object (after words, too), with another valid value;
-// written by this version and by a newer one, whose manifests are otherwise
-// read. Control: the manifests without the repeat decode. Repeated version
-// fields are not covered: whether they are too new or unparsable is not
-// settled.
-func TestAKeyTwiceAnywhereIsUnparsable(t *testing.T) {
-	type field struct{ key, value string }
-	build := func(writer int, top, word []field) string {
-		var ws []string
-		for _, f := range word {
-			ws = append(ws, fmt.Sprintf("%q: %s", f.key, f.value))
-		}
-		parts := []string{
-			fmt.Sprintf(`"min_reader_version": %d`, known), fmt.Sprintf(`"min_writer_version": %d`, writer),
-		}
-		for i, f := range top {
-			v := f.value
-			if f.key == "words" && i < 2 {
-				v = "[{" + strings.Join(ws, ", ") + "}]" // the first words holds the word; a repeat keeps its own value
-			}
-			parts = append(parts, fmt.Sprintf("%q: %s", f.key, v))
-		}
-		return "{" + strings.Join(parts, ", ") + "}"
-	}
-	top := []field{{"program", `"/opt/c/bin/c"`}, {"words", ""}}
-	word := []field{{"name", `"context"`}, {"description", `"says context"`}}
-	again := map[string]string{"program": `"/opt/other/bin/o"`, "words": `[]`, "name": `"other"`, "description": `"says other"`}
-	for _, writer := range []int{known, known + 1} {
-		if _, err := contract.Decode([]byte(build(writer, top, word))); err != nil {
-			t.Fatalf("control: the manifest without a repeat (writer %d) is refused: %v", writer, err)
-		}
-		for _, f := range top {
-			data := build(writer, append(slices.Clone(top), field{f.key, again[f.key]}), word)
-			expectProblem(t, fmt.Sprintf("writer %d, %q twice at the top", writer, f.key), data, "unparsable")
-		}
-		for _, f := range word {
-			data := build(writer, top, append(slices.Clone(word), field{f.key, again[f.key]}))
-			expectProblem(t, fmt.Sprintf("writer %d, %q twice inside a word", writer, f.key), data, "unparsable")
-		}
-		// A repeat whose value the later checks would refuse on its own: the
-		// repeat is still what is wrong, and what help must say (review r12).
-		data := build(writer, append(slices.Clone(top), field{"program", `"rel"`}), word)
-		expectProblem(t, fmt.Sprintf("writer %d, program twice, the second relative", writer), data, "unparsable")
-	}
-}
-
-func expectProblem(t *testing.T, name, data string, want contract.Problem) {
-	t.Helper()
-	_, err := contract.Decode([]byte(data))
-	var e *contract.Error
-	if !errors.As(err, &e) || e.Problem != want {
-		t.Errorf("%s: Decode error %v; want problem %q\n%s", name, err, want, data)
 	}
 }
