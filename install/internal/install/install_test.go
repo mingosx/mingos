@@ -1,4 +1,4 @@
-package install_test
+package install
 
 import (
 	"bytes"
@@ -11,7 +11,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -24,15 +23,15 @@ import (
 func TestMain(m *testing.M) { testseal.Main(m) }
 
 // newHome is a home of the test's own, with nothing in it.
-func newHome(t *testing.T) install.Config {
+func newHome(t *testing.T) Config {
 	t.Helper()
 	dir := t.TempDir()
 	places, err := layout.Resolve(basedir.Env{Home: dir, LocalAppData: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return install.Config{Places: places, Words: []contract.Word{{Name: "install", Description: "a word"}},
-		Clock: install.Clock{Now: time.Now, Sleep: time.Sleep}}
+	return Config{Places: places, Words: []contract.Word{{Name: "install", Description: "a word"}},
+		Clock: Clock{Now: time.Now, Sleep: time.Sleep}}
 }
 
 // releaseOf is a judged release whose two programs are short texts naming
@@ -47,9 +46,9 @@ func releaseOf(commit string) release.Release {
 }
 
 // put installs rel, which must go through, and checks both programs are its.
-func put(t *testing.T, c install.Config, rel release.Release) {
+func put(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
-	if _, err := install.Install(c, rel, false); err != nil {
+	if _, err := Install(c, rel, false); err != nil {
 		t.Fatal(err)
 	}
 	holds(t, c.Places.Root, rel.Root.Data)
@@ -64,20 +63,21 @@ func holds(t *testing.T, path string, want []byte) {
 }
 
 // words are the two that change a home.
-var words = map[string]func(install.Config) error{
-	"install": func(c install.Config) error {
-		_, err := install.Install(c, releaseOf("B"), false)
+var words = map[string]func(Config) error{
+	"install": func(c Config) error {
+		_, err := Install(c, releaseOf("B"), false)
 		return err
 	},
-	"uninstall": func(c install.Config) error {
-		_, err := install.Uninstall(c)
+	"uninstall": func(c Config) error {
+		_, err := Uninstall(c)
 		return err
 	},
 }
 
 // Intent 2026-12-26 干净的开局 测什么「两个会话同时装不混搭」:「锁一直被占，装与卸都到点报忙」. Oracle: the
 // lock held by this test throughout, on synctest's clock: busy, once
-// install.LockWait has gone by and not a second later.
+// LockWait has gone by and not a second later; and the lock is still held
+// where it was.
 func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 	for name, word := range words {
 		t.Run(name, func(t *testing.T) {
@@ -94,10 +94,13 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 				if !errors.As(err, &e) || e.Code != "busy" {
 					t.Errorf("got %v; want busy", err)
 				}
-				if waited := time.Since(began); waited < install.LockWait || waited > install.LockWait+time.Second {
-					t.Errorf("gave up after %s; want %s", waited, install.LockWait)
+				if waited := time.Since(began); waited < LockWait || waited > LockWait+time.Second {
+					t.Errorf("gave up after %s; want %s", waited, LockWait)
 				}
 			})
+			if _, err := lock.Acquire(c.Places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep}); err != lock.ErrBusy {
+				t.Errorf("after that, a third asking for the lock got %v; want ErrBusy", err)
+			}
 		})
 	}
 }

@@ -201,7 +201,7 @@ func TestInstallFromAnotherDirectoryInstallsItEvenAnEarlierCommit(t *testing.T) 
 // install that has nothing sound to install from says how to get it, and
 // that is README's install line — nothing about a directory to build.
 // Oracle: by hand per row, the code and README's line in the hint; the
-// world as before but the side lock. The row over an install that 0.1.0
+// world as before. The row over an install that 0.1.0
 // recorded has its release directory still there, whole: the record's
 // source is read and not used.
 func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T) {
@@ -255,7 +255,7 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 			if h := str(t, obj, "hint"); !strings.Contains(h, installLine) {
 				t.Errorf("hint %q; want it to hold README's install line %q", h, installLine)
 			}
-			w.sameButLock(before, w.snap(), "a refused install wrote")
+			w.sameAs(before, w.snap(), "a refused install wrote")
 		})
 	}
 }

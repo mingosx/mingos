@@ -1,6 +1,6 @@
 //go:build unix
 
-package install_test
+package install
 
 import (
 	"os"
@@ -34,9 +34,10 @@ func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				err := word(c)
-				// A word that never read the record leaves the open below waiting.
+				// The open below waits for a reader; a word that never was one
+				// leaves that to this.
 				if r, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
-					defer r.Close()
+					t.Cleanup(func() { r.Close() })
 				}
 				done <- err
 			}()

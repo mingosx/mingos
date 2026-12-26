@@ -394,10 +394,9 @@ type result struct {
 }
 
 type runOpts struct {
-	stdin   io.Reader
-	stdout  *os.File      // instead of a buffer
-	timeout time.Duration // default 60 s
-	dir     string        // working directory; default the world's cwd
+	stdin  io.Reader
+	stdout *os.File // instead of a buffer
+	dir    string   // working directory; default the world's cwd
 }
 
 // proc is a program under test started in the background.
@@ -495,25 +494,9 @@ func (p *proc) wait(t *testing.T, limit time.Duration) result {
 	return r
 }
 
-// kill ends p with SIGKILL (the process alone, as a crash would: what it
-// started is left running) and waits for it, bounded.
-func (p *proc) kill(t *testing.T) {
-	t.Helper()
-	_ = p.cmd.Process.Signal(syscall.SIGKILL)
-	select {
-	case <-p.done:
-	case <-time.After(30 * time.Second):
-		t.Fatalf("%q did not end within 30 s of SIGKILL", p.args)
-	}
-}
-
 func (w *world) runWith(o runOpts, bin string, env []string, args ...string) result {
 	w.t.Helper()
-	limit := o.timeout
-	if limit == 0 {
-		limit = 60 * time.Second
-	}
-	return w.start(o, bin, env, args...).wait(w.t, limit)
+	return w.start(o, bin, env, args...).wait(w.t, time.Minute)
 }
 
 func (w *world) run(bin string, env []string, args ...string) result {
@@ -857,13 +840,10 @@ func snapshotWith(dirTimes bool, roots ...string) map[string]string {
 
 func (w *world) snap() map[string]string { return snapshot(w.home) }
 
-// snapAll covers every place a program under test is given a path to: the
-// test's whole temporary root — the home, TMPDIR, the working directory,
-// and the release copies (copyRelease puts them there too).
-func (w *world) snapAll() map[string]string { return snapshot(w.root) }
-
-// snapStrict is snapAll with directory times: for the calls that must write
-// nothing at all, not even a file they remove again.
+// snapStrict covers every place a program under test is given a path to —
+// the test's whole temporary root: the home, TMPDIR, the working directory
+// and the release copies — with directory times: for the calls that must
+// write nothing at all, not even a file they remove again.
 func (w *world) snapStrict() map[string]string { return snapshotWith(true, w.root) }
 
 // without drops the given paths from a snapshot.

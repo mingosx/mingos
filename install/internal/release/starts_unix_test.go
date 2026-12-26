@@ -6,6 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,13 +16,13 @@ import (
 	"github.com/mingosx/mingos/install/internal/release"
 )
 
-// root is a release whose root is a shell script; it leaves a file named ran
-// beside itself when it is run as `<root> --version` with env.
+// root is a release whose root is a shell script; it writes its process id
+// into ran, beside itself, when it is run as `<root> --version` with env.
 func root(t *testing.T, mode os.FileMode, end string) (rel release.Release, ran string) {
 	t.Helper()
 	dir := t.TempDir()
 	rel = release.Release{Dir: dir, Root: release.File{Name: "mingos_test"}}
-	script := "#!/bin/sh\n[ \"$*\" = --version ] && [ \"$GIVEN\" = yes ] && : >\"${0%/*}/ran\"\n" + end + "\n"
+	script := "#!/bin/sh\n[ \"$*\" = --version ] && [ \"$GIVEN\" = yes ] && echo $$ >\"${0%/*}/ran\"\n" + end + "\n"
 	if err := os.WriteFile(filepath.Join(dir, rel.Root.Name), []byte(script), mode); err != nil {
 		t.Fatal(err)
 	}
@@ -29,11 +32,12 @@ func root(t *testing.T, mode os.FileMode, end string) (rel release.Release, ran 
 var env = []string{"GIVEN=yes"}
 
 // Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「退非 0、挂住 → 拒绝」; 怎么做「时限由调用方传，测试传短的」.
-// Oracle: release_wont_start, the hanging one long before it would end.
+// Oracle: release_wont_start, the hanging one long before it would end, and
+// its process is gone.
 func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 	for name, end := range map[string]string{"exits 7": "exit 7", "hangs": "exec /bin/sleep 60"} {
 		t.Run(name, func(t *testing.T) {
-			rel, _ := root(t, 0o755, end)
+			rel, ran := root(t, 0o755, end)
 			began := time.Now()
 			err := rel.Starts(env, time.Second)
 			var e *program.Error
@@ -42,6 +46,10 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 			}
 			if took := time.Since(began); took > 30*time.Second {
 				t.Errorf("took %s with a limit of one second", took)
+			}
+			id, _ := os.ReadFile(ran)
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(id))); err != nil || syscall.Kill(pid, 0) == nil {
+				t.Errorf("process %q still runs, or never did (%v)", id, err)
 			}
 		})
 	}

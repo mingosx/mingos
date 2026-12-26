@@ -82,7 +82,7 @@ func fmSumsLine(drop bool) fmEdit {
 
 // Oracle: written out by hand per row — the code the installer must give,
 // or that it installs (the control, in the same table); for a refusal, the
-// world exactly as before but the side lock (snapStrict: content, identity
+// world exactly as before (snapStrict: content, identity
 // and times of everything below the test's root — the install record, the
 // installed root and installer on PATH, their directories). Both ways a
 // release reaches the installer: a fresh machine running the release's own
@@ -137,7 +137,7 @@ func TestTheInstallerReadsFormatFirstAndRefusesANewerOrMissingOne(t *testing.T) 
 					return
 				}
 				obj := res.errorObject(t, r.code)
-				w.sameButLock(before, w.snapStrict(), "an install refused for its release's FORMAT wrote")
+				w.sameAs(before, w.snapStrict(), "an install refused for its release's FORMAT wrote")
 				if r.code != "release_too_new" {
 					return
 				}

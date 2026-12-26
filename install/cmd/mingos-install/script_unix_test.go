@@ -229,8 +229,8 @@ func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 	w.nothingLeft()
 }
 
-// Intent 2026-12-26 测什么「任一程序换一个字节 → 拒装，除空锁文件外家目录不变」. Oracle: exit not 0;
-// the empty home as before but the lock, which is empty.
+// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「换一个字节 → 拒绝，家目录一个字节不变，连锁文件都没有」.
+// Oracle: exit not 0; the empty home as before.
 func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 	t.Parallel()
 	rel := built(t, "A")
@@ -245,10 +245,7 @@ func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 			if !slices.Contains(p.askedFor(), relName(program)) {
 				t.Errorf("control: %s was never asked for (%q)", relName(program), p.askedFor())
 			}
-			w.sameButLock(before, snapshotWith(true, w.home), "a refused release changed the home")
-			if data, err := os.ReadFile(w.lockPath()); err == nil && len(data) != 0 {
-				t.Errorf("the lock file holds %q; want it empty", data)
-			}
+			w.sameAs(before, snapshotWith(true, w.home), "a refused release changed the home")
 			w.nothingLeft()
 		})
 	}

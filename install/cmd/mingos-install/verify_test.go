@@ -31,16 +31,14 @@ func replaceFile(t *testing.T, p string, data []byte) {
 	}
 }
 
-// refused runs the installer of the release in src on a home without
-// mingos and checks the error code, and that nothing at all was written: the
-// home, TMPDIR, the working directory and the release directory entry for
-// entry as before, directory times included, and no lock file.
-func refused(t *testing.T, src, code string) {
-	t.Helper()
-	w := newWorld(t)
-	w.furnish()
+// refused runs the installer of the release in src on w and checks the error
+// code, and that nothing at all was written: the home, TMPDIR, the working
+// directory and the release directory entry for entry as before, directory
+// times included, and no lock file where there was none.
+func (w *world) refused(src, code string) {
+	w.t.Helper()
 	before := w.snapStrict()
-	w.run(installerIn(src), w.env(), "install", "--from", src).errorObject(t, code)
+	w.run(installerIn(src), w.env(), "install", "--from", src).errorObject(w.t, code)
 	w.sameAs(before, w.snapStrict(), "a refused install wrote")
 }
 
@@ -79,7 +77,7 @@ func TestAReleaseSHA256SUMSDoesNotVouchForIsRefusedAndNothingIsWritten(t *testin
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			refused(t, badRelease(t, b, false, r.edit), "release_damaged")
+			newWorld(t).refused(badRelease(t, b, false, r.edit), "release_damaged")
 		})
 	}
 }
@@ -139,16 +137,21 @@ func TestAReleaseNotBuiltAsExpectedIsRefusedAndNothingIsWritten(t *testing.T) {
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			refused(t, badRelease(t, a, true, r.edit), "release_unexpected")
+			newWorld(t).refused(badRelease(t, a, true, r.edit), "release_unexpected")
 		})
 	}
 }
 
 // Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「退非 0 → 拒绝，家目录一个字节不变，连锁文件都没有」.
 // Oracle: a release built clean from one commit, so only running its root
-// tells: --version exits 7. Code release_wont_start. The ways of not
-// starting are told apart in install/internal/release.
+// tells: --version exits 7. Code release_wont_start, on a home without
+// mingos and on one it runs in. The ways of not starting are told apart in
+// install/internal/release.
 func TestAReleaseWhoseRootDoesNotStartIsRefusedAndNothingIsWritten(t *testing.T) {
 	t.Parallel()
-	refused(t, copyRelease(t, built(t, "root-exit")), "release_wont_start")
+	bad, installed := copyRelease(t, built(t, "root-exit")), copyRelease(t, built(t, "A"))
+	newWorld(t).refused(bad, "release_wont_start")
+	w := newWorld(t)
+	w.firstInstall(installed)
+	w.refused(bad, "release_wont_start")
 }
