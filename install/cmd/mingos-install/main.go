@@ -8,7 +8,6 @@ package main
 
 import (
 	"os"
-	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -27,10 +26,6 @@ func main() {
 	command.Codes.Check()
 	info, _ := debug.ReadBuildInfo()
 	id := program.NewIdentity(version, info)
-	var module string
-	if info != nil {
-		module = info.Main.Path
-	}
 	dispatch, env := contract.Take(os.Environ())
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -53,9 +48,6 @@ func main() {
 			Forwarded: dispatch.Present,
 			Self:      self,
 			Identity:  id,
-			Module:    module,
-			GOOS:      runtime.GOOS,
-			GOARCH:    runtime.GOARCH,
 			Clock:     install.Clock{Now: time.Now, Sleep: time.Sleep},
 			Stdout:    os.Stdout,
 			Stderr:    os.Stderr,

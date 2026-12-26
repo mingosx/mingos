@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -30,9 +29,6 @@ type Input struct {
 	Forwarded bool        // the root started this process
 	Self      string      // this program's absolute path; "" when it could not be read
 	Identity  program.Identity
-	Module    string // the module this program was built from
-	GOOS      string
-	GOARCH    string
 	Clock     install.Clock
 	Stdout    io.Writer
 	Stderr    io.Writer
@@ -55,7 +51,7 @@ func Run(in Input) int {
 	case req.Version:
 		return o.read(in.Identity)
 	}
-	if req.Word == WordUninstall {
+	if req.Word == layout.Uninstall.Name {
 		// An uninstall that failed half way may have taken the root away
 		// already: what the caller typed is then no longer there to run.
 		o.instead = program.UninstallLine
@@ -64,11 +60,10 @@ func Run(in Input) int {
 	if err != nil {
 		return o.fail(program.Fail(program.CodeBaseDirUnknown, map[string]string{"error": err.Error()}, "no base directory: %v", err))
 	}
-	places.Installer.Words = ManifestWords()
 	c := install.Config{
 		Places: places, PathList: in.PathList, Program: in.Self, Clock: in.Clock,
 	}
-	if req.Word == WordUninstall {
+	if req.Word == layout.Uninstall.Name {
 		r, err := install.Uninstall(c)
 		return o.done(err, uninstallOut{in.Identity, r})
 	}
@@ -76,7 +71,7 @@ func Run(in Input) int {
 	if err != nil {
 		return o.fail(err)
 	}
-	rel, err := release.Take(from, wanted(in))
+	rel, err := release.Take(from, places.Programs())
 	if err != nil {
 		return o.fail(err)
 	}
@@ -85,15 +80,6 @@ func Run(in Input) int {
 	}
 	r, err := install.Install(c, rel, req.DryRun)
 	return o.done(err, installOut{in.Identity, r})
-}
-
-// wanted is what a release must hold for this process: both programs built
-// from its module.
-func wanted(in Input) []layout.Program {
-	return []layout.Program{
-		{Name: format.Root.Name, Package: in.Module + "/" + format.Root.Package},
-		{Name: format.Installer.Name, Package: in.Module + "/" + format.Installer.Package},
-	}
 }
 
 type installOut struct {
@@ -118,7 +104,7 @@ func helpCommand(in Input, word string) string {
 	}
 	switch {
 	case in.Forwarded && word != "":
-		return install.RootName + word + " --help"
+		return layout.RootName + word + " --help"
 	case in.Self != "":
 		return install.Quote(in.Self) + word + " --help"
 	}

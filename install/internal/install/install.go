@@ -1,7 +1,7 @@
-// Package install puts a release's root and installer where they run and
-// registers the installer's words with the root, and takes them away
-// again. Everything it does to a home goes through the install record
-// (package receipt) and one side lock (package lock).
+// Package install puts a release's programs where they run and registers
+// their words with the root, and takes them away again. Everything it does
+// to a home goes through the install record (package receipt) and one side
+// lock (package lock).
 //
 // An install is given a release already in memory, judged and tried
 // (package release), and is one unit, in this order, every step inside the
@@ -18,8 +18,9 @@
 //     with the fingerprint it will hold, every directory to make;
 //  5. make the other directories and put every file that differs into a
 //     temporary file beside its target, flushed to disk;
-//  6. put the temporary files in place one at a time — installer, manifest,
-//     root — and last write the record with the install done.
+//  6. put the temporary files in place one at a time, in the order of the
+//     table of the programs (package layout), each program's manifest after
+//     it, and last write the record with the install done.
 //
 // What an install and an uninstall write is a list of steps, each changing
 // at most one thing on disk. A step that fails ends the run there, as a kill
@@ -51,7 +52,6 @@ import (
 	"strings"
 	"time"
 
-	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -63,10 +63,6 @@ import (
 // LockWait bounds the wait for another install or uninstall to let go of
 // the lock.
 const LockWait = time.Minute
-
-// RootName is the root's program name, as its identity says it (root/contract
-// FORMAT.md): the start of its file name in a release directory.
-const RootName = format.RootName
 
 // Clock is where the wait for the lock reads the time and sleeps.
 type Clock = lock.Clock
@@ -98,22 +94,15 @@ type Source struct {
 
 // Result is what an install did, or with DryRun would do.
 type Result struct {
-	Outcome         Outcome  `json:"outcome"`
-	DryRun          bool     `json:"dry_run"`
-	Source          Source   `json:"source"`
-	InstalledCommit string   `json:"installed_commit"` // the commit of the release now in place
-	Writes          []string `json:"writes"`           // every path written: files replaced, files and directories made, the lock when made
-	OnPath          bool     `json:"on_path"`          // a PATH entry is the root's directory
-	PathHint        string   `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
-	ShadowedBy      string   `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
-	Places          places   `json:"places"`
-}
-
-type places struct {
-	Root      string `json:"root"`
-	Installer string `json:"installer"`
-	Manifest  string `json:"manifest"`
-	Receipt   string `json:"receipt"`
+	Outcome         Outcome       `json:"outcome"`
+	DryRun          bool          `json:"dry_run"`
+	Source          Source        `json:"source"`
+	InstalledCommit string        `json:"installed_commit"` // the commit of the release now in place
+	Writes          []string      `json:"writes"`           // every path written: files replaced, files and directories made, the lock when made
+	OnPath          bool          `json:"on_path"`          // a PATH entry is the root's directory
+	PathHint        string        `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
+	ShadowedBy      string        `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
+	Places          layout.Places `json:"places"`
 }
 
 // Install puts rel, a release already judged and tried, in place.
@@ -150,7 +139,7 @@ func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
 	}
 	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Root.Path)
 	if !r.OnPath {
-		r.PathHint = filepath.Dir(c.Places.Root.Path) + " is not on PATH: add it to PATH to run " + RootName + " by name; the installer changes no shell start-up file"
+		r.PathHint = filepath.Dir(c.Places.Root.Path) + " is not on PATH: add it to PATH to run " + c.Places.Root.Name + " by name; the installer changes no shell start-up file"
 	}
 	return r, nil
 }
@@ -173,7 +162,7 @@ func locked(c Config, work func(*lock.Lock) error) error {
 type survey struct {
 	record  receipt.Receipt
 	rel     release.Release
-	targets []target       // in commit order: installer, manifest, root
+	targets []target       // in the order they are put in place
 	others  []receipt.File // files of the record this version does not know: left alone and kept on it
 	dirs    []string       // directories to make, each before those below it
 	final   receipt.Receipt
@@ -184,7 +173,8 @@ type target struct {
 	file receipt.File // its path and the fingerprint it will hold
 	data []byte
 	mode fs.FileMode
-	now  state // what is at the path now
+	put  []func() error // the steps that take its temporary file into place
+	now  state          // what is at the path now
 }
 
 func (t target) differs() bool { return t.now.sum != t.file.SHA256 }
@@ -196,17 +186,11 @@ func look(c Config, rel release.Release) (*survey, error) {
 	if s.record, _, err = c.record(); err != nil {
 		return nil, err
 	}
-	manifest, err := json.Marshal(contract.Manifest{
-		MinReaderVersion: contract.FormatVersion, MinWriterVersion: contract.FormatVersion,
-		Program: c.Places.Installer.Path, Words: c.Places.Installer.Words,
-	})
-	if err != nil {
-		panic("install: " + err.Error()) // a manifest holds nothing json cannot encode
-	}
-	s.targets = []target{
-		newTarget(c.Places.Installer.Path, s.rel.Files[format.InstallerName].Data, 0o755),
-		newTarget(c.Places.Installer.Manifest, append(manifest, '\n'), 0o644),
-		newTarget(c.Places.Root.Path, s.rel.Files[RootName].Data, 0o755),
+	for _, p := range c.Places.Programs() {
+		s.targets = append(s.targets, newTarget(p.Path, s.rel.Files[p.Name].Data, 0o755, replacing(p.Path)))
+		if p.Manifest != "" {
+			s.targets = append(s.targets, newTarget(p.Manifest, manifest(p), 0o644, []func() error{renaming(p.Manifest)}))
+		}
 	}
 	for _, p := range append(paths(s.targets), c.Places.Receipt) {
 		made, err := absentDirs(filepath.Dir(p))
@@ -226,8 +210,10 @@ func look(c Config, rel release.Release) (*survey, error) {
 				"%s holds a %s the installer did not put there", t.file.Path, t.now.kind)
 		}
 	}
-	if err := wordsFree(filepath.Dir(c.Places.Installer.Manifest), c.Places.Installer.Words); err != nil {
-		return nil, err
+	for _, p := range c.Places.Programs() {
+		if err := wordsFree(p, paths(s.targets)); err != nil {
+			return nil, err
+		}
 	}
 	for _, f := range s.record.AllFiles() {
 		if !slices.Contains(paths(s.targets), f.Path) && !slices.Contains(s.others, f) {
@@ -242,8 +228,20 @@ func look(c Config, rel release.Release) (*survey, error) {
 	return s, nil
 }
 
-func newTarget(path string, data []byte, mode fs.FileMode) target {
-	return target{file: receipt.File{Path: path, SHA256: sum(data)}, data: data, mode: mode}
+func newTarget(path string, data []byte, mode fs.FileMode, put []func() error) target {
+	return target{file: receipt.File{Path: path, SHA256: sum(data)}, data: data, mode: mode, put: put}
+}
+
+// manifest is what registers p's words with the root.
+func manifest(p layout.Program) []byte {
+	data, err := json.Marshal(contract.Manifest{
+		MinReaderVersion: contract.FormatVersion, MinWriterVersion: contract.FormatVersion,
+		Program: p.Path, Words: p.Words,
+	})
+	if err != nil {
+		panic("install: " + err.Error()) // a manifest holds nothing json cannot encode
+	}
+	return append(data, '\n')
 }
 
 // record is this home's install record; found is false when there is none.
@@ -251,33 +249,28 @@ func newTarget(path string, data []byte, mode fs.FileMode) target {
 // one that does not came with a home moved or copied from another path, and
 // what it names is not this home's.
 func (c Config) record() (r receipt.Receipt, found bool, err error) {
-	r, _, err = readRecord(c.Places.Receipt)
-	if err != nil || r.Owned()[c.Places.Installer.Path] == nil {
-		return receipt.Receipt{}, false, err
-	}
-	return r, true, nil
-}
-
-func readRecord(path string) (receipt.Receipt, bool, error) {
-	r, found, err := receipt.Read(path)
+	path := c.Places.Receipt
+	r, err = receipt.Read(path)
 	var tooNew *receipt.TooNewError
 	switch {
 	case errors.As(err, &tooNew):
-		return r, found, program.Fail(program.CodeRecordTooNew,
+		return receipt.Receipt{}, false, program.Fail(program.CodeRecordTooNew,
 			map[string]any{"path": path, "min_reader_version": tooNew.Reader, "min_writer_version": tooNew.Writer, "known": receipt.FormatVersion},
 			"the install record %s: %v", path, err)
 	case err != nil:
-		return r, found, program.Fail(program.CodeRecordUnreadable, map[string]string{"path": path, "error": err.Error()},
+		return receipt.Receipt{}, false, program.Fail(program.CodeRecordUnreadable, map[string]string{"path": path, "error": err.Error()},
 			"the install record %s cannot be used: %v", path, err)
+	case r.Owned()[c.Places.Installer.Path] == nil:
+		return receipt.Receipt{}, false, nil
 	}
-	return r, found, nil
+	return r, true, nil
 }
 
 // result is what the run reports, decided before it writes; where PATH
 // finds the root is added once the files are in place.
 func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
 	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit,
-		Places: places{Root: c.Places.Root.Path, Installer: c.Places.Installer.Path, Manifest: c.Places.Installer.Manifest, Receipt: c.Places.Receipt}}
+		Places: c.Places}
 	r.Writes = append([]string{}, lockWrites...) // a list even when empty
 	if s.done() {
 		r.Outcome = AlreadyInstalled
@@ -299,10 +292,15 @@ func (s *survey) done() bool {
 	return !slices.ContainsFunc(s.targets, target.differs) && bytes.Equal(receipt.Encode(s.record), receipt.Encode(s.final))
 }
 
-// wordsFree refuses when another component's manifest claims one of
-// words. A manifest the root sets aside claims nothing, so one that cannot
-// be read or judged is passed over, as the root passes over it.
-func wordsFree(dir string, words []contract.Word) error {
+// wordsFree refuses when another component's manifest, one that is not among
+// ours, claims one of p's words. A manifest the root sets aside claims
+// nothing, so one that cannot be read or judged is passed over, as the root
+// passes over it.
+func wordsFree(p layout.Program, ours []string) error {
+	if p.Manifest == "" {
+		return nil
+	}
+	dir := filepath.Dir(p.Manifest)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -312,10 +310,11 @@ func wordsFree(dir string, words []contract.Word) error {
 	}
 	for _, e := range entries {
 		component, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || component == layout.Component || !contract.ValidName(component) {
+		file := filepath.Join(dir, e.Name())
+		if !ok || slices.Contains(ours, file) || !contract.ValidName(component) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		data, err := os.ReadFile(file)
 		if err != nil {
 			continue
 		}
@@ -324,9 +323,9 @@ func wordsFree(dir string, words []contract.Word) error {
 			continue
 		}
 		for _, w := range m.Words {
-			if slices.ContainsFunc(words, func(x contract.Word) bool { return x.Name == w.Name }) {
+			if slices.ContainsFunc(p.Words, func(x contract.Word) bool { return x.Name == w.Name }) {
 				return program.Fail(program.CodeWordClaimed, map[string]string{"word": w.Name, "component": component},
-					"the component %s already claims the word %s (%s)", component, w.Name, filepath.Join(dir, e.Name()))
+					"the component %s already claims the word %s (%s)", component, w.Name, file)
 			}
 		}
 	}

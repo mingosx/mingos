@@ -166,15 +166,14 @@ func orEmpty[T any](s []T) []T {
 	return s
 }
 
-// Read reads the record at path; found is false when there is none.
-func Read(path string) (r Receipt, found bool, err error) {
+// Read reads the record at path; with none there it is empty.
+func Read(path string) (Receipt, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Receipt{}, false, nil
+		return Receipt{}, nil
 	}
 	if err != nil {
-		return Receipt{}, false, err
+		return Receipt{}, err
 	}
-	r, err = Decode(data)
-	return r, true, err
+	return Decode(data)
 }

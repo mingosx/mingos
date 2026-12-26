@@ -9,7 +9,7 @@
 #                                  changed tree
 #
 # The names, FORMAT and SHA256SUMS are the release format's, which the
-# installer reads (install/contract).
+# installer reads (install/internal/release).
 set -euo pipefail
 export LC_ALL=C CGO_ENABLED=0
 

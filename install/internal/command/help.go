@@ -1,7 +1,6 @@
 package command
 
 import (
-	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -26,8 +25,9 @@ type HelpDoc struct {
 	Formats      []formatOut        `json:"formats"`
 	Release      string             `json:"release"`
 	Limits       limitsOut          `json:"limits"`
-	Places       placesOut          `json:"places"`
-	FirstInstall string             `json:"first_install"` // the line that installs or updates mingos on this system
+	Places       *layout.Places     `json:"places"`                 // null when a base directory cannot be found
+	PlacesError  string             `json:"places_error,omitempty"` // why
+	FirstInstall string             `json:"first_install"`          // the line that installs or updates mingos on this system
 }
 
 type formatOut struct {
@@ -39,17 +39,6 @@ type formatOut struct {
 type limitsOut struct {
 	LockWait     string `json:"lock_wait"`
 	VersionLimit string `json:"version_limit"`
-}
-
-// placesOut is where this installer puts things in this environment;
-// Error is set when a base directory cannot be found.
-type placesOut struct {
-	Root      string `json:"root,omitempty"`
-	Installer string `json:"installer,omitempty"`
-	Manifest  string `json:"manifest,omitempty"`
-	Receipt   string `json:"receipt,omitempty"`
-	Lock      string `json:"lock,omitempty"`
-	Error     string `json:"error,omitempty"`
 }
 
 func help(in Input) HelpDoc {
@@ -64,19 +53,19 @@ func help(in Input) HelpDoc {
 		ExitCodes:   Codes,
 		ErrorCodes:  program.CodeTable(),
 		Formats: []formatOut{
-			{Name: "release", Version: format.FormatVersion,
-				Description: "the release directory it installs from: it reads " + format.FormatName + " first — one number, the lowest reader version; a release whose number is higher than this version is refused (release_too_new), one without it is damaged — then " + release.SumsName + ", which must vouch for " + format.FormatName + " and this system's two programs (install/contract); before it installs, it runs the root there with --version, first making it executable when it is not, and changes nothing else there"},
+			{Name: "release", Version: release.FormatVersion,
+				Description: "the release directory it installs from: it reads " + release.FormatName + " first — one number, the lowest reader version; a release whose number is higher than this version is refused (release_too_new), one without it is damaged — then " + release.SumsName + ", which must vouch for " + release.FormatName + " and this system's build of each program; before it installs, it runs the root there with --version, first making it executable when it is not, and changes nothing else there"},
 			{Name: "receipt", Version: receipt.FormatVersion,
 				Description: "the install record (places.receipt): commit, files {path, sha256}, dirs it made, and the install in flight (pending); read and written by this installer only"}},
-		Release:      "a release directory holds " + format.FormatName + ", the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
+		Release:      "a release directory holds " + release.FormatName + ", each program (places names them) as <name>_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
 		Limits:       limitsOut{LockWait: install.LockWait.String(), VersionLimit: versionLimit.String()},
 		FirstInstall: program.InstallLine,
 	}
 	p, err := layout.Resolve(in.Base)
 	if err != nil {
-		h.Places = placesOut{Error: err.Error()}
+		h.PlacesError = err.Error()
 		return h
 	}
-	h.Places = placesOut{Root: p.Root.Path, Installer: p.Installer.Path, Manifest: p.Installer.Manifest, Receipt: p.Receipt, Lock: p.Lock}
+	h.Places = &p
 	return h
 }

@@ -82,7 +82,7 @@
 
 - Go 在 Apple 芯片上给编出的程序做临时签名：同一份源码重编签名身份不变，源码一改（每次升级）身份就变。系统授权按路径认还是按签名认没验过；根不碰受系统保护的目录，轮到会碰的组件之前验。
 - Windows 上，根起子进程、原样带回退出码，由托管的 Windows 那台经已装的根跑过（`install/cmd/mingos-install/script_windows_test.go`）；自己忽略 Ctrl-C 让子进程处理那一段没在真 Windows 上跑过；根被杀时不带走子进程。Windows 托管机器是服务器版，不是客户的桌面版。
-- 发布格式定义在 `install/contract`，由 `.github/build.sh` 写、安装程序读：`FORMAT`、`<程序>_<goos>_<goarch>` 的裸程序、`SHA256SUMS`。两个程序都要用 `-buildvcs=true` 从提交干净的检出编，安装程序只认这样编出的发布目录；它先读 `FORMAT`（最低读者版本，现为 1），比自己认得的新就拒（`release_too_new`），缺了或读不成一个数就算损坏。安装只有一个入口：`<发布目录>/mingos-install_<goos>_<goarch> install --from <发布目录>`，安装程序自己不联网、不记来源；用户跑的那一行由四份脚本把最新发布下到临时目录、起这个入口、再删掉临时目录。要在本机编一份：`bash .github/build.sh <检出之外还不在的目录>`。
+- 发布格式定义在 `install/internal/release`，由 `.github/build.sh` 写、安装程序读：`FORMAT`、`<程序>_<goos>_<goarch>` 的裸程序、`SHA256SUMS`。两个程序都要用 `-buildvcs=true` 从提交干净的检出编，安装程序只认这样编出的发布目录；它先读 `FORMAT`（最低读者版本，现为 1），比自己认得的新就拒（`release_too_new`），缺了或读不成一个数就算损坏。安装只有一个入口：`<发布目录>/mingos-install_<goos>_<goarch> install --from <发布目录>`，安装程序自己不联网、不记来源；用户跑的那一行由四份脚本把最新发布下到临时目录、起这个入口、再删掉临时目录。要在本机编一份：`bash .github/build.sh <检出之外还不在的目录>`。
 - 来源证明挡不住有这个仓库写权限的账号：`gh attestation verify --repo mingosx/mingos --signer-workflow mingosx/mingos/.github/workflows/release.yml <文件>` 证明文件由这个仓库的发版工作流编出，不证明那条工作流没被改过；有写权限就推得了一个改过这条工作流的分支、从那里起它，不必是管理员。交到客户机之前补上不归这个仓库权限管的信任根。
 - 主干上锁：直推、强推、删主干都被规则拒，代码只经 PR 进主干。规则挡得住手滑、挡不住拿着管理员令牌的 AI：不绕规则、不用 `--admin` 是 AI 必须守的规矩。工作目录里的本地提交不经门。
 - 更新由新发布自己的安装程序执行（那一行下载它、起它）；直接敲 `mingos install --from <发布目录>` 时执行的是已装的旧代码。不保留前一版，也不自动退回：新版出了毛病，往前再发一版，各台机器再贴那一行就好；不把「最新」指回更早的发布。安装记录格式（`install/internal/receipt` 的 `FormatVersion`，现为 2）更旧的发布装不回去，0.2.0 就是：它读不了新记录，装与卸都拒（`record_too_new`），提示再贴的还是同一行，贴多少次都一样。记录格式相同的更早发布照旧不拒。

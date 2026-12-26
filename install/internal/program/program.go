@@ -8,18 +8,21 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 )
 
 // Name is the installer's program name: the "program" of every output and
 // the start of its file name in a release directory.
-const Name = format.InstallerName
+const Name = "mingos-install"
 
 // Identity is what every output of the installer says about the installer
-// itself; --version prints it alone. Other programs read it, so its one
-// definition is the published one (install/contract).
-type Identity = format.Identity
+// itself; --version prints it alone.
+type Identity struct {
+	Program  string `json:"program"` // always Name
+	Version  string `json:"version"`
+	Commit   string `json:"commit"`   // the commit it was built from; "" when the build recorded none
+	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
+}
 
 // NewIdentity is the installer's identity: its version constant and what
 // the build recorded about its source.
@@ -96,13 +99,13 @@ var codeTable = []row{
 		"", InstallLine},
 	{CodeReleaseDamaged, "SHA256SUMS does not vouch for FORMAT or a program of this platform: a byte changed, its line missing, the file cut short, FORMAT missing or not one number, or SHA256SUMS itself missing or unreadable as shasum -a 256 output; nothing was written",
 		"", InstallLine},
-	{CodeReleaseUnexpected, "a program's build information is not what is expected — another main package, another platform, no commit, built from a modified tree, the two programs from different commits — or the release holds no program for this platform; nothing was written",
+	{CodeReleaseUnexpected, "a program's build information is not what is expected — another main package, another platform, no commit, built from a modified tree, the programs from different commits — or the release lacks a program for this platform; nothing was written",
 		"", InstallLine},
 	{CodeReleaseWontStart, "the release's root does not start: run where it lies with --version, it does not end by itself with 0 within the limit (details: path); nothing was installed",
 		"", InstallLine},
 	{CodeTargetNotOurs, "a path the install takes holds something it did not install (details: path and kind); nothing was written but the lock",
 		"move away or remove what details.path names if it is not needed (the installer never replaces what it did not put there)", sameCommand},
-	{CodeWordClaimed, "another component's manifest claims install or uninstall (details: word and component); nothing was written but the lock",
+	{CodeWordClaimed, "another component's manifest claims a word the install registers (details: word and component); nothing was written but the lock",
 		"uninstall the component named in details.component", sameCommand},
 	{CodeBusy, "another install or uninstall holds the lock and did not end within the wait (details: lock and wait); nothing was written",
 		"wait until the other install or uninstall has ended", sameCommand},
@@ -110,8 +113,8 @@ var codeTable = []row{
 		"remove by hand the paths the record named in details.path lists, which are what the installer put down, and the record itself", sameCommand},
 	{CodeRecordTooNew, "the install record was written by a newer installer (details: its versions and this one's); nothing was installed or removed",
 		"", InstallLine},
-	{CodeRecordMissing, "an uninstall found something where the root or the installer goes (details: path) that no install record names: there is no record, or it is that of a home at another path; nothing was removed",
-		"no record says what is the installer's to remove: if details.path is mingos or its installer, remove it by hand", ""},
+	{CodeRecordMissing, "an uninstall found something where a program of mingos goes (details: path) that no install record names: there is no record, or it is that of a home at another path; nothing was removed",
+		"no record says what is the installer's to remove: if details.path is a program of mingos, remove it by hand", ""},
 	{CodeSelfUninstall, "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"", UninstallLine},
 	{CodeIOFailed, "reading or writing the file system failed (details: path, error); an install or uninstall that fails half way stops there and takes nothing back: the next run finishes it",

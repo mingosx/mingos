@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
@@ -32,37 +33,17 @@ var Codes = cli.Table{
 	{Code: ExitInternal, Name: "internal", Meaning: "a bug in the installer"},
 }
 
-// The words.
-const (
-	WordInstall   = "install"
-	WordUninstall = "uninstall"
-)
-
-// Word is one word of the installer, the same in its manifest.
+// Word is one word of the installer.
 type Word struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Options     []string `json:"options"`
-	Arguments   string   `json:"arguments"`
+	contract.Word
+	Options   []string `json:"options"`
+	Arguments string   `json:"arguments"`
 }
 
-// Words are the installer's words; its manifest claims exactly these.
+// Words are the installer's words, those its manifest claims.
 var Words = []Word{
-	{Name: WordInstall, Options: []string{optFrom, optDryRun},
-		Description: "put the root on PATH and this installer beside it from a release directory, or replace both with that release's build; the same build again changes nothing",
-		Arguments:   "none yet: a later version takes the name of a component to install"},
-	{Name: WordUninstall, Options: []string{},
-		Description: "remove what the install record says the installer put down, and nothing else",
-		Arguments:   "none"},
-}
-
-// ManifestWords are the words as the manifest lists them.
-func ManifestWords() []contract.Word {
-	var out []contract.Word
-	for _, w := range Words {
-		out = append(out, contract.Word{Name: w.Name, Description: w.Description})
-	}
-	return out
+	{layout.Install, []string{optFrom, optDryRun}, "none yet: a later version takes the name of a component to install"},
+	{layout.Uninstall, []string{}, "none"},
 }
 
 // Option is one option.
@@ -88,9 +69,9 @@ var Options = []Option{
 		Description: "print this description and exit 0; before or after a word, never as an option's value or after --"},
 	{Name: optVersion, Words: []string{},
 		Description: "print the installer's identity (program, version, commit, modified) and exit 0; before or after a word"},
-	{Name: optFrom, Value: "DIR", Words: []string{WordInstall},
+	{Name: optFrom, Value: "DIR", Words: []string{layout.Install.Name},
 		Description: "the release directory to install from, needed, once; relative to the working directory. --from=DIR is the same"},
-	{Name: optDryRun, Words: []string{WordInstall},
+	{Name: optDryRun, Words: []string{layout.Install.Name},
 		Description: "install nothing, take no lock: report what the install would write and what it would say now (a snapshot; the run's own result counts)"},
 	{Name: optEnd, Words: []string{},
 		Description: "end of the options: what follows is an argument even when it starts with -"},
