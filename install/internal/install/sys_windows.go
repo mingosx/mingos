@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"strings"
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -48,14 +47,4 @@ func replacing(target string) []func() error {
 			return nil
 		},
 	}
-}
-
-// Quote spells p for cmd.exe and PowerShell: in double quotes when it holds
-// a space or a character either reads specially. A Windows path holds no
-// double quote.
-func Quote(p string) string {
-	if p != "" && !strings.ContainsAny(p, " \t&()[]{}^=;!'+,`~$@%") {
-		return p
-	}
-	return `"` + p + `"`
 }

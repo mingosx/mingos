@@ -9,14 +9,13 @@
 #                                  changed tree
 #
 # The names, FORMAT and SHA256SUMS are the release format's, which the
-# installer reads (install/contract).
+# installer reads (install/internal/release).
 set -euo pipefail
 export LC_ALL=C CGO_ENABLED=0
 
-version_of() { sed -n 's/^const version = "\([0-9.]*\)"$/\1/p' "$1/main.go"; }
-version=$(version_of root/cmd/mingos)
-if [ -z "$version" ] || [ "$version" != "$(version_of install/cmd/mingos-install)" ]; then
-	echo "::error::root/cmd/mingos and install/cmd/mingos-install do not carry one version" >&2
+version=$(sed -n 's/^const Version = "\([0-9.]*\)"$/\1/p' shared/cli/cli.go)
+if [ -z "$version" ]; then
+	echo "::error::shared/cli/cli.go gives no Version" >&2
 	exit 1
 fi
 

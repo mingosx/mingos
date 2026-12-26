@@ -4,6 +4,8 @@ package install
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -56,7 +58,7 @@ func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			second, err := lock.Acquire(c.Places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep})
+			second, err := lock.Acquire(c.Places.Lock, 0)
 			if err != lock.ErrBusy {
 				t.Errorf("at work, asking for the lock got %v; want ErrBusy", err)
 			}
@@ -76,7 +78,13 @@ func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 			if err := pipe.Close(); err != nil {
 				t.Error(err)
 			}
-			next, err := lock.Acquire(c.Places.Lock, time.Minute, lock.Clock{Now: time.Now, Sleep: func(time.Duration) {}})
+			var next *lock.Lock
+			err = lock.ErrBusy
+			// Without the pause a wait makes between two tries; the file is not
+			// there at the moment an uninstall removes it.
+			for until := time.Now().Add(time.Minute); (err == lock.ErrBusy || errors.Is(err, fs.ErrNotExist)) && time.Now().Before(until); {
+				next, err = lock.Acquire(c.Places.Lock, 0)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,9 +102,8 @@ func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 
 func bigReleaseOf(commit string) release.Release {
 	rel := releaseOf(commit)
-	for _, f := range []*release.File{&rel.Root, &rel.Installer} {
-		f.Data = bytes.Repeat(f.Data, 1<<20)
-		f.SHA256 = fingerprint(f.Data)
+	for name, f := range rel.Files {
+		rel.Files[name] = bytes.Repeat(f, 1<<20)
 	}
 	return rel
 }

@@ -33,16 +33,16 @@ type UninstallResult struct {
 // the last put down first, so that no word leads to a program already gone;
 // the record; then the directories it made while they are empty — and
 // nothing else. A file changed since it was installed is left and reported.
-// It needs no release directory. No record and neither program: nothing to
-// do; a program no record names is a failure, since nothing says whose it
-// is. However it ends, the lock file goes last.
+// It needs no release directory. No record and no program: nothing to do; a
+// program no record names is a failure, since nothing says whose it is.
+// However it ends, the lock file goes last.
 //
 // The installed installer cannot do this on a system that removes no
 // running program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
-	if !removesRunning && sameFile(c.Program, c.Places.Installer) {
-		return UninstallResult{}, program.Fail(program.CodeSelfUninstall, map[string]string{"path": c.Places.Installer},
-			"%s is running and cannot remove itself", c.Places.Installer)
+	if !removesRunning && sameFile(c.Program, c.Places.Installer.Path) {
+		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Places.Installer.Path},
+			"%s is running and cannot remove itself", c.Places.Installer.Path)
 	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
 	err := locked(c, func(l *lock.Lock) error {
@@ -88,17 +88,17 @@ func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error {
 	return steps
 }
 
-// noProgram fails when something is at the root's place or the
-// installer's, which no record names; the root is told of first.
+// noProgram fails when something is at a program's place, which no record
+// names; the root is told of first.
 func noProgram(p layout.Places) error {
-	for _, path := range []string{p.Root, p.Installer} {
-		st, err := stateOf(path)
+	for _, prog := range slices.Backward(p.Programs()) {
+		st, err := stateOf(prog.Path)
 		if err != nil {
 			return err
 		}
 		if st.kind != kindAbsent {
-			return program.Fail(program.CodeRecordMissing, map[string]string{"path": path, "record": p.Receipt},
-				"nothing was uninstalled: %s is there, and no install record at %s names it", path, p.Receipt)
+			return program.CodeRecordMissing.Fail(map[string]string{"path": prog.Path, "record": p.Receipt},
+				"nothing was uninstalled: %s is there, and no install record at %s names it", prog.Path, p.Receipt)
 		}
 	}
 	return nil

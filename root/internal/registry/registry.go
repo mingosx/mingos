@@ -17,52 +17,53 @@ import (
 
 // Word is a word the root can forward.
 type Word struct {
-	Name        string
-	Description string
-	Component   string // the manifest's file name without .json
-	Program     string
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Component   string `json:"component"` // the manifest's file name without .json
+	Program     string `json:"-"`
 }
 
 // Broken is a manifest set aside.
 type Broken struct {
-	File    string // file name inside the components directory
-	Problem contract.Problem
-	Detail  string
+	File    string           `json:"file"` // file name inside the components directory
+	Problem contract.Problem `json:"problem"`
+	Detail  string           `json:"detail"`
 }
 
 // Conflict is a word claimed by more than one component.
 type Conflict struct {
-	Word       string
-	Components []string // sorted
+	Word       string   `json:"word"`
+	Components []string `json:"components"` // sorted
 }
 
-// Registry is the components directory as the root sees it.
+// Registry is the components directory as the root sees it, and as its --help
+// prints it.
 type Registry struct {
-	Words     []Word // sorted by Name; conflicting words are not here
-	Broken    []Broken
-	Conflicts []Conflict
+	Words     []Word     `json:"words"` // sorted by Name; conflicting words are not here
+	Broken    []Broken   `json:"broken"`
+	Conflicts []Conflict `json:"conflicts"`
+}
+
+// Empty is the registry of no component; its lists print as [], not null.
+func Empty() *Registry {
+	return &Registry{Words: []Word{}, Broken: []Broken{}, Conflicts: []Conflict{}}
 }
 
 const suffix = ".json"
 
-// Load reads dir. A directory confirmed not to exist holds no components;
-// one that exists but cannot be read is an error — so is one that cannot be
-// looked at because a link on its path leads nowhere (an unmounted disk).
-// Each manifest is judged on its own: one that cannot be read or used is
-// set aside, the others count. The programs the manifests point at are not
-// looked at.
+// Load reads dir. A directory that does not exist holds no components; one
+// that cannot be read is an error, and the registry then empty. Each manifest
+// is judged on its own: one that cannot be read or used is set aside, the
+// others count. The programs the manifests point at are not looked at.
 func Load(dir string) (*Registry, error) {
+	r := Empty()
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err := confirmAbsent(dir); err != nil {
-			return nil, err
-		}
-		return &Registry{}, nil
+		return r, nil
 	}
 	if err != nil {
-		return nil, err
+		return r, err
 	}
-	r := &Registry{}
 	claims := map[string][]Word{}
 	for _, e := range entries { // sorted by file name
 		name := e.Name()
@@ -93,30 +94,6 @@ func Load(dir string) (*Registry, error) {
 	slices.SortFunc(r.Words, func(a, b Word) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(r.Conflicts, func(a, b Conflict) int { return strings.Compare(a.Word, b.Word) })
 	return r, nil
-}
-
-// confirmAbsent is called once reading dir said it does not exist. It is
-// absent only when the deepest part of its path that does exist is a
-// directory; when that part is a link to nothing, dir could not be looked
-// at, and that is an error.
-func confirmAbsent(dir string) error {
-	for p := filepath.Clean(dir); ; p = filepath.Dir(p) {
-		_, err := os.Lstat(p)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && p != filepath.Dir(p):
-			continue
-		case err != nil:
-			return fmt.Errorf("components directory %s: %w", dir, err)
-		}
-		info, err := os.Stat(p)
-		switch {
-		case err != nil:
-			return fmt.Errorf("components directory %s cannot be looked at: %s is a link to nothing: %w", dir, p, err)
-		case !info.IsDir():
-			return fmt.Errorf("components directory %s cannot be looked at: %s is not a directory", dir, p)
-		}
-		return nil
-	}
 }
 
 // read judges one manifest file: the words it claims, or why it is set

@@ -12,7 +12,7 @@
 package receipt
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -65,7 +65,7 @@ func (r Receipt) Owned() map[string]map[string]bool {
 // AllFiles are the installed files and those of the install in flight.
 func (r Receipt) AllFiles() []File {
 	if r.Pending == nil {
-		return slices.Clone(r.Files)
+		return r.Files
 	}
 	return slices.Concat(r.Files, r.Pending.Files)
 }
@@ -74,7 +74,7 @@ func (r Receipt) AllFiles() []File {
 // flight makes.
 func (r Receipt) AllDirs() []string {
 	if r.Pending == nil {
-		return slices.Clone(r.Dirs)
+		return r.Dirs
 	}
 	return slices.Concat(r.Dirs, r.Pending.Dirs)
 }
@@ -143,38 +143,23 @@ func isSHA256(s string) bool {
 	return true
 }
 
-// Encode is the record as it is written: one JSON object and a newline,
-// lists written as [] when empty.
+// Encode is the record as it is written: one JSON object and a newline.
 func Encode(r Receipt) []byte {
-	r.Files, r.Dirs = orEmpty(r.Files), orEmpty(r.Dirs)
-	if r.Pending != nil {
-		p := *r.Pending
-		p.Files, p.Dirs = orEmpty(p.Files), orEmpty(p.Dirs)
-		r.Pending = &p
-	}
 	data, err := json.Marshal(r)
 	if err != nil {
-		panic("receipt: " + err.Error()) // the type holds nothing json cannot encode
+		panic("receipt: " + err.Error()) // only a path that is not UTF-8 comes here
 	}
 	return append(data, '\n')
 }
 
-func orEmpty[T any](s []T) []T {
-	if s == nil {
-		return []T{}
-	}
-	return s
-}
-
-// Read reads the record at path; found is false when there is none.
-func Read(path string) (r Receipt, found bool, err error) {
+// Read reads the record at path; with none there it is empty.
+func Read(path string) (Receipt, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Receipt{}, false, nil
+		return Receipt{}, nil
 	}
 	if err != nil {
-		return Receipt{}, false, err
+		return Receipt{}, err
 	}
-	r, err = Decode(data)
-	return r, true, err
+	return Decode(data)
 }

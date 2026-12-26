@@ -87,9 +87,6 @@ func systemOf(goos string) system {
 	return unix
 }
 
-// Home is the value the home variables are rewritten to on this system.
-func Home() string { return systemOf(runtime.GOOS).home }
-
 // EnvironFor builds the environment of a test process on the system goos
 // (a runtime.GOOS value), whichever system it is computed on: tmp is the
 // temporary directory that process is given — the system's temporary-

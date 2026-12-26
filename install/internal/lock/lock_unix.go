@@ -15,12 +15,12 @@ import (
 // held is checked to be the one at path: one removed or replaced while this
 // process waited would lock nothing anyone else looks at, and counts as not
 // there.
-func hold(path string, until time.Time, c Clock) (*os.File, error) {
+func hold(path string, until time.Time) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	if err = flock(f, until, c); err == nil {
+	if err = flock(f, until); err == nil {
 		err = isAt(f, path)
 	}
 	if err != nil {
@@ -37,7 +37,7 @@ func (l *Lock) Remove() error {
 	return os.Remove(l.f.Name())
 }
 
-func flock(f *os.File, until time.Time, c Clock) error {
+func flock(f *os.File, until time.Time) error {
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		switch {
@@ -45,10 +45,10 @@ func flock(f *os.File, until time.Time, c Clock) error {
 			return nil
 		case !errors.Is(err, syscall.EWOULDBLOCK):
 			return err
-		case !c.Now().Before(until):
+		case !time.Now().Before(until):
 			return ErrBusy
 		}
-		c.Sleep(poll)
+		time.Sleep(poll)
 	}
 }
 

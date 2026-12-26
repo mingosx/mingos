@@ -15,19 +15,19 @@ func TestWhenTheSecondRenameFailsTheOldProgramIsBack(t *testing.T) {
 	a := releaseOf("A")
 	put(t, c, a)
 	for _, step := range installSteps(t, c, "B") {
-		if _, err := os.Lstat(c.Places.Root); err == nil {
+		if _, err := os.Lstat(c.Places.Root.Path); err == nil {
 			if err := step(); err != nil {
 				t.Fatal(err)
 			}
 			continue
 		}
-		if err := os.Remove(layout.TempName(c.Places.Root)); err != nil {
+		if err := os.Remove(layout.TempName(c.Places.Root.Path)); err != nil {
 			t.Fatal(err)
 		}
 		if err := step(); err == nil {
 			t.Error("the second rename had nothing to rename, and no error came")
 		}
-		holds(t, c.Places.Root, a.Root.Data)
+		holds(t, c.Places.Root.Path, a.Files["mingos"])
 		return
 	}
 	t.Fatal("the old root was never moved aside")

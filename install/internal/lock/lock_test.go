@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mingosx/mingos/install/internal/lock"
@@ -16,8 +17,6 @@ import (
 )
 
 func TestMain(m *testing.M) { testseal.Main(m) }
-
-var real = lock.Clock{Now: time.Now, Sleep: time.Sleep}
 
 // TestHoldTheLock is the process the next test kills: given a path after the
 // flags, it takes that lock, says so and stays. Given none it has nothing to
@@ -27,7 +26,7 @@ func TestHoldTheLock(t *testing.T) {
 	if path == "" {
 		return
 	}
-	held, err := lock.Acquire(path, 0, real)
+	held, err := lock.Acquire(path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,14 +54,14 @@ func TestTheNextToAskGetsTheLockOfAKilledHolder(t *testing.T) {
 	if line, err := bufio.NewReader(out).ReadString('\n'); line != "held\n" {
 		t.Fatalf("the holder said %q (%v); want held", line, err)
 	}
-	if _, err := lock.Acquire(path, 0, real); err != lock.ErrBusy {
+	if _, err := lock.Acquire(path, 0); err != lock.ErrBusy {
 		t.Errorf("while it is held, asking got %v; want ErrBusy", err)
 	}
 	if err := holder.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = holder.Wait() // it was killed: that is no news
-	next, err := lock.Acquire(path, 10*time.Second, real)
+	next, err := lock.Acquire(path, 10*time.Second)
 	if err != nil {
 		t.Fatalf("the holder killed, asking got %v", err)
 	}
@@ -70,37 +69,33 @@ func TestTheNextToAskGetsTheLockOfAKilledHolder(t *testing.T) {
 }
 
 // Intent 2026-12-26 怎么做「等锁的一方重试时重新建目录，不然卸载删掉目录会让正在等的安装失败」.
-// Oracle: while the second waits — in its first sleep, on a clock of the
-// test's own — the holder lets go and the lock file goes with its
-// directory, as an uninstall leaves them. The second still takes the lock,
-// on a file that is at the path: a third asking finds it held.
+// Oracle: while the second waits, the holder lets go and the lock file goes
+// with its directory, as an uninstall leaves them; the second still takes the
+// lock, and it is one: a third finds it held.
 func TestAWaiterTakesTheLockThoughItsDirectoryWasRemoved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mingos", "install.lock")
-	held, err := lock.Acquire(path, 0, real)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now, slept := time.Unix(0, 0), 0
-	second, err := lock.Acquire(path, time.Minute, lock.Clock{
-		Now: func() time.Time { return now },
-		Sleep: func(d time.Duration) {
-			if slept++; slept == 1 {
-				held.Release()
-				if err := os.RemoveAll(filepath.Dir(path)); err != nil {
-					t.Fatal(err)
-				}
+	synctest.Test(t, func(t *testing.T) {
+		held, err := lock.Acquire(path, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		defer func() { <-done }() // whatever the second does
+		go func() {
+			defer close(done)
+			time.Sleep(time.Millisecond) // the second waits by then
+			held.Release()
+			if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+				t.Error(err)
 			}
-			now = now.Add(d)
-		},
+		}()
+		second, err := lock.Acquire(path, 10*time.Second)
+		if err != nil {
+			t.Fatalf("the waiter: %v", err)
+		}
+		defer second.Release()
+		if _, err := lock.Acquire(path, 0); err != lock.ErrBusy {
+			t.Errorf("a third got %v; want ErrBusy", err)
+		}
 	})
-	if slept == 0 {
-		t.Fatalf("control: the second never waited")
-	}
-	if err != nil {
-		t.Fatalf("the waiter failed once the lock's directory was removed: %v", err)
-	}
-	defer second.Release()
-	if _, err := lock.Acquire(path, 0, real); err != lock.ErrBusy {
-		t.Errorf("a third asking for the lock got %v; want ErrBusy", err)
-	}
 }

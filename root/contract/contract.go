@@ -1,20 +1,16 @@
 // Package contract is the root's contract with the components: the format
 // of the manifest each component puts into the components directory, where
 // that directory is, and the two variables the root sets when it starts a
-// component. FORMAT.md beside this file describes the format in prose and
-// samples/ holds the owner's published samples; components import this
-// package instead of writing the format again.
+// component. FORMAT.md beside this file describes the format in prose;
+// components import this package instead of writing the format again.
 package contract
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -28,9 +24,9 @@ const FormatVersion = 1
 // the root hands it to every component it starts, in EnvVersion.
 const Version = "1"
 
-// Variables the root sets in a component's environment. A component reads
-// them at start-up and removes them from its own environment (Take), so a
-// process it starts does not inherit them.
+// Variables the root sets in a component's environment. A component takes
+// both out of its own at start-up (Take), so that no process it starts
+// inherits them.
 const (
 	EnvDepth   = "MINGOS_DISPATCH_DEPTH"
 	EnvVersion = "MINGOS_CONTRACT_VERSION"
@@ -56,14 +52,14 @@ type Problem string
 
 // The problems a manifest can have; Problems describes each.
 const (
-	ProblemUnparsable           Problem = "unparsable"
+	ProblemUnreadable           Problem = "unreadable"
 	ProblemTooNew               Problem = "too_new"
+	ProblemUnparsable           Problem = "unparsable"
 	ProblemUnknownField         Problem = "unknown_field"
 	ProblemProgramNotAbsolute   Problem = "program_not_absolute"
 	ProblemProgramNotExe        Problem = "program_not_exe"
 	ProblemInvalidWord          Problem = "invalid_word"
 	ProblemInvalidComponentName Problem = "invalid_component_name"
-	ProblemUnreadable           Problem = "unreadable"
 )
 
 // ProblemInfo says when a manifest has a problem.
@@ -72,12 +68,12 @@ type ProblemInfo struct {
 	Meaning string  `json:"meaning"`
 }
 
-// Problems is the one table of the problems, in the order a manifest is
-// judged: every Problem has its row here.
+// Problems is the one table of the problems: of a manifest with several, the
+// first here is told. Too new is one whose two versions can be read.
 var Problems = []ProblemInfo{
 	{ProblemUnreadable, "the file cannot be read at all: a link to nothing, a directory, no permission"},
-	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object, or the scan for repeated keys not reaching the end; or a known field of the wrong type"},
 	{ProblemTooNew, "min_reader_version is above the format version this reader knows"},
+	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object; text that is not UTF-8; or a known field of the wrong type"},
 	{ProblemUnknownField, "a field this format version does not know, in a manifest not written by a newer version"},
 	{ProblemProgramNotAbsolute, "program is not an absolute path"},
 	{ProblemProgramNotExe, "on Windows, program does not end in .exe"},
@@ -99,18 +95,19 @@ func refuse(p Problem, format string, args ...any) error {
 
 // Decode judges one manifest. A manifest that is not used comes back as a
 // *Error. The versions are judged before anything else (a manifest from a
-// newer format is too new, whatever its other fields look like); then a key
-// held twice in any object makes the manifest unparsable, whoever wrote it
-// — readers differ in which copy they keep, so no copy is trusted — and so
-// does a manifest that scan cannot read to its end; a field
-// this version does not know is refused unless a newer version wrote the
-// manifest, in which case it is ignored.
+// newer format is too new, whatever else is in it). Then a key held twice in
+// any object makes the manifest unparsable, whoever wrote it — readers differ
+// in which copy they keep, so no copy is trusted — and so does text that is
+// not UTF-8. A field this version does not know, one spelled in another
+// letter case included, is refused unless a newer version wrote the manifest,
+// in which case it is ignored.
 func Decode(data []byte) (Manifest, error) {
-	var v struct {
+	type versions struct { // the name an error gives
 		Reader *int `json:"min_reader_version"`
 		Writer *int `json:"min_writer_version"`
 	}
-	if err := json.Unmarshal(data, &v); err != nil {
+	var v versions
+	if err := json.Unmarshal(data, &v, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
 		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
 	}
 	if v.Reader == nil || v.Writer == nil {
@@ -119,114 +116,21 @@ func Decode(data []byte) (Manifest, error) {
 	if *v.Reader > FormatVersion {
 		return Manifest{}, refuse(ProblemTooNew, "min_reader_version %d is above %d, the version this reader knows", *v.Reader, FormatVersion)
 	}
-	if err := checkKeysOnce(data); err != nil {
-		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
-	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
 	}
 	if *v.Writer <= FormatVersion {
-		if field := unknownField(data); field != "" {
-			return Manifest{}, refuse(ProblemUnknownField, "%s is not a field of format version %d", field, FormatVersion)
+		// Read again: nothing else is wrong with it.
+		err := json.Unmarshal(data, new(Manifest), json.RejectUnknownMembers(true))
+		if unknown, is := errors.AsType[*json.SemanticError](err); is {
+			return Manifest{}, refuse(ProblemUnknownField, "%s is not a field of format version %d", unknown.JSONPointer, FormatVersion)
 		}
 	}
 	if err := checkProgram(m.Program); err != nil {
 		return Manifest{}, err
 	}
 	return m, checkWords(m.Words)
-}
-
-// checkKeysOnce reports the first key that appears twice in one object of
-// data, at any depth. Numbers are kept as text (UseNumber), so every valid
-// JSON scans to its end; a scan that still stops early is reported too: a
-// scan cut short proves nothing about the keys after that point.
-func checkKeysOnce(data []byte) error {
-	type object struct {
-		keys     map[string]bool
-		wantsKey bool // the next string token is a key, not a value
-	}
-	var open []*object // innermost last; nil for an array
-	inKeyPosition := func() *object {
-		if n := len(open); n > 0 && open[n-1] != nil && open[n-1].wantsKey {
-			return open[n-1]
-		}
-		return nil
-	}
-	valueDone := func() {
-		if n := len(open); n > 0 && open[n-1] != nil {
-			open[n-1].wantsKey = true
-		}
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber() // a float64 would refuse valid numbers beyond its range, 1e400
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("the keys could not be checked for repeats: %v", err)
-		}
-		switch tok {
-		case json.Delim('{'):
-			open = append(open, &object{keys: map[string]bool{}, wantsKey: true})
-			continue
-		case json.Delim('['):
-			open = append(open, nil)
-			continue
-		case json.Delim('}'), json.Delim(']'):
-			open = open[:len(open)-1]
-			valueDone() // the object or array just closed was a value
-			continue
-		}
-		if o := inKeyPosition(); o != nil {
-			k := tok.(string) // in key position the decoder yields only strings
-			if o.keys[k] {
-				return fmt.Errorf("key %s appears twice in one object", strconv.Quote(k))
-			}
-			o.keys[k], o.wantsKey = true, false
-			continue
-		}
-		valueDone()
-	}
-}
-
-// unknownField names the first field of data (already known to decode
-// into a Manifest) that Manifest and Word do not declare; "" when none.
-func unknownField(data []byte) string {
-	var top map[string]json.RawMessage
-	_ = json.Unmarshal(data, &top) // decoded once already
-	if f := firstUnknown(top, reflect.TypeFor[Manifest]()); f != "" {
-		return f
-	}
-	var words []map[string]json.RawMessage
-	_ = json.Unmarshal(top["words"], &words)
-	for i, w := range words {
-		if f := firstUnknown(w, reflect.TypeFor[Word]()); f != "" {
-			return fmt.Sprintf("words[%d].%s", i, f)
-		}
-	}
-	return ""
-}
-
-// firstUnknown returns the smallest key of obj that is not the JSON name
-// of a field of t, quoted; "" when every key is known.
-func firstUnknown(obj map[string]json.RawMessage, t reflect.Type) string {
-	known := map[string]bool{}
-	for i := range t.NumField() {
-		known[strings.Split(t.Field(i).Tag.Get("json"), ",")[0]] = true
-	}
-	var unknown []string
-	for k := range obj {
-		if !known[k] {
-			unknown = append(unknown, strconv.Quote(k))
-		}
-	}
-	if len(unknown) == 0 {
-		return ""
-	}
-	return slices.Min(unknown)
 }
 
 func checkWords(words []Word) error {
@@ -271,37 +175,25 @@ func ComponentsDir(env basedir.Env) (string, error) {
 	return filepath.Join(data, "mingos", "components"), nil
 }
 
-// Dispatch is what the root told a component it started.
-type Dispatch struct {
-	Present bool   // the component was started by the root
-	Depth   int    // EnvDepth
-	Version string // EnvVersion
-}
-
-// Take reads the two variables from env and returns env without them, in
-// its original order. When a variable appears more than once, the first
-// value counts and every copy is removed. Present says EnvVersion was
-// there: the root always sets it, so a component started any other way (by
-// a host directly) sees false. A depth that is not a non-negative decimal
-// number — the root never writes one — counts as 0.
-func Take(env []string) (Dispatch, []string) {
-	var d Dispatch
-	var depthSeen bool
-	rest := make([]string, 0, len(env))
+// Take reads the root's two variables from env: the depth, 0 when it is not
+// there or no non-negative decimal number, which the root never writes; and
+// returns env without them, in its original order. When a variable appears
+// more than once, the first counts and every copy is removed.
+func Take(env []string) (depth int, rest []string) {
+	seen := false
+	rest = make([]string, 0, len(env))
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		switch {
-		case k == EnvVersion && !d.Present:
-			d.Present, d.Version = true, v
-		case k == EnvDepth && !depthSeen:
-			depthSeen = true
+		case k == EnvDepth && !seen:
+			seen = true
 			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				d.Depth = n
+				depth = n
 			}
-		case k == EnvVersion, k == EnvDepth: // a later copy: dropped
+		case k == EnvVersion, k == EnvDepth: // the version, or a later copy
 		default:
 			rest = append(rest, kv)
 		}
 	}
-	return d, rest
+	return depth, rest
 }

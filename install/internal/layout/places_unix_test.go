@@ -19,9 +19,9 @@ func TestThePlacesAreFixedBelowHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, x := range [][2]string{
-		{p.Root, "/home/u/.local/bin/mingos"},
-		{p.Installer, "/home/u/.local/share/mingos/programs/mingos-install"},
-		{p.Manifest, "/home/u/.local/share/mingos/components/install.json"},
+		{p.Root.Path, "/home/u/.local/bin/mingos"},
+		{p.Installer.Path, "/home/u/.local/share/mingos/programs/mingos-install"},
+		{p.Installer.Manifest, "/home/u/.local/share/mingos/components/install.json"},
 		{p.Receipt, "/home/u/.local/share/mingos/install/receipt.json"},
 		{p.Lock, "/home/u/.cache/mingos/install.lock"},
 	} {

@@ -118,29 +118,6 @@ func TestRealSealMakesHomeUncreatableAndLetsTestsRun(t *testing.T) {
 	}
 }
 
-// [裁] 2026-12-15 06:16「入口经环境变量 MINGOS_FORBIDDEN_WORDS_FILE 拿路径，这个变量进环境白
-// 名单」. Oracle: the whitelist the seal builds the test
-// environment from keeps it when the starter has it, and still drops a
-// variable that is not on the list.
-func TestEnvironKeepsTheWordListPath(t *testing.T) {
-	given := map[string]string{"MINGOS_FORBIDDEN_WORDS_FILE": "/x/words.txt", "NOT_ON_THE_LIST": "y"}
-	env := testseal.Environ(func(k string) (string, bool) { v, ok := given[k]; return v, ok })
-	has := func(kv string) bool {
-		for _, e := range env {
-			if e == kv {
-				return true
-			}
-		}
-		return false
-	}
-	if !has("MINGOS_FORBIDDEN_WORDS_FILE=/x/words.txt") {
-		t.Errorf("Environ = %q; want MINGOS_FORBIDDEN_WORDS_FILE passed through", env)
-	}
-	if has("NOT_ON_THE_LIST=y") {
-		t.Errorf("Environ = %q; a variable not on the whitelist must be dropped", env)
-	}
-}
-
 // Intent 2026-12-26「拆两台自造工具」怎么做「结果不进 Go 的测试缓存这件事由它无条件兜住，不靠人记得带
 // `-count=1`」, 「删掉拒绝整树直跑那段」. go keeps a pass and prints it again while
 // the files the test opened are unchanged; it does not see what the test

@@ -45,7 +45,7 @@ unused() {
 	git ls-remote --exit-code "https://github.com/$repo" "refs/tags/$1" || answer=$?
 	case $answer in
 	2) echo "$1 is free" ;;
-	0) fail "$1 is taken: raise the version of both programs" ;;
+	0) fail "$1 is taken: raise Version in shared/cli/cli.go" ;;
 	*) fail "whether $1 is taken could not be read (git exited $answer)" ;;
 	esac
 }

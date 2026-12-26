@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // Intent 2026-12-26 干净的开局 测什么「换到一半出事的」:「装与卸各有一步做不成 → 报错」, 怎么做「失败 → 停」, 他要什么
@@ -19,9 +19,9 @@ import (
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	for name, word := range words {
 		for stuck, place := range map[string]func(Config) string{
-			"the root":      func(c Config) string { return c.Places.Root },
-			"the installer": func(c Config) string { return c.Places.Installer },
-			"the manifest":  func(c Config) string { return c.Places.Manifest },
+			"the root":      func(c Config) string { return c.Places.Root.Path },
+			"the installer": func(c Config) string { return c.Places.Installer.Path },
+			"the manifest":  func(c Config) string { return c.Places.Installer.Manifest },
 			"the record":    func(c Config) string { return c.Places.Receipt },
 		} {
 			for line, paste := range lines {
@@ -32,7 +32,7 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 					put(t, c, releaseOf("A"))
 					unpin := pin(t, place(c))
 					outcome, err := word(c, releaseOf("B"))
-					var e *program.Error
+					var e *cli.Error
 					if !errors.As(err, &e) || e.Code != "io_failed" {
 						t.Errorf("got %q, %v; want io_failed", outcome, err)
 					}

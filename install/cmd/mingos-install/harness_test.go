@@ -2,83 +2,9 @@
 
 package main
 
-// Harness for the command-boundary tests of the installer, mingos-install.
-//
-// Releases. The intent's stand-in for GitHub (替身:「发布目录在一次性 git 仓里用
-// `-buildvcs=true` 真编（副本不拷 `.git`、写死 `GIT_DIR`）」): every release is
-// built from a copy of this module's working tree — non-test files only,
-// hidden entries left out, because the working tree's .git may be a file
-// pointing at the real repository — committed into a throw-away git
-// repository whose GIT_DIR and GIT_WORK_TREE are named outright. A release
-// directory holds the two bare programs, mingos_<goos>_<goarch> and
-// mingos-install_<goos>_<goarch>, FORMAT holding "1\n" (intent 2026-12-18
-// 「发布格式文件 `FORMAT` 只写一个数（最低读者版本，现为 1），列进 `SHA256SUMS`」: the
-// format every release now has), and SHA256SUMS in the format of
-// `shasum -a 256` ("<hex>  <name>\n"), FORMAT's line among them. Each variant is built once per test
-// binary, when a test first asks for it; tests work on copies.
-//
-//   - A: the module as it is; B: A plus one comment line in the root's
-//     main.go (intent:「提交一行根的改动、编好再敲 `mingos install`」), committed:
-//     both programs carry another commit.
-//   - root-exit: a root that does not start.
-//
-// Worlds. Every test runs the installer against a fake home of its own
-// (intent:「测试一律用临时的假家目录」「所有被测子进程的家目录、数据目录与缓存目录都指向测试
-// 的临时目录」): HOME is the fake home and no XDG variable is set, so the
-// programs base is <home>/.local/bin, the data base <home>/.local/share and
-// the cache base <home>/.cache — the layout of the real machine. run refuses
-// an environment whose HOME, XDG_DATA_HOME, XDG_CACHE_HOME or LOCALAPPDATA
-// points outside the world. A furnished home holds a fake `agy` and a link
-// in .local/bin, shell start-up files and another program's data directory,
-// no mingos directory, as on the real machine (intent 替身:「里面放假的 `agy` 与假
-// 的 shell 配置」); otherComponent adds another component's manifest.
-//
-// Contract read from the installer (machine output: stdout, exactly one
-// JSON object, stderr silent). Field names and codes are fixed here; the
-// intent names only on_path.
-//   - every output: program "mingos-install", version, commit, modified
-//   - --version: those four only are read
-//   - --help: words[{name,description}], options[], exit_codes[{code,name}],
-//     error_codes[{code,meaning,hint}], formats[{name,version}]
-//   - install: outcome "installed" | "already_installed"; writes[] (as
-//     for --dry-run; [] when this version is installed already);
-//     source{path, from: "option"}; on_path (bool); path_hint
-//     (string, non-empty when on_path is false); shadowed_by (absolute path
-//     of a mingos earlier on PATH, absent or "" when none)
-//   - install --dry-run: the outcome the real run would report, dry_run
-//     true, writes[] (absolute paths it would write: files, the lock, and
-//     every directory it would create)
-//   - uninstall: outcome "uninstalled" | "already_uninstalled";
-//     kept[{path,…}] (installed files left because they were changed)
-//   - errors: type "error", code, message, hint, details. Codes, grouped
-//     by what the caller does next ([裁] 2026-12-16 00:51 ④): usage;
-//     no_source (no --from, or the directory it names is not there);
-//     release_damaged (SHA256SUMS does
-//     not vouch for a file: a byte changed, its line missing, cut short);
-//     release_unexpected (the build information is not what is expected,
-//     or this platform's program is missing); release_wont_start (the
-//     root's --version fails or hangs);
-//     target_not_ours (a path to take holds something it did not install);
-//     word_claimed (another manifest claims install or uninstall); busy
-//     (another install holds the lock past the bounded wait). Exit 2 for
-//     usage, a code from help's exit_codes in 3–125 for the others. More
-//     of the installer's own that the tests read: io_failed (a file it
-//     should write or remove could not be), record_unreadable,
-//     record_missing (an uninstall that finds no record but a root still
-//     in its place; details.path is that root) and self_uninstall (Windows
-//     only: the installed installer asked to remove itself). A refused
-//     install's next step is README's install line (installLine), a failed
-//     uninstall's its uninstall line (uninstallLine), intent 2026-12-26
-//     「不带 `--from`、发布目录坏了的提示指向安装那一行，卸载的失败一律指向卸载那一行」.
-//     target_not_ours carries details{path, kind: "file" | "symlink"}: the
-//     path in the way and what it is; word_claimed carries
-//     details{word, component}: the word and the component claiming it.
-//
-// Assumption the gates rest on: a process waiting for the lock holds the
-// lock file open while it waits.
-//
-// The install record is read through receipt.Receipt: its shape is part of
-// the contract.
+// The homes the Unix tests install into, and how a program is run there and
+// what it said read. Every path the installer uses is written out here, not
+// taken from the code under test.
 
 import (
 	"bytes"
@@ -90,161 +16,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"sort"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/receipt"
 )
 
-// clone copies the committed tree, its own .git directory with it, so that
-// the clone sits at the same commit and can be changed without touching tr.
-func (tr *tree) clone(name string) (*tree, error) {
-	dir := filepath.Join(shared.dir, name)
-	src := filepath.Join(dir, "src")
-	err := filepath.WalkDir(tr.src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(tr.src, p)
-		target := filepath.Join(src, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "gohome"), 0o755); err != nil {
-		return nil, err
-	}
-	return &tree{src: src, env: goEnv(dir), commit: tr.commit}, nil
-}
-
-// single builds one program from a tree of A's sources in a way of its own
-// (a dirty tree, no vcs, another platform) once, and returns its bytes.
-var singles struct {
-	mu sync.Mutex
-	m  map[string]*singleOnce
-}
-
-type singleOnce struct {
-	once sync.Once
-	data []byte
-	err  error
-}
-
-func single(t testing.TB, name string, mk func(dir string) (string, error)) []byte {
-	t.Helper()
-	setup(t)
-	singles.mu.Lock()
-	if singles.m == nil {
-		singles.m = map[string]*singleOnce{}
-	}
-	s := singles.m[name]
-	if s == nil {
-		s = &singleOnce{}
-		singles.m[name] = s
-	}
-	singles.mu.Unlock()
-	s.once.Do(func() {
-		dir := filepath.Join(shared.dir, "single-"+name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			s.err = err
-			return
-		}
-		p, err := mk(dir)
-		if err != nil {
-			s.err = err
-			return
-		}
-		s.data, s.err = os.ReadFile(p)
-	})
-	if s.err != nil {
-		t.Fatalf("building %s: %v", name, s.err)
-	}
-	return s.data
-}
-
-// otherPlatform is a GOOS/GOARCH pair that is not this machine's.
-func otherPlatform() (string, string) {
-	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
-		return "darwin", "arm64"
-	}
-	return "linux", "amd64"
-}
-
-// copyRelease copies a release directory into a fresh directory of t and
-// returns its path; file modes are kept.
-func copyRelease(t *testing.T, r release) string {
-	t.Helper()
-	dir := filepath.Join(t.TempDir(), "release")
-	copyDir(t, r.dir, dir)
-	return dir
-}
-
-func copyDir(t *testing.T, from, to string) {
-	t.Helper()
-	if err := os.MkdirAll(to, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		info, err := e.Info()
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(filepath.Join(from, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := writeFile(filepath.Join(to, e.Name()), data, info.Mode().Perm()); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// ---------- worlds ----------
-
 type world struct {
-	t    *testing.T
-	root string // the test's temporary root: every t.TempDir of this test, release copies included
-	base string // everything of this world lies below it
-	home string
-	tmp  string // TMPDIR of the programs under test
-	cwd  string
-	aux  string // the test's own files: links, probes
+	t                   *testing.T
+	base                string // everything of this world lies below it
+	home, tmp, cwd, aux string // the user's home, TMPDIR and working directory; the test's own files
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	setup(t)
-	return newWorldIn(t, t.TempDir())
-}
-
-func newWorldIn(t *testing.T, base string) *world {
-	t.Helper()
-	if real, err := filepath.EvalSymlinks(base); err == nil {
-		base = real // compare real paths: on macOS the temporary area sits behind /var -> /private/var
-	}
-	w := &world{t: t, root: filepath.Dir(base), base: base, home: filepath.Join(base, "home"), tmp: filepath.Join(base, "tmp"),
+	base := t.TempDir()
+	w := &world{t: t, base: base, home: filepath.Join(base, "home"), tmp: filepath.Join(base, "tmp"),
 		cwd: filepath.Join(base, "cwd"), aux: filepath.Join(base, "aux")}
 	for _, d := range []string{w.home, w.tmp, w.cwd, w.aux} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.Mkdir(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -257,97 +48,71 @@ func (w *world) with(t *testing.T) *world {
 	return &c
 }
 
-// The installer's places in this world, written out from the intent
-// (怎么做「落点」), not taken from the code under test.
-func (w *world) bin() string      { return filepath.Join(w.home, ".local", "bin") }
-func (w *world) rootPath() string { return filepath.Join(w.bin(), "mingos") }
-func (w *world) share() string    { return filepath.Join(w.home, ".local", "share") }
-func (w *world) dataDir() string  { return filepath.Join(w.share(), "mingos") }
-func (w *world) installerPath() string {
-	return filepath.Join(w.dataDir(), "programs", "mingos-install")
-}
-func (w *world) components() string   { return filepath.Join(w.dataDir(), "components") }
-func (w *world) manifestPath() string { return filepath.Join(w.components(), "install.json") }
-func (w *world) receiptPath() string  { return filepath.Join(w.dataDir(), "install", "receipt.json") }
-func (w *world) cacheDir() string     { return filepath.Join(w.home, ".cache", "mingos") }
-func (w *world) lockPath() string     { return filepath.Join(w.cacheDir(), "install.lock") }
+func (w *world) bin() string           { return filepath.Join(w.home, ".local/bin") }
+func (w *world) rootPath() string      { return filepath.Join(w.bin(), "mingos") }
+func (w *world) dataDir() string       { return filepath.Join(w.home, ".local/share/mingos") }
+func (w *world) installerPath() string { return filepath.Join(w.dataDir(), "programs/mingos-install") }
+func (w *world) manifestPath() string  { return filepath.Join(w.dataDir(), "components/install.json") }
+func (w *world) receiptPath() string   { return filepath.Join(w.dataDir(), "install/receipt.json") }
+func (w *world) lockPath() string      { return filepath.Join(w.home, ".cache/mingos/install.lock") }
 
-// installed lists the three installed files.
-func (w *world) installed() []string {
-	return []string{w.rootPath(), w.installerPath(), w.manifestPath()}
-}
-
-// furnish gives the home the shape of the real machine (intent:「现在里面有一个
-// `agy`」「`~/.local/share` 原本就有、里面有别的程序的目录」「`~/.local/share/mingos` 原本
-// 不存在」): a fake agy and a link in .local/bin, shell start-up files,
-// another program's data directory, no mingos directory.
+// furnish puts other programs' files into the home: beside where mingos goes,
+// one under a name that begins with the installer's temporary one; shell
+// start-up files; another component; something beside the lock.
 func (w *world) furnish() {
 	w.t.Helper()
-	w.writeFile(filepath.Join(w.bin(), "agy"), "#!/bin/sh\necho agy\n", 0o755)
-	w.symlink("/bin/echo", filepath.Join(w.bin(), "echo-link"))
-	// Another program's file whose name starts with the installer's
-	// temporary name for the root (intent 弃了的「按前缀清临时文件（会误删 `~/.local/bin`
-	// 里别人恰好同前缀的文件）」): a prefix match takes it, the one fixed name does not.
-	w.writeFile(layout.TempName(w.rootPath())+".agy", "not the installer's\n", 0o644)
-	for _, rc := range []string{".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile"} {
-		w.writeFile(filepath.Join(w.home, rc), "export PATH=\"$HOME/bin:$PATH\"\n", 0o644)
+	for path, content := range map[string]string{
+		".local/bin/agy":                    "#!/bin/sh\n",
+		".local/bin/.mingos.installing.agy": "not the installer's\n",
+		".zshrc":                            "export PATH=\"$HOME/bin:$PATH\"\n",
+		".profile":                          "export PATH=\"$HOME/bin:$PATH\"\n",
+		".local/share/otherapp/data.txt":    "another program's\n",
+		".local/share/mingos/components/other.json": `{"min_reader_version": 1, "min_writer_version": 1, "program": "/bin/echo", "words": [{"name": "other", "description": "another component"}]}`,
+		".cache/mingos/other":                       "another component's\n",
+	} {
+		w.writeFile(filepath.Join(w.home, path), []byte(content), 0o755)
 	}
-	w.writeFile(filepath.Join(w.share(), "otherapp", "data.txt"), "another program's data\n", 0o644)
+	if err := os.Symlink("/bin/echo", filepath.Join(w.bin(), "echo-link")); err != nil {
+		w.t.Fatal(err)
+	}
 }
 
-// otherComponent puts another component's manifest into the components
-// directory, so that the installer's data directory is there before it, and
-// other files into the cache, beside the lock and above it.
-func (w *world) otherComponent() {
+func (w *world) writeFile(p string, content []byte, mode fs.FileMode) {
 	w.t.Helper()
-	w.writeFile(filepath.Join(w.components(), "other.json"),
-		`{"min_reader_version": 1, "min_writer_version": 1, "program": "/bin/echo", "words": [{"name": "other", "description": "another component"}]}`, 0o644)
-	w.writeFile(filepath.Join(w.cacheDir(), "test", "record.json"), "a test record\n", 0o644)
-	w.writeFile(filepath.Join(w.home, ".cache", "otherapp", "data"), "another program's cache\n", 0o644)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), writeFile(p, content, mode)); err != nil {
+		w.t.Fatal(err)
+	}
 }
 
-func (w *world) writeFile(p, content string, mode fs.FileMode) {
+// writeFile is os.WriteFile while no process is started: one forked with
+// the file open for writing holds it open until its own exec, and Linux
+// refuses to start a program that anyone has open for writing — the tests
+// here run in parallel, and write programs they then start.
+func writeFile(p string, data []byte, mode fs.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(p, data, mode)
+}
+
+// copyRelease copies a release into a directory of its own.
+func (w *world) copyRelease(r release) string {
 	w.t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		w.t.Fatal(err)
+	dir := w.t.TempDir()
+	for name, data := range r.files {
+		w.writeFile(filepath.Join(dir, name), data, 0o755)
 	}
-	if err := writeFile(p, []byte(content), mode); err != nil {
-		w.t.Fatal(err)
-	}
+	return dir
 }
 
-func (w *world) writeBytes(p string, data []byte, mode fs.FileMode) {
-	w.t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		w.t.Fatal(err)
-	}
-	if err := writeFile(p, data, mode); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-func (w *world) symlink(target, p string) {
-	w.t.Helper()
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		w.t.Fatal(err)
-	}
-	if err := os.Symlink(target, p); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-// env is the environment of a program under test: PATH (by default with
-// .local/bin on it, as on the real machine), HOME, TMPDIR, plus extra.
+// env is the environment of a program under test: PATH with ~/.local/bin on
+// it, HOME and TMPDIR of this world, and extra.
 func (w *world) env(extra ...string) []string {
-	return append([]string{"PATH=" + w.bin() + ":/usr/bin:/bin", "HOME=" + w.home, "TMPDIR=" + w.tmp}, extra...)
+	return w.withPath(w.bin()+":/usr/bin:/bin", extra...)
 }
 
-// withPath is env with PATH replaced.
 func (w *world) withPath(path string, extra ...string) []string {
 	return append([]string{"PATH=" + path, "HOME=" + w.home, "TMPDIR=" + w.tmp}, extra...)
 }
-
-// ---------- running ----------
 
 type result struct {
 	stdout, stderr []byte
@@ -355,146 +120,56 @@ type result struct {
 	args           []string
 }
 
-type runOpts struct {
-	stdin  io.Reader
-	stdout *os.File // instead of a buffer
-	dir    string   // working directory; default the world's cwd
-}
-
-// proc is a program under test started in the background.
-type proc struct {
-	cmd     *exec.Cmd
-	out     bytes.Buffer
-	errb    bytes.Buffer
-	done    chan struct{}
-	waitErr error
-	args    []string
-}
-
-// checkEnv refuses an environment that would let a program under test
-// reach a home, data or cache directory outside the world.
-func (w *world) checkEnv(env []string) {
-	w.t.Helper()
-	for _, kv := range env {
-		k, v, _ := strings.Cut(kv, "=")
-		switch k {
-		case "HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA":
-			if v != "" && !strings.HasPrefix(v, w.base+string(filepath.Separator)) {
-				w.t.Fatalf("harness: %s=%s points outside the test's world %s", k, v, w.base)
-			}
-		}
-	}
-}
-
-func (w *world) start(o runOpts, bin string, env []string, args ...string) *proc {
-	w.t.Helper()
-	w.checkEnv(env)
-	p := &proc{done: make(chan struct{}), args: args}
-	p.cmd = exec.Command(bin, args...)
-	p.cmd.Env = env
-	p.cmd.Dir = w.cwd
-	if o.dir != "" {
-		p.cmd.Dir = o.dir
-	}
-	p.cmd.Stdin = o.stdin
-	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// A child the program under test leaves behind may hold its output
-	// pipes; Wait returns this long after the program itself has ended.
-	p.cmd.WaitDelay = 5 * time.Second
-	if o.stdout != nil {
-		p.cmd.Stdout = o.stdout
-	} else {
-		p.cmd.Stdout = &p.out
-	}
-	p.cmd.Stderr = &p.errb
-	if err := p.cmd.Start(); err != nil {
-		w.t.Fatalf("start %s %q: %v", bin, args, err)
-	}
-	go func() {
-		p.waitErr = p.cmd.Wait()
-		close(p.done)
-	}()
-	w.t.Cleanup(func() {
-		select {
-		case <-p.done:
-		default:
-			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-			<-p.done
-		}
-	})
-	return p
-}
-
-func (p *proc) exited() bool {
-	select {
-	case <-p.done:
-		return true
-	default:
-		return false
-	}
-}
-
-// wait waits for p within limit; past it the whole process group is killed
-// and the test fails.
-func (p *proc) wait(t *testing.T, limit time.Duration) result {
-	t.Helper()
-	select {
-	case <-p.done:
-	case <-time.After(limit):
-		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-		<-p.done
-		t.Fatalf("%q did not end within %s (its process group was killed)\nstdout: %s\nstderr: %s", p.args, limit, p.out.Bytes(), p.errb.Bytes())
-	}
-	r := result{stdout: p.out.Bytes(), stderr: p.errb.Bytes(), args: p.args}
-	var exit *exec.ExitError
-	switch {
-	case errors.As(p.waitErr, &exit):
-		r.code = exit.ExitCode()
-	case p.waitErr != nil:
-		t.Fatalf("%q: %v", p.args, p.waitErr)
-	}
-	return r
-}
-
-func (w *world) runWith(o runOpts, bin string, env []string, args ...string) result {
-	w.t.Helper()
-	return w.start(o, bin, env, args...).wait(w.t, time.Minute)
-}
-
 func (w *world) run(bin string, env []string, args ...string) result {
 	w.t.Helper()
-	return w.runWith(runOpts{}, bin, env, args...)
+	return w.feed(nil, bin, env, args...)
 }
 
-// installer is the release's own installer program in dir.
+// feed runs a program with stdin; at a minute it and all it started are
+// killed, and the test fails.
+func (w *world) feed(stdin io.Reader, bin string, env []string, args ...string) result {
+	w.t.Helper()
+	var out, errs bytes.Buffer
+	cmd := exec.Command(bin, args...)
+	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = w.cwd, env, stdin, &out, &errs
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 5 * time.Second // for what it leaves behind, which may hold its output
+	if err := cmd.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	late := time.AfterFunc(time.Minute, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	err := cmd.Wait()
+	if !late.Stop() {
+		w.t.Fatalf("%q did not end within a minute\nstdout: %s\nstderr: %s", args, out.Bytes(), errs.Bytes())
+	}
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		w.t.Fatalf("%q: %v", args, err)
+	}
+	return result{out.Bytes(), errs.Bytes(), cmd.ProcessState.ExitCode(), args}
+}
+
+// installerIn is the installer of the release in dir.
 func installerIn(dir string) string { return filepath.Join(dir, relName(installerProg)) }
 
-// firstInstall runs the release's installer the way the intent's first
-// install does (`<发布目录>/mingos-install_<plat> install --from <发布目录>`) and
-// requires it to succeed.
-func (w *world) firstInstall(dir string) result {
-	w.t.Helper()
-	outside := snapshotWith(true, w.tmp, w.cwd, dir)
-	r := w.run(installerIn(dir), w.env(), "install", "--from", dir)
-	w.sameAs(outside, snapshotWith(true, w.tmp, w.cwd, dir), "the install wrote into its TMPDIR, its working directory or the release directory")
-	r.outcome(w.t, "installed")
-	return r
+// says is the one JSON object r is, exited with code; program is who says it.
+func (r result) says(t *testing.T, code int, program string) map[string]json.RawMessage {
+	t.Helper()
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(r.stdout, &obj); err != nil || bytes.Count(r.stdout, []byte("\n")) != 1 || len(r.stderr) > 0 {
+		t.Fatalf("%q did not say one JSON object on one line and nothing else (exit %d, %v)\nstdout: %s\nstderr: %s", r.args, r.code, err, r.stdout, r.stderr)
+	}
+	if r.code != code || str(t, obj, "program") != program {
+		t.Fatalf("%q exited %d; want %d and %s's own answer\n%s", r.args, r.code, code, program, r.stdout)
+	}
+	return obj
 }
 
-// ---------- reading the output ----------
-
-func (r result) one(t *testing.T) map[string]json.RawMessage {
+func (r result) outcome(t *testing.T, want string) map[string]json.RawMessage {
 	t.Helper()
-	if len(r.stderr) != 0 {
-		t.Errorf("%q: stderr not silent: %q", r.args, r.stderr)
-	}
-	s := strings.TrimSuffix(string(r.stdout), "\n")
-	if s == "" || strings.Contains(s, "\n") {
-		t.Fatalf("%q: stdout is not exactly one line holding one JSON object (exit %d): %q\nstderr: %s", r.args, r.code, r.stdout, r.stderr)
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(s), &obj); err != nil {
-		t.Fatalf("%q: stdout is not a JSON object: %v: %q", r.args, err, s)
+	obj := r.says(t, 0, installerProg)
+	if got := str(t, obj, "outcome"); got != want {
+		t.Errorf("%q: outcome %q; want %q", r.args, got, want)
 	}
 	return obj
 }
@@ -502,194 +177,35 @@ func (r result) one(t *testing.T) map[string]json.RawMessage {
 func str(t *testing.T, obj map[string]json.RawMessage, key string) string {
 	t.Helper()
 	var s string
-	if raw, ok := obj[key]; !ok || json.Unmarshal(raw, &s) != nil {
-		t.Errorf("field %q missing or not a string in %s", key, mustJSON(obj))
+	if err := json.Unmarshal(obj[key], &s); err != nil {
+		t.Errorf("%q of %s: %v", key, obj, err)
 	}
 	return s
 }
 
-func flag(t *testing.T, obj map[string]json.RawMessage, key string) bool {
-	t.Helper()
-	var b bool
-	if raw, ok := obj[key]; !ok || json.Unmarshal(raw, &b) != nil {
-		t.Errorf("field %q missing or not a boolean in %s", key, mustJSON(obj))
-	}
-	return b
-}
-
-func field[T any](t *testing.T, obj map[string]json.RawMessage, key string) T {
-	t.Helper()
-	var v T
-	raw, ok := obj[key]
-	if !ok {
-		t.Fatalf("field %q missing in %s", key, mustJSON(obj))
-	}
-	if err := json.Unmarshal(raw, &v); err != nil {
-		t.Fatalf("field %q: %v: %s", key, err, raw)
-	}
-	return v
-}
-
-func mustJSON(v any) string {
-	data, _ := json.Marshal(v)
-	return string(data)
-}
-
-// identity checks the four identity fields every output of the installer
-// carries, for a build of commit.
-func identity(t *testing.T, obj map[string]json.RawMessage, commit string) {
-	t.Helper()
-	if p := str(t, obj, "program"); p != installerProg {
-		t.Errorf("program %q; want %s", p, installerProg)
-	}
-	if v := str(t, obj, "version"); v == "" {
-		t.Errorf("version is empty")
-	}
-	if c := str(t, obj, "commit"); c != commit {
-		t.Errorf("commit %q; want %q, the commit the installer was built from", c, commit)
-	}
-	if m := strings.TrimSpace(string(obj["modified"])); m != "false" {
-		t.Errorf("modified %s; want false for a build from a clean tree", obj["modified"])
-	}
-}
-
-// outcome checks r is a success with the given outcome and returns it.
-func (r result) outcome(t *testing.T, want string) map[string]json.RawMessage {
-	t.Helper()
-	if r.code != 0 {
-		t.Fatalf("%q exited %d; want 0 with outcome %s\nstdout: %s\nstderr: %s", r.args, r.code, want, r.stdout, r.stderr)
-	}
-	obj := r.one(t)
-	if o := str(t, obj, "outcome"); o != want {
-		t.Errorf("%q: outcome %q; want %q\n%s", r.args, o, want, r.stdout)
-	}
-	return obj
-}
-
-// errorObject checks r is the installer's error object with code, exiting
-// 2 for usage and a registered failure code otherwise.
-func (r result) errorObject(t *testing.T, code string) map[string]json.RawMessage {
-	t.Helper()
-	obj := r.one(t)
-	if typ := str(t, obj, "type"); typ != "error" {
-		t.Errorf("%q: type %q; want error\n%s", r.args, typ, r.stdout)
-	}
-	if c := str(t, obj, "code"); c != code {
-		t.Errorf("%q: error code %q; want %q\n%s", r.args, c, code, r.stdout)
-	}
-	if p := str(t, obj, "program"); p != installerProg {
-		t.Errorf("%q: program %q; want %s", r.args, p, installerProg)
-	}
-	if code == "usage" {
-		if r.code != 2 {
-			t.Errorf("%q: exit %d; want 2 for a usage error", r.args, r.code)
-		}
-	} else {
-		r.exitsRegisteredFailure(t)
-	}
-	return obj
-}
-
-var helped struct {
-	once  sync.Once
-	doc   map[string]json.RawMessage
-	codes []int
-	err   string
-}
-
-// installerHelp is the help document of release A's installer.
-func installerHelp(t *testing.T) map[string]json.RawMessage {
-	t.Helper()
-	rel := built(t, "A")
-	helped.once.Do(func() {
-		// Its world lies in the shared build directory, not in this test's
-		// temporary root, which a caller may be comparing around this call.
-		w := newWorldIn(t, filepath.Join(shared.dir, "help-world"))
-		r := w.run(installerIn(rel.dir), w.env(), "--help")
-		if r.code != 0 {
-			helped.err = fmt.Sprintf("mingos-install --help exited %d\n%s%s", r.code, r.stdout, r.stderr)
-			return
-		}
-		if err := json.Unmarshal(bytes.TrimSpace(r.stdout), &helped.doc); err != nil {
-			helped.err = fmt.Sprintf("mingos-install --help: %v: %s", err, r.stdout)
-			return
-		}
-		var table []struct {
-			Code int `json:"code"`
-		}
-		_ = json.Unmarshal(helped.doc["exit_codes"], &table)
-		for _, c := range table {
-			if c.Code >= 3 && c.Code <= 125 {
-				helped.codes = append(helped.codes, c.Code)
-			}
-		}
-	})
-	if helped.err != "" {
-		t.Fatal(helped.err)
-	}
-	return helped.doc
-}
-
-func (r result) exitsRegisteredFailure(t *testing.T) {
-	t.Helper()
-	installerHelp(t)
-	if len(helped.codes) == 0 {
-		t.Fatalf("mingos-install --help lists no exit code in 3–125; a runtime error has nothing registered to exit with")
-	}
-	if !slices.Contains(helped.codes, r.code) {
-		t.Errorf("%q: exit %d; want a registered runtime code from help (%v)\nstdout: %s", r.args, r.code, helped.codes, r.stdout)
-	}
-}
-
-// rootRun runs the installed root.
-func (w *world) rootRun(env []string, args ...string) result {
+// commit is the commit the installed root says it was built from.
+func (w *world) commit() string {
 	w.t.Helper()
-	return w.run(w.rootPath(), env, args...)
+	return str(w.t, w.run(w.rootPath(), w.env(), "--version").says(w.t, 0, rootProg), "commit")
 }
 
-// rootVersion runs `mingos --version` through the installed root and
-// returns the commit it reports, requiring a clean build of a real root.
-func (w *world) rootVersion() string {
+// hasVersion checks the installed programs are rel's and run, and the record
+// says so, with nothing in flight.
+func (w *world) hasVersion(rel release) {
 	w.t.Helper()
-	r := w.rootRun(w.env(), "--version")
-	if r.code != 0 {
-		w.t.Fatalf("mingos --version exited %d; want 0\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
+	for path, program := range map[string]string{w.rootPath(): rootProg, w.installerPath(): installerProg} {
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, rel.files[relName(program)]) {
+			w.t.Errorf("%s is not that of commit %s (%v)", path, rel.commit, err)
+		}
+		if c := str(w.t, w.run(path, w.env(), "--version").says(w.t, 0, program), "commit"); c != rel.commit {
+			w.t.Errorf("%s --version says commit %q; want %q", path, c, rel.commit)
+		}
 	}
-	obj := r.one(w.t)
-	if p := str(w.t, obj, "program"); p != "mingos" {
-		w.t.Errorf("mingos --version: program %q; want mingos", p)
+	var record struct{ Commit, Pending any }
+	data, err := os.ReadFile(w.receiptPath())
+	if err != nil || json.Unmarshal(data, &record) != nil || record.Commit != rel.commit || record.Pending != nil {
+		w.t.Errorf("the record %s (%v); want commit %s and nothing in flight", data, err, rel.commit)
 	}
-	if m := strings.TrimSpace(string(obj["modified"])); m != "false" {
-		w.t.Errorf("mingos --version: modified %s; want false", obj["modified"])
-	}
-	return str(w.t, obj, "commit")
-}
-
-type helpWord struct {
-	Name      string `json:"name"`
-	Component string `json:"component"`
-}
-
-// rootHelp runs `mingos --help` and returns its words and broken manifests.
-func (w *world) rootHelp() ([]helpWord, []json.RawMessage) {
-	w.t.Helper()
-	r := w.rootRun(w.env(), "--help")
-	if r.code != 0 {
-		w.t.Fatalf("mingos --help exited %d\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	obj := r.one(w.t)
-	return field[[]helpWord](w.t, obj, "words"), field[[]json.RawMessage](w.t, obj, "broken")
-}
-
-// ---------- files ----------
-
-func (w *world) read(p string) []byte {
-	w.t.Helper()
-	data, err := os.ReadFile(p)
-	if err != nil {
-		w.t.Fatalf("read %s: %v", p, err)
-	}
-	return data
 }
 
 func exists(p string) bool {
@@ -697,329 +213,70 @@ func exists(p string) bool {
 	return err == nil
 }
 
-func (w *world) readReceipt() receipt.Receipt {
-	w.t.Helper()
-	var r receipt.Receipt
-	data := w.read(w.receiptPath())
-	if err := json.Unmarshal(data, &r); err != nil {
-		w.t.Fatalf("the install record %s: %v\n%s", w.receiptPath(), err, data)
-	}
-	return r
-}
-
-// hasVersion checks that the three installed files are those of release
-// rel (the root and the installer byte for byte) and the record says so,
-// with nothing in flight.
-func (w *world) hasVersion(rel release) {
-	w.t.Helper()
-	if got := w.read(w.rootPath()); !bytes.Equal(got, rel.files[relName(rootProg)]) {
-		w.t.Errorf("%s is not the root of release %s", w.rootPath(), rel.commit)
-	}
-	if got := w.read(w.installerPath()); !bytes.Equal(got, rel.files[relName(installerProg)]) {
-		w.t.Errorf("%s is not the installer of release %s", w.installerPath(), rel.commit)
-	}
-	rc := w.readReceipt()
-	if rc.Commit != rel.commit || rc.Pending != nil {
-		w.t.Errorf("install record: commit %q, pending %+v; want commit %q and nothing in flight", rc.Commit, rc.Pending, rel.commit)
-	}
-	if c := w.rootVersion(); c != rel.commit {
-		w.t.Errorf("mingos --version reports commit %q; want %q", c, rel.commit)
-	}
-}
-
-// snapshot records every entry below the roots: kind, permissions and
-// identity; for files also the modification time and content hash, for
-// links the target. Directories carry no time: adding and removing an entry
-// moves it, so an install that rightly adds files changes them.
-func snapshot(roots ...string) map[string]string { return snapshotWith(false, roots...) }
-
-// snapshotWith is snapshot, with each directory's modification time too
-// when dirTimes is set: a file written and removed again in a directory
-// shows there, and nowhere else.
-func snapshotWith(dirTimes bool, roots ...string) map[string]string {
+// snapshot is every entry below the directories: its kind, permissions and
+// identity, a link's target, a file's time and content, a directory's time —
+// a file written there and removed again shows in it.
+func snapshot(dirs ...string) map[string]string {
 	s := map[string]string{}
-	for _, root := range roots {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				if !errors.Is(err, fs.ErrNotExist) {
-					s[p] = "error: " + err.Error()
-				}
+	for _, dir := range dirs {
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			info, lerr := os.Lstat(p)
+			if err := errors.Join(err, lerr); err != nil {
+				s[p] = err.Error()
 				return nil
 			}
-			info, err := os.Lstat(p)
-			if err != nil {
-				s[p] = "error: " + err.Error()
-				return nil
-			}
-			st := info.Sys().(*syscall.Stat_t)
-			v := fmt.Sprintf("%s dev=%d ino=%d", info.Mode().String(), st.Dev, st.Ino)
-			switch {
-			case info.Mode()&fs.ModeSymlink != 0:
-				target, _ := os.Readlink(p)
-				v += " -> " + target
-			case info.Mode().IsRegular():
-				data, _ := os.ReadFile(p)
-				v += " " + info.ModTime().String() + " " + sha(data)
-			case dirTimes && info.IsDir():
-				v += " " + info.ModTime().String()
-			}
-			s[p] = v
+			target, _ := os.Readlink(p)
+			data, _ := os.ReadFile(p)
+			s[p] = fmt.Sprintf("%s %d %q %s %s", info.Mode(), info.Sys().(*syscall.Stat_t).Ino, target, info.ModTime(), sha(data))
 			return nil
 		})
 	}
 	return s
 }
 
-func (w *world) snap() map[string]string { return snapshot(w.home) }
+// strict is every directory a program under test is told of.
+func (w *world) strict() map[string]string { return snapshot(w.home, w.tmp, w.cwd) }
 
-// snapStrict covers every place a program under test is given a path to —
-// the test's whole temporary root: the home, TMPDIR, the working directory
-// and the release copies — with directory times: for the calls that must
-// write nothing at all, not even a file they remove again.
-func (w *world) snapStrict() map[string]string { return snapshotWith(true, w.root) }
-
-// without drops the given paths from a snapshot.
-func without(s map[string]string, paths ...string) map[string]string {
+// timeless is a snapshot with no directory's time: what is put into it and
+// taken away again moves it.
+func timeless(s map[string]string) map[string]string {
 	out := map[string]string{}
-	for k, v := range s {
-		if !slices.Contains(paths, k) {
-			out[k] = v
+	for p, v := range s {
+		if v[0] == 'd' {
+			v = strings.Join(strings.Fields(v)[:2], " ")
 		}
+		out[p] = v
 	}
 	return out
 }
 
-// sameDir reports whether two spellings name the same directory (a
-// recorded or echoed path may be the given one or its real path).
-func sameDir(a, b string) bool {
-	if a == b {
-		return true
-	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && ra == rb
-}
-
-// hasOpen reports whether process pid has file p open: lsof on macOS, the
-// process's descriptor links on Linux. A process waiting for a file lock
-// holds the lock file open while it waits.
-func hasOpen(t *testing.T, pid int, p string) bool {
-	t.Helper()
-	if runtime.GOOS == "linux" {
-		fds, _ := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
-		for _, fd := range fds {
-			if target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd.Name())); err == nil && target == p {
-				return true
-			}
-		}
-		return false
-	}
-	out, _ := exec.Command("/usr/sbin/lsof", "-a", "-p", fmt.Sprint(pid), "-Fn").Output()
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.TrimPrefix(line, "n") == p && strings.HasPrefix(line, "n") {
-			return true
-		}
-	}
-	return false
-}
-
-// sameAfterUninstall compares the home before an install and after the
-// uninstall: the same entry for entry, the lock file and its directory gone
-// with the rest (intent 2026-12-26「mingos 放过的东西卸完一样不剩（含锁文件）」). Only the cache
-// base itself, which every program shares, may stay behind, empty.
-func (w *world) sameAfterUninstall(before, after map[string]string, what string) {
+// asBefore checks that after an uninstall the home is as it was.
+func (w *world) asBefore(before map[string]string) {
 	w.t.Helper()
-	base := filepath.Join(w.home, ".cache")
-	if _, was := before[base]; !was {
-		after = without(after, base)
-	}
-	w.sameAs(before, after, what)
+	w.same(timeless(before), timeless(snapshot(w.home)), "after the uninstall the home differs from before the install")
 }
 
-// withoutLock drops the lock file and the directories above it up to the
-// home from a snapshot ([裁] 2026-12-16 00:51 ②: the side lock is the one
-// thing a refusal under the lock may leave).
-func (w *world) withoutLock(s map[string]string) map[string]string {
-	out := map[string]string{}
-	skip := map[string]bool{w.lockPath(): true}
-	for d := filepath.Dir(w.lockPath()); d != w.home && len(d) > len(w.home); d = filepath.Dir(d) {
-		skip[d] = true
-	}
-	for k, v := range s {
-		if !skip[k] {
-			out[k] = v
-		}
-	}
-	return out
-}
-
-// sameButLock compares two snapshots taken around a run, leaving out the
-// side lock file and those of its directories this run made for it ([裁]
-// 2026-12-16 00:51 ②), and — when it made one — the time of the directory
-// it made it in, which making it moves; that directory's kind, permissions
-// and identity, and every other directory above the lock that was there
-// before, are compared like everything else.
-func (w *world) sameButLock(before, after map[string]string, what string) {
-	w.t.Helper()
-	b, a := without(before, w.lockPath()), without(after, w.lockPath())
-	// [裁] (测试员交回⑤): the lock file made in a directory that was there
-	// moves that directory's time too.
-	if _, was := before[w.lockPath()]; !was {
-		if _, made := after[w.lockPath()]; made {
-			if d := filepath.Dir(w.lockPath()); before[d] != "" && after[d] != "" {
-				b[d], a[d] = timeless(b[d]), timeless(a[d])
-			}
-		}
-	}
-	for d := filepath.Dir(w.lockPath()); d != w.home && len(d) > len(w.home); d = filepath.Dir(d) {
-		if _, was := before[d]; was {
-			continue
-		}
-		delete(a, d)
-		if parent := filepath.Dir(d); before[parent] != "" {
-			if _, made := after[d]; made {
-				b[parent], a[parent] = timeless(b[parent]), timeless(a[parent])
-			}
-		}
-	}
-	w.sameAs(b, a, what)
-}
-
-// timeless drops a directory entry's time from its snapshot value, keeping
-// kind, permissions and identity.
-func timeless(v string) string {
-	f := strings.Fields(v)
-	if len(f) > 3 {
-		f = f[:3]
-	}
-	return strings.Join(f, " ")
-}
-
-// diff lists what differs between two snapshots, one line each.
 func diff(before, after map[string]string) []string {
 	var out []string
-	for k, v := range before {
-		switch a, ok := after[k]; {
-		case !ok:
-			out = append(out, "removed "+k)
-		case a != v:
-			out = append(out, "changed "+k+": "+v+" => "+a)
+	for p, v := range before {
+		if a, there := after[p]; !there {
+			out = append(out, "removed "+p)
+		} else if a != v {
+			out = append(out, "changed "+p+": "+v+" => "+a)
 		}
 	}
-	for k := range after {
-		if _, ok := before[k]; !ok {
-			out = append(out, "added "+k)
+	for p := range after {
+		if _, was := before[p]; !was {
+			out = append(out, "added "+p)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
-func (w *world) sameAs(before, after map[string]string, what string) {
+func (w *world) same(before, after map[string]string, what string) {
 	w.t.Helper()
 	if d := diff(before, after); len(d) > 0 {
 		w.t.Errorf("%s:\n  %s", what, strings.Join(d, "\n  "))
-	}
-}
-
-// caseInsensitive reports whether dir's file system folds case: a file
-// made there is found under its upper-case name.
-func caseInsensitive(t *testing.T, dir string) bool {
-	t.Helper()
-	p := filepath.Join(dir, "case-probe")
-	if err := os.WriteFile(p, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(p)
-	_, err := os.Lstat(filepath.Join(dir, "CASE-PROBE"))
-	return err == nil
-}
-
-// ---------- gates ----------
-
-// fifoGate is a release file replaced by a named pipe: the program that
-// opens it for reading blocks there until the test lets it through — the
-// controlled gate of 测试标准 4.2, not a sleep.
-type fifoGate struct {
-	path    string
-	content []byte
-	w       *os.File
-}
-
-func newFifoGate(t *testing.T, path string) *fifoGate {
-	t.Helper()
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(path, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	g := &fifoGate{path: path, content: content}
-	t.Cleanup(func() {
-		g.close()
-		_ = os.Remove(path)
-	})
-	return g
-}
-
-// waitReader returns once p has opened the pipe for reading; it fails the
-// test when p ends first or limit passes. The write end it opened is kept,
-// so the reader sees no end of file until the test decides.
-func (g *fifoGate) waitReader(t *testing.T, p *proc, limit time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(limit)
-	for {
-		// O_CLOEXEC: a raw open is inherited by every process started after
-		// it, which would keep the pipe's write end open past release and the
-		// reader from ever seeing its end.
-		fd, err := syscall.Open(g.path, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-		if err == nil {
-			if err := syscall.SetNonblock(fd, false); err != nil {
-				t.Fatal(err)
-			}
-			g.w = os.NewFile(uintptr(fd), g.path)
-			return
-		}
-		if !errors.Is(err, syscall.ENXIO) {
-			t.Fatalf("opening the gate %s for writing: %v", g.path, err)
-		}
-		if p.exited() {
-			r := p.wait(t, time.Second)
-			t.Fatalf("%q ended (exit %d) without opening %s for reading\nstdout: %s\nstderr: %s", p.args, r.code, g.path, r.stdout, r.stderr)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%q did not open %s for reading within %s", p.args, g.path, limit)
-		}
-		time.Sleep(10 * time.Millisecond) // polling for an event, not waiting for time
-	}
-}
-
-// release lets the waiting reader through with the whole content, then
-// puts a regular file with that content where the pipe was: the reader
-// that opened the pipe reads the content once and its end, and every later
-// open finds an ordinary file. The gate decides when, never what is read.
-func (g *fifoGate) release(t *testing.T) {
-	t.Helper()
-	tmp := g.path + ".gate-released"
-	if err := os.WriteFile(tmp, g.content, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(tmp, g.path); err != nil {
-		t.Fatalf("replacing the gate %s by a regular file: %v", g.path, err)
-	}
-	if _, err := g.w.Write(g.content); err != nil {
-		t.Fatalf("writing into the gate: %v", err)
-	}
-	_ = g.w.Close()
-	g.w = nil
-}
-
-func (g *fifoGate) close() {
-	if g.w != nil {
-		_ = g.w.Close()
 	}
 }

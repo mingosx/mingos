@@ -11,12 +11,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mingosx/mingos/install/internal/command"
-	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/shared/basedir"
+	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -57,10 +56,13 @@ func (h home) write(t *testing.T, path, content string) {
 type failure struct {
 	Type    string `json:"type"`
 	Code    string `json:"code"`
+	Message string `json:"message"`
 	Hint    string `json:"hint"`
 	Details struct {
-		Path string `json:"path"`
+		Path   string `json:"path"`
+		Source string `json:"source"`
 	} `json:"details"`
+	exit int
 }
 
 // fails runs one command that must fail, started as a program outside the
@@ -68,11 +70,7 @@ type failure struct {
 func (h home) fails(t *testing.T, args ...string) failure {
 	t.Helper()
 	var out, errs bytes.Buffer
-	code := command.Run(command.Input{
-		Args: args, Base: h.env, Cwd: h.env.Home, Self: filepath.Join(t.TempDir(), "mingos-install"),
-		Module: "github.com/mingosx/mingos", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Clock: install.Clock{Now: time.Now, Sleep: time.Sleep}, Stdout: &out, Stderr: &errs,
-	})
+	code := command.Run(cli.Output{Stdout: &out, Stderr: &errs}, command.Input{Args: args, Base: h.env, Cwd: h.env.Home})
 	var f failure
 	if err := json.Unmarshal(out.Bytes(), &f); err != nil {
 		t.Fatalf("%q: %v\n%s%s", args, err, out.Bytes(), errs.Bytes())
@@ -80,7 +78,51 @@ func (h home) fails(t *testing.T, args ...string) failure {
 	if code == 0 || f.Type != "error" {
 		t.Fatalf("%q exited %d; want a failure\n%s", args, code, out.Bytes())
 	}
+	f.exit = code
 	return f
+}
+
+// Intent 2026-12-26 干净的开局 怎么做「`--=x` 两边都答不认识的选项」「用法错只留一句加 `--help`」; 开发标准
+// 「3.6」. Oracle: exit 2, the code usage, --help in its hint.
+func TestAWrongCommandLineIsAUsageError(t *testing.T) {
+	for _, args := range []string{
+		"", "frob", "--frob", "install --frob", "--=x", "install --=x", "uninstall --from d", "install --from",
+		"install --from d --from d", "--version=1", "install -- --from d", "uninstall -- --help",
+	} {
+		t.Run(args, func(t *testing.T) {
+			f := newHome(t).fails(t, strings.Fields(args)...)
+			if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, "--help") {
+				t.Errorf("exit %d, %+v; want 2 and a usage error", f.exit, f)
+			}
+			if strings.HasSuffix(args, "--=x") && !strings.HasPrefix(f.Message, "unknown option") {
+				t.Errorf("%q; want unknown option", f.Message)
+			}
+		})
+	}
+}
+
+// 开发标准「3.5」「3.6」. Oracle: --help and --version, where the command takes them,
+// are answered with 0 before anything is looked at, a home not even named;
+// where --from takes its value they are that value, and = and a last -- change
+// nothing: a directory that is not there.
+func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
+	for args, holds := range map[string]string{
+		"--help": "exit_codes", "-h": "exit_codes", "install --help": "exit_codes", "uninstall -h": "exit_codes",
+		"install --from d --help": "exit_codes", "--bogus --help": "exit_codes", "--version": "commit", "install --version": "commit",
+	} {
+		var out bytes.Buffer
+		code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: strings.Fields(args)})
+		var answer map[string]any
+		if err := json.Unmarshal(out.Bytes(), &answer); err != nil || code != 0 || answer[holds] == nil {
+			t.Errorf("%s: exit %d, %.200s; want 0 and %s", args, code, out.Bytes(), holds)
+		}
+	}
+	for args, value := range map[string]string{"install --from --help": "--help", "install --from=gone": "gone", "install --from gone --": "gone"} {
+		f := newHome(t).fails(t, strings.Fields(args)...)
+		if f.Code != "no_source" || f.exit != 3 || filepath.Base(f.Details.Source) != value {
+			t.Errorf("%s: exit %d, %s, source %q; want 3, no_source and %s", args, f.exit, f.Code, f.Details.Source, value)
+		}
+	}
 }
 
 // Intent 2026-12-26 测什么「没有记录、根还在 → 报失败，说出程序在哪」, 他要什么「程序还在盘上，卸载就不许报「早就卸了」」.
@@ -90,8 +132,8 @@ func (h home) fails(t *testing.T, args ...string) failure {
 // not (怎么做「卸载删锁文件挂在拿到锁之后的每一条返回路上」).
 func TestAnUninstallThatFindsAProgramAndNoRecordFailsAndSaysWhereItIs(t *testing.T) {
 	for name, at := range map[string]func(layout.Places) string{
-		"the root":      func(p layout.Places) string { return p.Root },
-		"the installer": func(p layout.Places) string { return p.Installer },
+		"the root":      func(p layout.Places) string { return p.Root.Path },
+		"the installer": func(p layout.Places) string { return p.Installer.Path },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)

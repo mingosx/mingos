@@ -27,7 +27,6 @@ import (
 	"testing"
 
 	"github.com/mingosx/mingos/shared/testseal"
-	wordlist "github.com/mingosx/mingos/shared/words"
 )
 
 func TestMain(m *testing.M) { testseal.Main(m) }
@@ -69,7 +68,7 @@ type mark struct {
 // path itself, both public and judged alike: the words of the list, letter
 // case ignored (a " !docs" word is allowed below the top-level docs/), and a
 // path into a home directory, allowed in a Go test.
-func marks(path string, text []byte, words []wordlist.Word) (found []mark) {
+func marks(path string, text []byte, words []word) (found []mark) {
 	add := func(before []byte, what string) {
 		found = append(found, mark{1 + bytes.Count(before, []byte("\n")), what})
 	}
@@ -91,7 +90,7 @@ func marks(path string, text []byte, words []wordlist.Word) (found []mark) {
 // private lists what the tracked files paths hold that must not be public.
 // A report says where, never what: no word, and never the path of a file
 // whose path holds something, whatever else is wrong with that file.
-func private(paths []string, read func(path string) ([]byte, error), words []wordlist.Word) (found []string) {
+func private(paths []string, read func(path string) ([]byte, error), words []word) (found []string) {
 	for n, path := range paths {
 		name := path
 		inPath := marks(path, []byte(path), words)
@@ -140,7 +139,7 @@ func tracked(t *testing.T, root string) (paths []string, read func(path string) 
 // MINGOS_FORBIDDEN_WORDS_FILE, outside this public repository; without it
 // the home directories are judged all the same.
 func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
-	made := []wordlist.Word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}, {Text: "造词", Line: 3}}
+	made := []word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}, {Text: "造词", Line: 3}}
 	const (
 		zorblax  = "the word on line 1 of the list"
 		quuxfrob = "the word on line 2 of the list"
@@ -234,11 +233,11 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 		t.Errorf("the scratch repository gives\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 
-	var words []wordlist.Word
+	var words []word
 	list := os.Getenv(testseal.WordsVar)
 	if list != "" {
 		var err error
-		if words, err = wordlist.Load(list); err != nil {
+		if words, err = loadWords(list); err != nil {
 			t.Fatalf("the word list %s names cannot be used: %v", testseal.WordsVar, err)
 		}
 	}
@@ -396,6 +395,21 @@ func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T)
 		}
 		for _, p := range installLineProblems(string(data)) {
 			t.Errorf("%s %s", f, p)
+		}
+	}
+}
+
+// Intent 2026-12-19 测什么「AI 一律用完整路径调 mingos」. Oracle: the root's two places, as
+// install/internal/layout's tests write them out, spelled the way each
+// system's shell reads them.
+func TestTheSkillGivesTheRootsPlaces(t *testing.T) {
+	skill, err := os.ReadFile("plugins/luban/skills/mingos/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, place := range []string{`"$HOME/.local/bin/mingos" --version`, `& "$env:LOCALAPPDATA\Programs\mingos\mingos.exe" --version`} {
+		if !strings.Contains(string(skill), place) {
+			t.Errorf("the skill does not run %s", place)
 		}
 	}
 }

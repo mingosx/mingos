@@ -2,8 +2,10 @@
 
 package layout
 
-// Current is the spelling of this system.
-func Current() Spelling { return Windows() }
+const (
+	rootFile      = `mingos\mingos.exe` // below basedir.Programs
+	installerFile = "mingos-install.exe"
+)
 
 // Leftovers are the fixed names an interrupted run of the installer may
 // leave beside target on this system; a later run clears exactly these.

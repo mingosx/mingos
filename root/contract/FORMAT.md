@@ -5,11 +5,8 @@ words it answers to by putting one manifest into the components directory;
 the root reads every manifest on each call and forwards a word to the
 program that claims it. The Go package beside this file
 (`github.com/mingosx/mingos/root/contract`) reads and judges manifests
-(`Decode`, `ValidName`), says where the directory is (`ComponentsDir`),
-reads what the root hands a component (`Take`) and what the root says
-about itself (`DecodeIdentity`, see the last section); `samples/` holds the
-owner's samples, each named after the outcome it must give (`ok*.json`
-decodes, `<problem>*.json` is refused with that problem).
+(`Decode`, `ValidName`), says where the directory is (`ComponentsDir`) and
+takes what the root adds out of a component's environment (`Take`).
 
 ## Where
 
@@ -40,6 +37,9 @@ letters and digits.
   the same path.
 - `words` (list, may be empty): each word with its one-line description.
 
+Field names are spelled exactly as here, letter case included: `Program` is
+not `program`.
+
 ## How the root judges a manifest
 
 In this order; a manifest set aside is listed by `mingos --help` with its
@@ -54,10 +54,9 @@ problem, every other manifest is used as usual.
    anything else does, so nothing below is looked at.
 3. `unparsable`: any key appears twice in one object — at the top, in a
    word, whichever key, whoever wrote the manifest (readers differ in
-   which copy they keep, so neither is trusted). A writer never repeats a
-   key. A manifest the root cannot scan to its end for repeats (cut short,
-   not valid JSON) is `unparsable` too. Whether a repeated version field
-   is `too_new` or `unparsable` is not fixed by this format.
+   which copy they keep, so neither is trusted), or the text is not UTF-8.
+   A writer never repeats a key. Whether a repeated version field is
+   `too_new` or `unparsable` is not fixed by this format.
 4. `unparsable`: a field listed above holds a value of the wrong type —
    `program` not a string, `words` not a list, a word not an object, a
    word's `name` or `description` not a string. (`null` counts as empty
@@ -85,9 +84,11 @@ the program; on Windows it starts it as a child, waits, and exits with its
 exit code). The environment is the caller's, plus two variables, each
 exactly once:
 
-- `MINGOS_CONTRACT_VERSION`: the version of this contract, now `1`. A
-  component that cannot work with it refuses; a component started by a
-  host directly sees no such variable.
+- `MINGOS_CONTRACT_VERSION`: the version of this contract, now `1`. With
+  one version there is nothing to judge: a component does not look at it,
+  and `Take` takes it out together with the depth. The change that raises
+  the contract to version 2 adds the judging, in the root and in the
+  components at once.
 - `MINGOS_DISPATCH_DEPTH`: how many times the root has forwarded on the
   way here, counting this time. The root refuses to forward when the count
   would reach 8 (`dispatch_depth_exceeded`). That ends the loops that pass
@@ -106,12 +107,12 @@ exactly once:
 3. An upgrade has two commit points, the program and the manifest: when
    words are added, replace the program first; when words are removed,
    replace the manifest first; both at once takes three steps.
-4. At start-up, read both variables and remove them from its own
-   environment before starting anything (`Take` does both), so that a
+4. At start-up, take both variables out of its own environment before
+   starting anything (`Take` does, and gives the depth), so that a
    session it starts that calls `mingos` again begins counting from 1.
    Left in place, the depth piles up across nested sessions until a
    legitimate call is refused.
-5. Once it has read and removed the two variables, it never calls through
+5. Once it has taken the two variables out, it never calls through
    the root a word that may lead back to itself — its own words, and
    another component's word whose work calls back into it (A calling B
    while B calls A). Every pass through it starts the count again from 1,
@@ -121,8 +122,7 @@ exactly once:
 
 `mingos --version` prints the root's identity, one JSON object on one line
 on stdout, and exits 0; every other output of the root carries the same
-four fields. A component that installs or checks the root reads it with
-`DecodeIdentity`.
+four fields.
 
 ```json
 {"program": "mingos", "version": "0.1.0",
@@ -140,5 +140,3 @@ four fields. A component that installs or checks the root reads it with
   nothing about it — whether the tree was clean is then not known.
 
 Fields may be added; a reader ignores those it does not know.
-`DecodeIdentity` refuses anything that is not one JSON object (empty, cut
-short, a list, `null`).
