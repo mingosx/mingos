@@ -126,8 +126,10 @@ func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 			t.Run(name+", then "+line, func(t *testing.T) {
 				t.Parallel()
 				for n, all := 0, 0; n <= all; n++ {
-					all = job.stopped(t, n, false, paste)
-					job.stopped(t, n, true, paste)
+					var wrote bool
+					if all, wrote = job.stopped(t, n, false, paste); wrote {
+						job.stopped(t, n, true, paste)
+					}
 				}
 			})
 		}
@@ -135,8 +137,9 @@ func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 }
 
 // stopped stops the job after n steps, what the last one wrote cut short
-// when cut, has paste rescue it, and returns how many steps the job has.
-func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Config)) (all int) {
+// when cut, and has paste rescue it. It returns how many steps the job has,
+// and whether the last one taken wrote a file.
+func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Config)) (all int, wrote bool) {
 	defer func() {
 		if t.Failed() {
 			t.Fatalf("stopped after step %d of %d, what it wrote cut short: %v", n, all, cut)
@@ -147,23 +150,25 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 	before := tree(t, dir)
 	steps := j.steps(t, c)
 	all = len(steps)
-	wrote := ""
-	for _, step := range steps[:n] {
-		was := tree(t, dir)
+	file := ""
+	for i, step := range steps[:n] {
+		var was map[string]entry
+		if i == n-1 { // the steps before it were the last ones of earlier stops
+			was = tree(t, dir)
+		}
 		if err := step(); err != nil {
 			t.Fatal(err)
 		}
-		wrote = oneChange(t, was, tree(t, dir))
+		if i == n-1 {
+			file = oneChange(t, was, tree(t, dir))
+		}
 	}
 	if cut {
-		if wrote == "" {
-			return all
-		}
-		info, err := os.Stat(wrote)
+		info, err := os.Stat(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Truncate(wrote, info.Size()/2); err != nil {
+		if err := os.Truncate(file, info.Size()/2); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -184,7 +189,7 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 		maps.DeleteFunc(after, func(p string, e entry) bool { return e.info.IsDir() && before[p].info == nil })
 	}
 	sameTree(t, before, after)
-	return all
+	return all, file != ""
 }
 
 // entry is one thing below a directory: what it is, and a file's content.

@@ -174,45 +174,52 @@ func TestARecordThatCannotBeUsedStopsEveryWord(t *testing.T) {
 
 // Intent 2026-12-26 干净的开局 他要什么「程序还在就不许报已卸载」「目录里别人的文件都不碰」. Oracle: a home
 // that is now at another path, moved there or copied, so that its record
-// names the programs of the old one. An uninstall says record_missing and
-// touches nothing; whoever then removes by hand what each error names, in
-// this home, gets through an uninstall, an install and an uninstall; and the
-// home it came from stays as the move left it.
+// names the programs of the old one. Whichever word comes first is refused,
+// the programs and the record left as they are; whoever then removes by hand
+// what each error names, in this home, gets through it, an install and an
+// uninstall; and the home it came from stays as the move left it.
 func TestARecordOfAHomeAtAnotherPathIsNoRecord(t *testing.T) {
 	for name, move := range map[string]func(from, to string) error{
 		"moved":  os.Rename,
 		"copied": func(from, to string) error { return os.CopyFS(to, os.DirFS(from)) },
 	} {
-		t.Run(name, func(t *testing.T) {
-			old, dir := t.TempDir(), t.TempDir()
-			from, to := filepath.Join(old, "home"), filepath.Join(dir, "home")
-			a := releaseOf("A")
-			put(t, homeIn(t, from), a)
-			if err := move(from, to); err != nil {
-				t.Fatal(err)
-			}
-			left := tree(t, old)
-			c := homeIn(t, to)
+		for first, code := range map[string]program.Code{"install": "target_not_ours", "uninstall": "record_missing"} {
+			t.Run(name+", then "+first, func(t *testing.T) {
+				old, dir := t.TempDir(), t.TempDir()
+				from, to := filepath.Join(old, "home"), filepath.Join(dir, "home")
+				a := releaseOf("A")
+				put(t, homeIn(t, from), a)
+				if err := move(from, to); err != nil {
+					t.Fatal(err)
+				}
+				left := tree(t, old)
+				c := homeIn(t, to)
+				record, err := os.ReadFile(c.Places.Receipt)
+				if err != nil {
+					t.Fatal(err)
+				}
 
-			r, err := Uninstall(c)
-			var e *program.Error
-			if !errors.As(err, &e) || e.Code != "record_missing" {
-				t.Errorf("got %s, %v; want record_missing", r.Outcome, err)
-			}
-			holds(t, c.Places.Root, a.Root.Data)
-			holds(t, c.Places.Installer, a.Installer.Data)
+				outcome, err := words[first](c, releaseOf("B"))
+				var e *program.Error
+				if !errors.As(err, &e) || e.Code != code {
+					t.Errorf("got %s, %v; want %s", outcome, err, code)
+				}
+				holds(t, c.Places.Root, a.Root.Data)
+				holds(t, c.Places.Installer, a.Installer.Data)
+				holds(t, c.Places.Receipt, record)
 
-			for _, word := range []string{"uninstall", "install", "uninstall"} {
-				byHand(t, to, func() error {
-					_, err := words[word](c, releaseOf("B"))
-					return err
-				})
-			}
-			if _, err := os.Lstat(c.Places.Root); err == nil {
-				t.Errorf("%s is still there", c.Places.Root)
-			}
-			sameTree(t, left, tree(t, old))
-		})
+				for _, word := range []string{first, "install", "uninstall"} {
+					byHand(t, to, func() error {
+						_, err := words[word](c, releaseOf("B"))
+						return err
+					})
+				}
+				if _, err := os.Lstat(c.Places.Root); err == nil {
+					t.Errorf("%s is still there", c.Places.Root)
+				}
+				sameTree(t, left, tree(t, old))
+			})
+		}
 	}
 }
 
