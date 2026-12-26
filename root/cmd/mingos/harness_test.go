@@ -22,7 +22,7 @@ package main
 //
 // Contract read from the root (machine output, stdout, one JSON object):
 //   - --version: {version, commit}
-//   - --help:    {version, commit, components_dir{path,source,…},
+//   - --help:    {version, commit, components_dir{path,…},
 //     words[{name,description,component}], broken[{file,problem}],
 //     conflicts[{word,components}], exit_codes[{code,name}],
 //     formats[{name,version}]}

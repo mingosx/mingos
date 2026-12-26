@@ -169,3 +169,40 @@ func TestARecordThatCannotBeUsedStopsEveryWord(t *testing.T) {
 		}
 	}
 }
+
+// Intent 2026-12-26 干净的开局 他要什么「程序还在就不许报已卸载」. Oracle: a home that is now at
+// another path, moved there or copied, so that its record names the programs
+// of the old one: record_missing, for no record says whose the ones here are;
+// they and the record stay, and so do the programs of a home copied from.
+func TestAnUninstallLeavesAHomeWhoseRecordIsOfAnotherPath(t *testing.T) {
+	for name, move := range map[string]func(from, to string) error{
+		"moved":  os.Rename,
+		"copied": func(from, to string) error { return os.CopyFS(to, os.DirFS(from)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			from, to := filepath.Join(t.TempDir(), "home"), filepath.Join(t.TempDir(), "home")
+			a, old := releaseOf("A"), homeIn(t, from)
+			put(t, old, a)
+			if err := move(from, to); err != nil {
+				t.Fatal(err)
+			}
+			c := homeIn(t, to)
+			r, err := Uninstall(c)
+			var e *program.Error
+			if !errors.As(err, &e) || e.Code != "record_missing" {
+				t.Errorf("got %s, %v; want record_missing", r.Outcome, err)
+			}
+			homes := []Config{c}
+			if name == "copied" {
+				homes = append(homes, old)
+			}
+			for _, h := range homes {
+				holds(t, h.Places.Root, a.Root.Data)
+				holds(t, h.Places.Installer, a.Installer.Data)
+				if _, err := os.Lstat(h.Places.Receipt); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
