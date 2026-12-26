@@ -2,48 +2,17 @@
 // main package, place, words — and says where the installer puts them and
 // its own files, below the base directories shared/basedir gives.
 //
-// The spelling of each family of systems is plain data (Unix, Windows), so
-// either can be checked on any system; a file per system picks the one in
-// use (Current).
+// What each family of systems spells its own way is in a file per system.
 package layout
 
 import (
+	"encoding/json"
 	"path/filepath"
 
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 )
-
-// Spelling is where the installer's files go on one family of systems:
-// each path is a list of path elements below a base directory.
-type Spelling struct {
-	Root      []string // below basedir.Programs: the root program
-	Installer []string // below basedir.Data: the installer program
-	Receipt   []string // below basedir.Data: the install record
-	Lock      []string // below basedir.Cache: the side lock file
-}
-
-// Unix is the spelling on macOS and Linux.
-func Unix() Spelling {
-	return Spelling{
-		Root:      []string{"mingos"},
-		Installer: []string{"mingos", "programs", "mingos-install"},
-		Receipt:   []string{"mingos", "install", "receipt.json"},
-		Lock:      []string{"mingos", "install.lock"},
-	}
-}
-
-// Windows is the spelling on Windows. It is plain data, so it can be
-// checked on any system.
-func Windows() Spelling {
-	return Spelling{
-		Root:      []string{"mingos", "mingos.exe"},
-		Installer: []string{"mingos", "programs", "mingos-install.exe"},
-		Receipt:   []string{"mingos", "install", "receipt.json"},
-		Lock:      []string{"mingos", "install.lock"},
-	}
-}
 
 // TempName is the one temporary file the installer writes next to target
 // before it renames it into place: same directory, a fixed name, never
@@ -74,12 +43,23 @@ var (
 )
 
 // Places are the absolute paths of everything the installer reads and
-// writes on this system, built on the base directories.
+// writes on this system, built on the base directories. The two programs
+// have a name each for what concerns that one; whatever concerns them all,
+// and so what is printed of them, goes by Programs.
 type Places struct {
-	Root      Program `json:"root"`      // on PATH
-	Installer Program `json:"installer"` // off PATH
-	Receipt   string  `json:"receipt"`   // the install record
-	Lock      string  `json:"lock"`      // the side lock file
+	Root      Program // on PATH
+	Installer Program // off PATH
+	Receipt   string  // the install record
+	Lock      string  // the side lock file
+}
+
+// MarshalJSON is how --help and an install's result print the places.
+func (p Places) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Programs []Program `json:"programs"`
+		Receipt  string    `json:"receipt"`
+		Lock     string    `json:"lock"`
+	}{p.Programs(), p.Receipt, p.Lock})
 }
 
 // Program is one of the programs mingos is made of.
@@ -95,10 +75,8 @@ type Program struct {
 // root last, so that it leads to no program not there yet.
 func (p Places) Programs() []Program { return []Program{p.Installer, p.Root} }
 
-// Resolve builds the places on the base directories of env, spelled the
-// way this system spells them.
+// Resolve builds the places on the base directories of env.
 func Resolve(env basedir.Env) (Places, error) {
-	sp := Current()
 	programs, err := basedir.Programs(env)
 	if err != nil {
 		return Places{}, err
@@ -115,14 +93,12 @@ func Resolve(env basedir.Env) (Places, error) {
 	if err != nil {
 		return Places{}, err
 	}
-	below := func(base string, elems []string) string {
-		return filepath.Join(append([]string{base}, elems...)...)
-	}
 	return Places{
-		Root: Program{Name: RootName, Package: "github.com/mingosx/mingos/root/cmd/mingos", Path: below(programs, sp.Root)},
-		Installer: Program{Name: program.Name, Package: "github.com/mingosx/mingos/install/cmd/mingos-install", Path: below(data, sp.Installer),
+		Root: Program{Name: RootName, Package: "github.com/mingosx/mingos/root/cmd/mingos", Path: filepath.Join(programs, rootFile)},
+		Installer: Program{Name: program.Name, Package: "github.com/mingosx/mingos/install/cmd/mingos-install",
+			Path:  filepath.Join(data, "mingos", "programs", installerFile),
 			Words: []contract.Word{Install, Uninstall}, Manifest: filepath.Join(components, "install.json")},
-		Receipt: below(data, sp.Receipt),
-		Lock:    below(cache, sp.Lock),
+		Receipt: filepath.Join(data, "mingos", "install", "receipt.json"),
+		Lock:    filepath.Join(cache, "mingos", "install.lock"),
 	}, nil
 }

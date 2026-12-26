@@ -1,10 +1,10 @@
-// Package cli holds what every mingos program needs at its command
-// boundary: the exit-code tiers shared by all commands, the error object,
-// JSON Lines output that knows what a broken pipe means for the command, and
-// a top level that turns a crash into the program's registered code.
+// Package cli is the shell every mingos program runs in: what the program
+// says about itself, its exit codes and error codes, the one JSON object it
+// writes, its options by name, and a top level that turns a crash into an
+// error like any other.
 //
-// Each program keeps its own code table and version; this package only
-// fixes the parts that are the same for every command.
+// The words, the error codes, the help and the parsing of a command line are
+// each program's own.
 package cli
 
 import (
@@ -14,7 +14,8 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
-	"sync"
+	"strconv"
+	"strings"
 )
 
 // Version is the version every mingos program carries.
@@ -29,130 +30,195 @@ type Identity struct {
 	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
 }
 
-// NewIdentity is the identity of program, built as info says.
-func NewIdentity(program string, info *debug.BuildInfo) Identity { return Identity{} }
+// NewIdentity is the identity of program, built as build says: go build
+// -buildvcs=true records the commit and whether the tree was modified. A
+// build without it records neither, and the identity then says it does not
+// know, not that the tree was clean.
+func NewIdentity(program string, build *debug.BuildInfo) Identity {
+	id := Identity{Program: program, Version: Version}
+	if build == nil {
+		return id
+	}
+	for _, s := range build.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			id.Commit = s.Value
+		case "vcs.modified":
+			modified := s.Value == "true"
+			id.Modified = &modified
+		}
+	}
+	return id
+}
 
-// Exit codes every command shares. A program's own failure codes live in
-// its code table and must fall in FirstFailure..LastFailure.
+// The exit codes of every program.
 const (
-	ExitOK        = 0 // every unit processed, every conclusion good
-	ExitAttention = 1 // some unit's conclusion needs the caller, or only part was processed
-	ExitUsage     = 2 // the call itself is wrong; judged from the command definition alone
-
-	FirstFailure = 3
-	LastFailure  = 125
+	ExitOK        = 0
+	ExitAttention = 1
+	ExitUsage     = 2 // judged from the command definition alone
+	ExitFailed    = 3
+	ExitInternal  = 4
 )
 
-// Code is one row of a program's exit-code table.
-type Code struct {
+// Exit is what a program's self-description says about one exit code.
+type Exit struct {
 	Code    int    `json:"code"`
 	Name    string `json:"name"`
 	Meaning string `json:"meaning"`
 }
 
-// Table is a program's exit-code table, as its self-description shows it.
-type Table []Code
-
-// Check panics unless the table has 0, 1 and 2 and every other code is a
-// failure code in 3–125, each listed once. Programs call it at start-up so a
-// bad table is a bug that shows at once.
-func (t Table) Check() {
-	seen := map[int]bool{}
-	for _, c := range t {
-		if seen[c.Code] {
-			panic(fmt.Sprintf("cli: exit code %d listed twice", c.Code))
-		}
-		seen[c.Code] = true
-		if c.Code > ExitUsage && (c.Code < FirstFailure || c.Code > LastFailure) {
-			panic(fmt.Sprintf("cli: exit code %d is outside %d–%d", c.Code, FirstFailure, LastFailure))
-		}
-	}
-	for _, c := range []int{ExitOK, ExitAttention, ExitUsage} {
-		if !seen[c] {
-			panic(fmt.Sprintf("cli: exit code table lacks %d", c))
-		}
-	}
+// Exits are the exit codes, as every self-description lists them.
+var Exits = []Exit{
+	{ExitOK, "ok", "done, or it already was; help or version printed"},
+	{ExitAttention, "attention", "done, and the result needs the caller, or only part was done"},
+	{ExitUsage, "usage", "the command line is wrong"},
+	{ExitFailed, "failed", "not done (the error object's code says why), or the result could not be written to stdout (stderr says why)"},
+	{ExitInternal, "internal", "a bug in the program"},
 }
 
-// Error is the error object: a stable ASCII code, one line of explanation,
-// and the command that fixes it when there is one. Details carries the
-// per-object list when several objects failed.
+// Code is one error code: when it is reported and the caller's next step.
+type Code struct {
+	Code    string `json:"code"`
+	Meaning string `json:"meaning"`
+	Hint    string `json:"hint"`
+}
+
+// Codes are a program's error codes, as its self-description lists them.
+type Codes []Code
+
+// Add lists a code and returns it: one that can be reported is listed.
+func (cs *Codes) Add(code, meaning, hint string) Code {
+	c := Code{code, meaning, hint}
+	*cs = append(*cs, c)
+	return c
+}
+
+// Internal is the code of a crash, every program's.
+var Internal = Code{"internal", "a bug in the program (exit 4)",
+	"report it at https://github.com/mingosx/mingos/issues with the message"}
+
+// Error is the error object: a code, one line of explanation and the next
+// step. Details carries what the code's meaning says it does.
 type Error struct {
 	Type    string `json:"type"` // always "error"
 	Code    string `json:"code"`
 	Message string `json:"message"`
-	Hint    string `json:"hint,omitempty"`
+	Hint    string `json:"hint"`
 	Details any    `json:"details,omitempty"`
-}
-
-// NewError builds an error object.
-func NewError(code, message, hint string, details any) *Error {
-	return &Error{Type: "error", Code: code, Message: message, Hint: hint, Details: details}
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
-// ErrBrokenPipe is returned by Lines once the reader has gone away.
-var ErrBrokenPipe = errors.New("cli: the reader closed the output")
-
-// Lines writes one JSON object per line.
-//
-// What a broken pipe means depends on the command: a read-only command has
-// nothing left to do once nobody reads, so it exits 0 on the spot; a
-// writing command must stop at a safe point and exit by its real result, so
-// Lines only stops writing and returns ErrBrokenPipe for the caller to act
-// on. Any other write error is the output failing; once a write failed,
-// every later Emit returns the same error, so the terminal line reports
-// whether everything before it got out.
-type Lines struct {
-	mu       sync.Mutex
-	w        io.Writer
-	readOnly bool
-	err      error // the first write failure; ErrBrokenPipe once the reader went away
+// Fail is an error of code c.
+func (c Code) Fail(details any, format string, args ...any) *Error {
+	return &Error{Type: "error", Code: c.Code, Message: fmt.Sprintf(format, args...), Hint: c.Hint, Details: details}
 }
 
-// NewLines returns a JSON Lines writer for a command of the given nature.
-func NewLines(w io.Writer, readOnly bool) *Lines { return &Lines{w: w, readOnly: readOnly} }
+// Output is where a program writes the one JSON object of a call.
+type Output struct {
+	Identity Identity
+	Stdout   io.Writer
+	Stderr   io.Writer // only for what stdout did not take
+}
 
-// Emit writes v as one line.
-func (l *Lines) Emit(v any) error {
+// Done writes result, which carries the identity, and returns the exit code.
+func (o Output) Done(result any) int { return o.write(ExitOK, result) }
+
+// Fail writes err, an *Error, with the identity, and returns exit.
+func (o Output) Fail(exit int, err error) int {
+	var e *Error
+	if !errors.As(err, &e) {
+		panic(fmt.Sprintf("an error without a code: %v", err))
+	}
+	return o.write(exit, struct {
+		*Error
+		Identity
+	}{e, o.Identity})
+}
+
+// write writes v on one line and returns exit. A reader gone away changes
+// nothing: the call ended as it did. Any other failed write is a failure —
+// what happened never reached the caller — told on stderr, the one channel
+// left. This is not encoding/json/v2, which refuses text that is not UTF-8:
+// an error repeats what the caller typed, whatever it is.
+func (o Output) write(exit int, v any) int {
 	data, err := json.Marshal(v)
 	if err != nil {
 		panic(fmt.Sprintf("cli: unencodable output %T: %v", v, err))
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.err != nil {
-		return l.err
+	if _, err := o.Stdout.Write(append(data, '\n')); err != nil && !isBrokenPipe(err) {
+		fmt.Fprintf(o.Stderr, "%s: writing the result to stdout failed: %v\n", o.Identity.Program, err)
+		return ExitFailed
 	}
-	if _, err := l.w.Write(append(data, '\n')); err != nil {
-		if !isBrokenPipe(err) {
-			l.err = err
-			return err
+	return exit
+}
+
+// Main runs a program and exits with the code run returns; run is given what
+// go build recorded about the program. A panic is written as an error
+// without a stack. It also keeps the runtime from killing the process on a
+// broken pipe, so that a write reports it.
+func Main(program string, run func(build *debug.BuildInfo) int) {
+	catchBrokenPipeSignal()
+	build, _ := debug.ReadBuildInfo()
+	os.Exit(guarded(Output{NewIdentity(program, build), os.Stdout, os.Stderr}, func() int { return run(build) }))
+}
+
+func guarded(o Output, run func() int) (exit int) {
+	defer func() {
+		if v := recover(); v != nil {
+			exit = o.Fail(ExitInternal, Internal.Fail(nil, "%s crashed: %v", o.Identity.Program, v))
 		}
-		l.err = ErrBrokenPipe
-		if l.readOnly {
-			os.Exit(ExitOK)
+	}()
+	return run()
+}
+
+// Option is one option of a program's command line.
+type Option struct {
+	Name        string   `json:"name"`
+	Short       string   `json:"short,omitempty"`
+	Value       string   `json:"value,omitempty"` // the value's name; "" for a switch, which takes no value
+	Words       []string `json:"words,omitempty"` // the words it follows; none: it belongs to no word
+	Description string   `json:"description"`
+}
+
+// The options every program has.
+const (
+	OptHelp    = "--help" // and -h
+	OptVersion = "--version"
+	OptEnd     = "--" // what follows is no option
+)
+
+// Options are the options of a program.
+type Options []Option
+
+// Find is the option spelled name, nil when there is none. OptEnd is not
+// found: it stands alone, and in --=x it is no option's name.
+func (opts Options) Find(name string) *Option {
+	for i := range opts {
+		if o := &opts[i]; name != OptEnd && (o.Name == name || o.Short != "" && o.Short == name) {
+			return o
 		}
-		return ErrBrokenPipe
 	}
 	return nil
 }
 
-// Main runs the program body and exits with its code. A panic in it reaches
-// onCrash, which reports it without a stack and returns the exit code
-// registered for a crash. It also keeps the runtime from killing the
-// process on a broken pipe, so writes report it and the command decides.
-func Main(onCrash func(v any) int, body func() int) {
-	catchBrokenPipeSignal()
-	os.Exit(guarded(onCrash, body))
+// Names lists every spelling of every option.
+func (opts Options) Names() []string {
+	var names []string
+	for _, o := range opts {
+		if o.Short != "" {
+			names = append(names, o.Short)
+		}
+		names = append(names, o.Name)
+	}
+	return names
 }
 
-func guarded(onCrash func(v any) int, body func() int) (code int) {
-	defer func() {
-		if v := recover(); v != nil {
-			code = onCrash(v)
-		}
-	}()
-	return body()
+// LooksLikeOption: starts with "-", but not a lone "-" and not a number.
+func LooksLikeOption(a string) bool {
+	if !strings.HasPrefix(a, "-") || a == "-" {
+		return false
+	}
+	_, err := strconv.ParseFloat(a, 64)
+	return err != nil
 }

@@ -16,7 +16,7 @@ func lookPath(pathList, root string) (onPath bool, shadowedBy string) {
 		if !filepath.IsAbs(entry) {
 			continue
 		}
-		if sameDir(entry, dir) {
+		if sameFile(entry, dir) {
 			return true, shadowedBy
 		}
 		if p := filepath.Join(entry, name); shadowedBy == "" && isProgram(p) && !sameFile(p, root) {
@@ -24,18 +24,6 @@ func lookPath(pathList, root string) (onPath bool, shadowedBy string) {
 		}
 	}
 	return false, shadowedBy
-}
-
-// sameDir compares two directories by identity when both are there, by
-// their cleaned spelling when one is not (a dry run before the directory is
-// made).
-func sameDir(a, b string) bool {
-	ia, errA := os.Stat(a)
-	ib, errB := os.Stat(b)
-	if errA == nil && errB == nil {
-		return os.SameFile(ia, ib)
-	}
-	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 func sameFile(a, b string) bool {

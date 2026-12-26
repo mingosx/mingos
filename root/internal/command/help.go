@@ -3,6 +3,7 @@ package command
 import (
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/root/internal/registry"
+	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
@@ -13,13 +14,13 @@ import (
 // right now. It reads the manifests through the same registry forwarding
 // uses and starts no component.
 type HelpDoc struct {
-	contract.Identity
+	cli.Identity
 	Usage           string                 `json:"usage"`
 	Description     string                 `json:"description"`
-	Options         []Option               `json:"options"`
+	Options         cli.Options            `json:"options"`
 	IdentityFields  []FieldDoc             `json:"identity_fields"`
-	ExitCodes       cli.Table              `json:"exit_codes"`
-	ErrorCodes      []CodeInfo             `json:"error_codes"`
+	ExitCodes       []cli.Exit             `json:"exit_codes"`
+	ErrorCodes      []cli.Code             `json:"error_codes"`
 	Formats         []formatOut            `json:"formats"`
 	Problems        []contract.ProblemInfo `json:"manifest_problems"`
 	ContractVersion string                 `json:"contract_version"`
@@ -74,15 +75,15 @@ func brokenOut(bs []registry.Broken) []brokenDoc {
 	return out
 }
 
-func help(in Input) HelpDoc {
+func help(id cli.Identity, base basedir.Env) HelpDoc {
 	h := HelpDoc{
-		Identity:        in.Identity,
+		Identity:        id,
 		Usage:           Name + " [--help | --version] | " + Name + " [--] <word> [arguments...]",
 		Description:     "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; it keeps no state and reaches no network",
 		Options:         Options,
 		IdentityFields:  IdentityFields,
-		ExitCodes:       Codes,
-		ErrorCodes:      CodeTable,
+		ExitCodes:       cli.Exits,
+		ErrorCodes:      append(Codes, cli.Internal),
 		Formats:         []formatOut{{Name: "manifest", Version: contract.FormatVersion}},
 		Problems:        contract.Problems,
 		ContractVersion: contract.Version,
@@ -90,7 +91,7 @@ func help(in Input) HelpDoc {
 		Broken:          []brokenDoc{},
 		Conflicts:       []conflictDoc{},
 	}
-	dir, err := contract.ComponentsDir(in.Base)
+	dir, err := contract.ComponentsDir(base)
 	if err != nil {
 		h.ComponentsDir = dirOut(dir, err)
 		return h

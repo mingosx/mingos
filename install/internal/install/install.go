@@ -43,7 +43,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"io/fs"
 	"os"
@@ -81,20 +81,10 @@ const (
 	AlreadyUninstalled Outcome = "already_uninstalled"
 )
 
-// Source is the release directory an install takes and where its path
-// came from.
-type Source struct {
-	Path string `json:"path"`
-	From string `json:"from"` // "option": --from
-}
-
-// Result is what an install did, or with DryRun would do.
+// Result is what an install did.
 type Result struct {
 	Outcome         Outcome       `json:"outcome"`
-	DryRun          bool          `json:"dry_run"`
-	Source          Source        `json:"source"`
 	InstalledCommit string        `json:"installed_commit"` // the commit of the release now in place
-	Writes          []string      `json:"writes"`           // every path written: files replaced, files and directories made, the lock when made
 	OnPath          bool          `json:"on_path"`          // a PATH entry is the root's directory
 	PathHint        string        `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
 	ShadowedBy      string        `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
@@ -102,35 +92,16 @@ type Result struct {
 }
 
 // Install puts rel, a release already judged and tried, in place.
-// With dryRun it takes no lock and writes nothing: the result is a
-// snapshot of what a run now would do, the run's own result being what
-// counts.
 func Install(c Config, rel release.Release) (Result, error) {
-	const dryRun = false
-	lockWrites, err := absentDirs(filepath.Dir(c.Places.Lock))
-	if err != nil {
-		return Result{}, err
-	}
-	if !exists(c.Places.Lock) {
-		lockWrites = append(lockWrites, c.Places.Lock)
-	}
-	var r Result
-	work := func(*lock.Lock) error {
+	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit, Places: c.Places}
+	err := locked(c, func(*lock.Lock) error {
 		s, err := look(c, rel)
-		if err != nil {
+		if err != nil || s.done() {
 			return err
 		}
-		r = s.result(c, dryRun, lockWrites)
-		if dryRun || r.Outcome == AlreadyInstalled {
-			return nil
-		}
+		r.Outcome = Installed
 		return run(s.steps(c))
-	}
-	if dryRun {
-		err = work(nil)
-	} else {
-		err = locked(c, work)
-	}
+	})
 	if err != nil {
 		return Result{}, err
 	}
@@ -146,7 +117,7 @@ func locked(c Config, work func(*lock.Lock) error) error {
 	l, err := lock.Acquire(c.Places.Lock, LockWait)
 	switch {
 	case errors.Is(err, lock.ErrBusy):
-		return program.Fail(program.CodeBusy, map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
+		return program.CodeBusy.Fail(map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
 			"another install or uninstall held %s for %s", c.Places.Lock, LockWait)
 	case err != nil:
 		return program.IOFailed("locking", c.Places.Lock, err)
@@ -203,7 +174,7 @@ func look(c Config, rel release.Release) (*survey, error) {
 			return nil, err
 		}
 		if t.now.kind != kindAbsent && !(t.now.kind == kindFile && owned[t.file.Path][t.now.sum]) {
-			return nil, program.Fail(program.CodeTargetNotOurs, map[string]string{"path": t.file.Path, "kind": string(t.now.kind)},
+			return nil, program.CodeTargetNotOurs.Fail(map[string]string{"path": t.file.Path, "kind": string(t.now.kind)},
 				"%s holds a %s the installer did not put there", t.file.Path, t.now.kind)
 		}
 	}
@@ -236,7 +207,7 @@ func manifest(p layout.Program) []byte {
 		Program: p.Path, Words: p.Words,
 	})
 	if err != nil {
-		panic("install: " + err.Error()) // a manifest holds nothing json cannot encode
+		panic("install: " + err.Error()) // only a path that is not UTF-8 comes here
 	}
 	return append(data, '\n')
 }
@@ -251,36 +222,16 @@ func (c Config) record() (r receipt.Receipt, found bool, err error) {
 	var tooNew *receipt.TooNewError
 	switch {
 	case errors.As(err, &tooNew):
-		return receipt.Receipt{}, false, program.Fail(program.CodeRecordTooNew,
+		return receipt.Receipt{}, false, program.CodeRecordTooNew.Fail(
 			map[string]any{"path": path, "min_reader_version": tooNew.Reader, "min_writer_version": tooNew.Writer, "known": receipt.FormatVersion},
 			"the install record %s: %v", path, err)
 	case err != nil:
-		return receipt.Receipt{}, false, program.Fail(program.CodeRecordUnreadable, map[string]string{"path": path, "error": err.Error()},
+		return receipt.Receipt{}, false, program.CodeRecordUnreadable.Fail(map[string]string{"path": path, "error": err.Error()},
 			"the install record %s cannot be used: %v", path, err)
 	case r.Owned()[c.Places.Installer.Path] == nil:
 		return receipt.Receipt{}, false, nil
 	}
 	return r, true, nil
-}
-
-// result is what the run reports, decided before it writes; where PATH
-// finds the root is added once the files are in place.
-func (s *survey) result(c Config, dryRun bool, lockWrites []string) Result {
-	r := Result{Outcome: Installed, DryRun: dryRun, Source: Source{Path: s.rel.Dir, From: "option"}, InstalledCommit: s.rel.Commit,
-		Places: c.Places}
-	r.Writes = append([]string{}, lockWrites...) // a list even when empty
-	if s.done() {
-		r.Outcome = AlreadyInstalled
-	} else {
-		r.Writes = append(r.Writes, s.dirs...)
-		for _, t := range s.targets {
-			if t.differs() {
-				r.Writes = append(r.Writes, layout.TempName(t.file.Path), t.file.Path)
-			}
-		}
-		r.Writes = append(r.Writes, layout.TempName(c.Places.Receipt), c.Places.Receipt)
-	}
-	return r
 }
 
 // done says the record and every file already are what this install would
@@ -321,7 +272,7 @@ func wordsFree(p layout.Program, ours []string) error {
 		}
 		for _, w := range m.Words {
 			if slices.ContainsFunc(p.Words, func(x contract.Word) bool { return x.Name == w.Name }) {
-				return program.Fail(program.CodeWordClaimed, map[string]string{"word": w.Name, "component": component},
+				return program.CodeWordClaimed.Fail(map[string]string{"word": w.Name, "component": component},
 					"the component %s already claims the word %s (%s)", component, w.Name, file)
 			}
 		}
@@ -393,7 +344,7 @@ func absentDirs(dir string) ([]string, error) {
 		l, lerr := os.Lstat(d)
 		switch {
 		case lerr == nil:
-			return nil, program.Fail(program.CodeTargetNotOurs, map[string]string{"path": d, "kind": string(kindOf(l))},
+			return nil, program.CodeTargetNotOurs.Fail(map[string]string{"path": d, "kind": string(kindOf(l))},
 				"%s is in the way: a directory is to be there", d)
 		case !errors.Is(lerr, fs.ErrNotExist):
 			return nil, program.IOFailed("looking at", d, lerr)
@@ -402,14 +353,6 @@ func absentDirs(dir string) ([]string, error) {
 	}
 	slices.Reverse(out)
 	return out, nil
-}
-
-// exists reports whether p is confirmed there; a path that cannot be
-// looked at is not: the lock is listed among an install's writes unless it
-// is known to be there already.
-func exists(p string) bool {
-	_, err := os.Lstat(p)
-	return err == nil
 }
 
 func sum(data []byte) string {

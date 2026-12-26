@@ -12,7 +12,7 @@
 package receipt
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -143,27 +143,13 @@ func isSHA256(s string) bool {
 	return true
 }
 
-// Encode is the record as it is written: one JSON object and a newline,
-// lists written as [] when empty.
+// Encode is the record as it is written: one JSON object and a newline.
 func Encode(r Receipt) []byte {
-	r.Files, r.Dirs = orEmpty(r.Files), orEmpty(r.Dirs)
-	if r.Pending != nil {
-		p := *r.Pending
-		p.Files, p.Dirs = orEmpty(p.Files), orEmpty(p.Dirs)
-		r.Pending = &p
-	}
 	data, err := json.Marshal(r)
 	if err != nil {
-		panic("receipt: " + err.Error()) // the type holds nothing json cannot encode
+		panic("receipt: " + err.Error()) // only a path that is not UTF-8 comes here
 	}
 	return append(data, '\n')
-}
-
-func orEmpty[T any](s []T) []T {
-	if s == nil {
-		return []T{}
-	}
-	return s
 }
 
 // Read reads the record at path; with none there it is empty.

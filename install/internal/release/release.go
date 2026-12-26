@@ -135,7 +135,7 @@ func (r Release) Starts(env []string, limit time.Duration) error {
 	if ctx.Err() != nil {
 		why = "no end within " + limit.String()
 	}
-	return program.Fail(program.CodeReleaseWontStart, map[string]string{"program": layout.RootName, "path": path},
+	return program.CodeReleaseWontStart.Fail(map[string]string{"program": layout.RootName, "path": path},
 		"the release's %s does not start: its --version: %s", layout.RootName, why)
 }
 
@@ -152,7 +152,7 @@ func readFormat(dir string) ([]byte, error) {
 	case err != nil:
 		return nil, damaged(dir, "%v", err)
 	case v > FormatVersion:
-		return nil, program.Fail(program.CodeReleaseTooNew, map[string]any{"source": dir, "format": v, "supported": FormatVersion},
+		return nil, program.CodeReleaseTooNew.Fail(map[string]any{"source": dir, "format": v, "supported": FormatVersion},
 			"the release's %s says it needs a reader of version %d; this installer reads version %d", FormatName, v, FormatVersion)
 	}
 	return data, nil
@@ -193,11 +193,11 @@ func unread(dir, p, name string, err error) error {
 	info, serr := os.Stat(dir)
 	switch {
 	case errors.Is(serr, fs.ErrNotExist):
-		return program.Fail(program.CodeNoSource, map[string]string{"source": dir}, "the release directory %s is not there", dir)
+		return program.CodeNoSource.Fail(map[string]string{"source": dir}, "the release directory %s is not there", dir)
 	case serr != nil:
 		return program.IOFailed("looking at", dir, serr)
 	case !info.IsDir():
-		return program.Fail(program.CodeNoSource, map[string]string{"source": dir}, "the release directory %s is not a directory", dir)
+		return program.CodeNoSource.Fail(map[string]string{"source": dir}, "the release directory %s is not a directory", dir)
 	case errors.Is(err, fs.ErrNotExist):
 		return damaged(dir, "the release directory has no %s", name)
 	}
@@ -224,11 +224,11 @@ func take(dir, prog string, sums map[string]string) (File, error) {
 }
 
 func damaged(dir, format string, args ...any) error {
-	return program.Fail(program.CodeReleaseDamaged, details(dir), format, args...)
+	return program.CodeReleaseDamaged.Fail(details(dir), format, args...)
 }
 
 func unexpected(dir, format string, args ...any) error {
-	return program.Fail(program.CodeReleaseUnexpected, details(dir), format, args...)
+	return program.CodeReleaseUnexpected.Fail(details(dir), format, args...)
 }
 
 func details(dir string) any { return map[string]string{"source": dir} }

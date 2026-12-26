@@ -7,14 +7,11 @@
 package contract
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -76,7 +73,7 @@ type ProblemInfo struct {
 // judged: every Problem has its row here.
 var Problems = []ProblemInfo{
 	{ProblemUnreadable, "the file cannot be read at all: a link to nothing, a directory, no permission"},
-	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object, or the scan for repeated keys not reaching the end; or a known field of the wrong type"},
+	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object; text that is not UTF-8; or a known field of the wrong type"},
 	{ProblemTooNew, "min_reader_version is above the format version this reader knows"},
 	{ProblemUnknownField, "a field this format version does not know, in a manifest not written by a newer version"},
 	{ProblemProgramNotAbsolute, "program is not an absolute path"},
@@ -99,18 +96,18 @@ func refuse(p Problem, format string, args ...any) error {
 
 // Decode judges one manifest. A manifest that is not used comes back as a
 // *Error. The versions are judged before anything else (a manifest from a
-// newer format is too new, whatever its other fields look like); then a key
-// held twice in any object makes the manifest unparsable, whoever wrote it
-// — readers differ in which copy they keep, so no copy is trusted — and so
-// does a manifest that scan cannot read to its end; a field
-// this version does not know is refused unless a newer version wrote the
-// manifest, in which case it is ignored.
+// newer format is too new, whatever else is in it). Then a key held twice in
+// any object makes the manifest unparsable, whoever wrote it — readers differ
+// in which copy they keep, so no copy is trusted — and so does text that is
+// not UTF-8. A field this version does not know is refused unless a newer
+// version wrote the manifest, in which case it is ignored.
 func Decode(data []byte) (Manifest, error) {
-	var v struct {
+	type versions struct { // the name an error gives
 		Reader *int `json:"min_reader_version"`
 		Writer *int `json:"min_writer_version"`
 	}
-	if err := json.Unmarshal(data, &v); err != nil {
+	var v versions
+	if err := json.Unmarshal(data, &v, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
 		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
 	}
 	if v.Reader == nil || v.Writer == nil {
@@ -119,114 +116,21 @@ func Decode(data []byte) (Manifest, error) {
 	if *v.Reader > FormatVersion {
 		return Manifest{}, refuse(ProblemTooNew, "min_reader_version %d is above %d, the version this reader knows", *v.Reader, FormatVersion)
 	}
-	if err := checkKeysOnce(data); err != nil {
-		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
-	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
 	}
 	if *v.Writer <= FormatVersion {
-		if field := unknownField(data); field != "" {
-			return Manifest{}, refuse(ProblemUnknownField, "%s is not a field of format version %d", field, FormatVersion)
+		// Read again: nothing else is wrong with it.
+		err := json.Unmarshal(data, new(Manifest), json.RejectUnknownMembers(true))
+		if unknown, is := errors.AsType[*json.SemanticError](err); is {
+			return Manifest{}, refuse(ProblemUnknownField, "%s is not a field of format version %d", unknown.JSONPointer, FormatVersion)
 		}
 	}
 	if err := checkProgram(m.Program); err != nil {
 		return Manifest{}, err
 	}
 	return m, checkWords(m.Words)
-}
-
-// checkKeysOnce reports the first key that appears twice in one object of
-// data, at any depth. Numbers are kept as text (UseNumber), so every valid
-// JSON scans to its end; a scan that still stops early is reported too: a
-// scan cut short proves nothing about the keys after that point.
-func checkKeysOnce(data []byte) error {
-	type object struct {
-		keys     map[string]bool
-		wantsKey bool // the next string token is a key, not a value
-	}
-	var open []*object // innermost last; nil for an array
-	inKeyPosition := func() *object {
-		if n := len(open); n > 0 && open[n-1] != nil && open[n-1].wantsKey {
-			return open[n-1]
-		}
-		return nil
-	}
-	valueDone := func() {
-		if n := len(open); n > 0 && open[n-1] != nil {
-			open[n-1].wantsKey = true
-		}
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber() // a float64 would refuse valid numbers beyond its range, 1e400
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("the keys could not be checked for repeats: %v", err)
-		}
-		switch tok {
-		case json.Delim('{'):
-			open = append(open, &object{keys: map[string]bool{}, wantsKey: true})
-			continue
-		case json.Delim('['):
-			open = append(open, nil)
-			continue
-		case json.Delim('}'), json.Delim(']'):
-			open = open[:len(open)-1]
-			valueDone() // the object or array just closed was a value
-			continue
-		}
-		if o := inKeyPosition(); o != nil {
-			k := tok.(string) // in key position the decoder yields only strings
-			if o.keys[k] {
-				return fmt.Errorf("key %s appears twice in one object", strconv.Quote(k))
-			}
-			o.keys[k], o.wantsKey = true, false
-			continue
-		}
-		valueDone()
-	}
-}
-
-// unknownField names the first field of data (already known to decode
-// into a Manifest) that Manifest and Word do not declare; "" when none.
-func unknownField(data []byte) string {
-	var top map[string]json.RawMessage
-	_ = json.Unmarshal(data, &top) // decoded once already
-	if f := firstUnknown(top, reflect.TypeFor[Manifest]()); f != "" {
-		return f
-	}
-	var words []map[string]json.RawMessage
-	_ = json.Unmarshal(top["words"], &words)
-	for i, w := range words {
-		if f := firstUnknown(w, reflect.TypeFor[Word]()); f != "" {
-			return fmt.Sprintf("words[%d].%s", i, f)
-		}
-	}
-	return ""
-}
-
-// firstUnknown returns the smallest key of obj that is not the JSON name
-// of a field of t, quoted; "" when every key is known.
-func firstUnknown(obj map[string]json.RawMessage, t reflect.Type) string {
-	known := map[string]bool{}
-	for i := range t.NumField() {
-		known[strings.Split(t.Field(i).Tag.Get("json"), ",")[0]] = true
-	}
-	var unknown []string
-	for k := range obj {
-		if !known[k] {
-			unknown = append(unknown, strconv.Quote(k))
-		}
-	}
-	if len(unknown) == 0 {
-		return ""
-	}
-	return slices.Min(unknown)
 }
 
 func checkWords(words []Word) error {

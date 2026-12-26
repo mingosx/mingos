@@ -5,9 +5,8 @@ words it answers to by putting one manifest into the components directory;
 the root reads every manifest on each call and forwards a word to the
 program that claims it. The Go package beside this file
 (`github.com/mingosx/mingos/root/contract`) reads and judges manifests
-(`Decode`, `ValidName`), says where the directory is (`ComponentsDir`),
-reads what the root hands a component (`Take`) and what the root says
-about itself (`DecodeIdentity`, see the last section); `samples/` holds the
+(`Decode`, `ValidName`), says where the directory is (`ComponentsDir`) and
+reads what the root hands a component (`Take`); `samples/` holds the
 owner's samples, each named after the outcome it must give (`ok*.json`
 decodes, `<problem>*.json` is refused with that problem).
 
@@ -54,10 +53,9 @@ problem, every other manifest is used as usual.
    anything else does, so nothing below is looked at.
 3. `unparsable`: any key appears twice in one object — at the top, in a
    word, whichever key, whoever wrote the manifest (readers differ in
-   which copy they keep, so neither is trusted). A writer never repeats a
-   key. A manifest the root cannot scan to its end for repeats (cut short,
-   not valid JSON) is `unparsable` too. Whether a repeated version field
-   is `too_new` or `unparsable` is not fixed by this format.
+   which copy they keep, so neither is trusted), or the text is not UTF-8.
+   A writer never repeats a key. Whether a repeated version field is
+   `too_new` or `unparsable` is not fixed by this format.
 4. `unparsable`: a field listed above holds a value of the wrong type —
    `program` not a string, `words` not a list, a word not an object, a
    word's `name` or `description` not a string. (`null` counts as empty
@@ -121,8 +119,7 @@ exactly once:
 
 `mingos --version` prints the root's identity, one JSON object on one line
 on stdout, and exits 0; every other output of the root carries the same
-four fields. A component that installs or checks the root reads it with
-`DecodeIdentity`.
+four fields.
 
 ```json
 {"program": "mingos", "version": "0.1.0",
@@ -140,5 +137,3 @@ four fields. A component that installs or checks the root reads it with
   nothing about it — whether the tree was clean is then not known.
 
 Fields may be added; a reader ignores those it does not know.
-`DecodeIdentity` refuses anything that is not one JSON object (empty, cut
-short, a list, `null`).

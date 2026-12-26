@@ -2,8 +2,7 @@
 // registers the words install and uninstall, and takes them away again.
 //
 // This file only reads the outside world — arguments, environment, the
-// working directory, the build's own record of its source — once, and
-// hands it down.
+// working directory — once, and hands it down.
 package main
 
 import (
@@ -17,37 +16,24 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// version is the installer's program version, carried by every output.
-const version = "0.3.0"
-
 func main() {
-	command.Codes.Check()
-	info, _ := debug.ReadBuildInfo()
-	id := program.NewIdentity(version, info)
-	dispatch, env := contract.Take(os.Environ())
-	cwd, err := os.Getwd()
-	if err != nil {
-		cwd = "" // a relative --from is then refused, saying why
-	}
-	self, err := os.Executable()
-	if err != nil {
-		self = "" // a usage error's hint then names no command
-	}
-	cli.Main(func(v any) int { return command.Crash(id, os.Stdout, v) }, func() int {
+	cli.Main(program.Name, func(build *debug.BuildInfo) int {
+		_, env := contract.Take(os.Environ())
+		cwd, _ := os.Getwd()       // "": a relative --from is then refused, saying why
+		self, _ := os.Executable() // "": then this is taken for no installed program
 		return command.Run(command.Input{
 			Args: os.Args[1:],
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
 				LocalAppData: os.Getenv(basedir.VarLocalAppData),
 			},
-			Cwd:       cwd,
-			PathList:  os.Getenv("PATH"),
-			Child:     env,
-			Forwarded: dispatch.Present,
-			Self:      self,
-			Identity:  id,
-			Stdout:    os.Stdout,
-			Stderr:    os.Stderr,
+			Cwd:      cwd,
+			PathList: os.Getenv("PATH"),
+			Child:    env,
+			Self:     self,
+			Build:    build,
+			Stdout:   os.Stdout,
+			Stderr:   os.Stderr,
 		})
 	})
 }

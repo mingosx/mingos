@@ -41,7 +41,7 @@ type UninstallResult struct {
 // running program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
 	if !removesRunning && sameFile(c.Program, c.Places.Installer.Path) {
-		return UninstallResult{}, program.Fail(program.CodeSelfUninstall, map[string]string{"path": c.Places.Installer.Path},
+		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Places.Installer.Path},
 			"%s is running and cannot remove itself", c.Places.Installer.Path)
 	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
@@ -97,7 +97,7 @@ func noProgram(p layout.Places) error {
 			return err
 		}
 		if st.kind != kindAbsent {
-			return program.Fail(program.CodeRecordMissing, map[string]string{"path": prog.Path, "record": p.Receipt},
+			return program.CodeRecordMissing.Fail(map[string]string{"path": prog.Path, "record": p.Receipt},
 				"nothing was uninstalled: %s is there, and no install record at %s names it", prog.Path, p.Receipt)
 		}
 	}

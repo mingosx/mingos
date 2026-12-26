@@ -45,18 +45,14 @@ type Registry struct {
 
 const suffix = ".json"
 
-// Load reads dir. A directory confirmed not to exist holds no components;
-// one that exists but cannot be read is an error — so is one that cannot be
-// looked at because a link on its path leads nowhere (an unmounted disk).
+// Load reads dir. A directory that does not exist holds no components; one
+// that cannot be read is an error.
 // Each manifest is judged on its own: one that cannot be read or used is
 // set aside, the others count. The programs the manifests point at are not
 // looked at.
 func Load(dir string) (*Registry, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err := confirmAbsent(dir); err != nil {
-			return nil, err
-		}
 		return &Registry{}, nil
 	}
 	if err != nil {
@@ -93,30 +89,6 @@ func Load(dir string) (*Registry, error) {
 	slices.SortFunc(r.Words, func(a, b Word) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(r.Conflicts, func(a, b Conflict) int { return strings.Compare(a.Word, b.Word) })
 	return r, nil
-}
-
-// confirmAbsent is called once reading dir said it does not exist. It is
-// absent only when the deepest part of its path that does exist is a
-// directory; when that part is a link to nothing, dir could not be looked
-// at, and that is an error.
-func confirmAbsent(dir string) error {
-	for p := filepath.Clean(dir); ; p = filepath.Dir(p) {
-		_, err := os.Lstat(p)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && p != filepath.Dir(p):
-			continue
-		case err != nil:
-			return fmt.Errorf("components directory %s: %w", dir, err)
-		}
-		info, err := os.Stat(p)
-		switch {
-		case err != nil:
-			return fmt.Errorf("components directory %s cannot be looked at: %s is a link to nothing: %w", dir, p, err)
-		case !info.IsDir():
-			return fmt.Errorf("components directory %s cannot be looked at: %s is not a directory", dir, p)
-		}
-		return nil
-	}
 }
 
 // read judges one manifest file: the words it claims, or why it is set
