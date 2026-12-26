@@ -48,11 +48,6 @@ type Receipt struct {
 	Pending          *Pending `json:"pending"` // nil when nothing is in flight
 }
 
-// New is an empty record of this format version: nothing installed.
-func New() Receipt {
-	return Receipt{MinReaderVersion: FormatVersion, MinWriterVersion: FormatVersion, Files: []File{}, Dirs: []string{}}
-}
-
 // Owned maps each path the record names to the fingerprints that make the
 // file there the installer's own: the installed one, and the one of the
 // install in flight.
@@ -175,7 +170,7 @@ func orEmpty[T any](s []T) []T {
 func Read(path string) (r Receipt, found bool, err error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return New(), false, nil
+		return Receipt{}, false, nil
 	}
 	if err != nil {
 		return Receipt{}, false, err

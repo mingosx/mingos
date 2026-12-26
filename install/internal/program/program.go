@@ -110,7 +110,7 @@ var codeTable = []row{
 		"remove by hand the paths the record named in details.path lists, which are what the installer put down, and the record itself", sameCommand},
 	{CodeRecordTooNew, "the install record was written by a newer installer (details: its versions and this one's); nothing was installed or removed",
 		"", InstallLine},
-	{CodeRecordMissing, "an uninstall found no install record, but something where the root or the installer goes (details: path); nothing was removed",
+	{CodeRecordMissing, "an uninstall found something where the root or the installer goes (details: path) that no install record names: there is no record, or it is that of a home at another path; nothing was removed",
 		"no record says what is the installer's to remove: if details.path is mingos or its installer, remove it by hand", ""},
 	{CodeSelfUninstall, "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"", UninstallLine},

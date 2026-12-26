@@ -34,7 +34,7 @@ type UninstallResult struct {
 // the record; then the directories it made while they are empty — and
 // nothing else. A file changed since it was installed is left and reported.
 // It needs no release directory. No record and neither program: nothing to
-// do; a program without a record is a failure, since nothing says whose it
+// do; a program no record names is a failure, since nothing says whose it
 // is. However it ends, the lock file goes last.
 //
 // The installed installer cannot do this on a system that removes no
@@ -53,15 +53,16 @@ func Uninstall(c Config) (UninstallResult, error) {
 
 // uninstall is what an uninstall does while it holds the lock.
 func (r *UninstallResult) uninstall(c Config) error {
-	rec, found, err := readRecord(c.Places.Receipt)
+	rec, _, err := readRecord(c.Places.Receipt)
 	if err != nil {
 		return err
 	}
-	if !found {
-		if err := run(clearing(c.Places.Receipt)); err != nil {
-			return err
-		}
-		return noProgram(c.Places)
+	owned := rec.Owned()
+	if err := programsNamed(c.Places, owned); err != nil {
+		return err
+	}
+	if owned[c.Places.Root] == nil { // no record, or that of a home at another path, whose files are not this one's
+		return run(clearing(c.Places.Receipt))
 	}
 	r.Outcome = Uninstalled
 	return run(r.steps(c, rec))
@@ -83,24 +84,26 @@ func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error {
 	steps = append(steps, clearing(c.Places.Receipt)...)
 	steps = append(steps, func() error { return r.remove(c.Places.Receipt) })
 	for _, d := range slices.Backward(union(rec.AllDirs(), nil)) {
-		if d != filepath.Dir(c.Places.Lock) { // on Windows the lock lies among the data: removeLock's
-			steps = append(steps, func() error { return r.removeDir(d) })
-		}
+		steps = append(steps, func() error { return r.removeDir(d) })
 	}
 	return steps
 }
 
-// noProgram fails when something is at the root's place or the
-// installer's, which no record names; the root is told of first.
-func noProgram(p layout.Places) error {
+// programsNamed fails when something is at the root's place or the
+// installer's and the record, whose files are owned, does not name it; the
+// root is told of first.
+func programsNamed(p layout.Places, owned map[string]map[string]bool) error {
 	for _, path := range []string{p.Root, p.Installer} {
+		if owned[path] != nil {
+			continue
+		}
 		st, err := stateOf(path)
 		if err != nil {
 			return err
 		}
 		if st.kind != kindAbsent {
 			return program.Fail(program.CodeRecordMissing, map[string]string{"path": path, "record": p.Receipt},
-				"nothing was uninstalled: there is no install record %s, and yet %s is there", p.Receipt, path)
+				"nothing was uninstalled: %s is there, and no install record at %s names it", path, p.Receipt)
 		}
 	}
 	return nil
