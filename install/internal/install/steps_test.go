@@ -78,8 +78,8 @@ var lines = map[string]func(*testing.T, Config){
 // 半的记录临时文件由卸载清掉」「上面每种状态，组件目录里没有坏登记」.
 // Oracle: each job stopped after each of its steps, nothing taken back; and
 // once more with the file that step wrote, whatever its name, cut short. No
-// step changes more than one thing, so there is no other place to stop. No
-// manifest is broken then; the line pasted next puts its release in place;
+// step is seen to change more than one thing, which would hide another place
+// to stop. No manifest is broken then; the line pasted next puts its release in place;
 // and an uninstall leaves the home as it was before the job, but for empty
 // directories where a stop left no record. After its last step the job is
 // done: its word says so.

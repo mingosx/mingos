@@ -419,6 +419,31 @@ func (w *winWorld) throws(p *page, line string) {
 	}
 }
 
+// Intent 2026-12-26 干净的开局 怎么做「Windows 换程序是两次改名」, 不许弄坏的「正在跑的旧程序不被原地改写」. Oracle:
+// `mingos install --from` through the installed root, so that both programs
+// it replaces are running: exit 0, release B's commit; and an uninstall takes
+// the old files moved aside with the rest.
+func TestTheInstalledProgramsAreReplacedWhileTheyRunOnWindows(t *testing.T) {
+	t.Parallel()
+	a, b := built(t, "A"), built(t, "B")
+	w := newWinWorld(t)
+	empty := w.tree()
+	must := func(program string, args ...string) {
+		t.Helper()
+		w.script = filepath.Base(program) + " " + strings.Join(args, " ")
+		if code := w.run(&w.out, program, args...); code != 0 {
+			w.bad("exited %d; want 0", code)
+			w.end()
+		}
+	}
+	must(filepath.Join(a.dir, relName(installerProg)), "install", "--from", a.dir)
+	must(w.root(), "install", "--from", b.dir)
+	w.answers(b)
+	must(filepath.Join(b.dir, relName(installerProg)), "uninstall")
+	w.same(empty)
+	w.end()
+}
+
 // Intent 2026-12-26 测什么「已装的那一份自己来卸 → 拒绝，什么都没动，提示里是卸载那一行」; 怎么做「卸载在取锁之前就拒绝…
 // 不只认「经根起的」，直接起已装的安装程序同样删不掉自己」. Oracle: started through the
 // root and directly, with the lock held by this test all the while (one
