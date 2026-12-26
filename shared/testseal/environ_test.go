@@ -73,7 +73,10 @@ var sessionVariables = map[string]string{
 //
 // Oracle: a Windows starter environment written by hand (names in the
 // casing Windows uses, looked up the way Windows looks them up: case
-// ignored), computed here on a Mac. SystemRoot comes through as given;
+// ignored), computed here on a Mac. SystemRoot comes through as given, and
+// so does SystemDrive (intent 2026-12-26「拆两台自造工具」怎么做「放行 Windows 的
+// `SystemDrive`」: without it Windows PowerShell makes a directory named
+// %SystemDrive% where it is started);
 // TEMP and TMP are the directory handed in; USERPROFILE and LOCALAPPDATA
 // are HOME's sealed value or a path below it (no ".." step climbing out,
 // review r1 低8) — whatever cannot be created
@@ -84,10 +87,11 @@ var sessionVariables = map[string]string{
 // The passes and the refusals are judged in one assertion, so an empty
 // environment cannot pass the refusals alone.
 func TestEnvironForWindowsKeepsSystemRootPointsTempAtTheProcessDirectoryAndSealsTheHomes(t *testing.T) {
-	const tmp = `C:\a\mingos-test-run\t-41`
+	const tmp = `C:\a\mingos-run\t-41`
 	given := map[string]string{
 		"Path":                        `C:\Windows\system32;C:\hostedtoolcache\go\bin`,
 		"SystemRoot":                  `C:\Windows`,
+		"SystemDrive":                 `C:`,
 		"TEMP":                        `C:\Users\someone\AppData\Local\Temp`,
 		"TMP":                         `C:\Users\someone\AppData\Local\Temp`,
 		"USERPROFILE":                 `C:\Users\someone`,
@@ -111,6 +115,7 @@ func TestEnvironForWindowsKeepsSystemRootPointsTempAtTheProcessDirectoryAndSeals
 		}
 	}
 	want("SystemRoot", `C:\Windows`)
+	want("SystemDrive", `C:`)
 	want("TEMP", tmp)
 	want("TMP", tmp)
 	want("PATH", given["Path"])
@@ -157,7 +162,7 @@ func TestEnvironForWindowsKeepsSystemRootPointsTempAtTheProcessDirectoryAndSeals
 // they are not on the whitelist and must not come through, nor must the
 // session variables; judged in one assertion with the passes.
 func TestEnvironForUnixKeepsTheSealedEnvironmentAndNoWindowsVariables(t *testing.T) {
-	const tmp = "/private/var/folders/xy/mingos-test-run/t-7"
+	const tmp = "/private/var/folders/xy/mingos-run/t-7"
 	given := map[string]string{
 		"PATH":                        "/usr/local/go/bin:/usr/bin:/bin",
 		"HOME":                        "/Users/someone",
@@ -166,6 +171,7 @@ func TestEnvironForUnixKeepsTheSealedEnvironmentAndNoWindowsVariables(t *testing
 		"GOCOVERDIR":                  "/somewhere/cover",
 		"MINGOS_FORBIDDEN_WORDS_FILE": "/somewhere/words.txt",
 		"SystemRoot":                  `C:\Windows`,
+		"SystemDrive":                 `C:`,
 		"TEMP":                        "/somewhere/temp",
 		"TMP":                         "/somewhere/tmp",
 		"USERPROFILE":                 "/Users/someone",
@@ -201,7 +207,7 @@ func TestEnvironForUnixKeepsTheSealedEnvironmentAndNoWindowsVariables(t *testing
 					wrong = append(wrong, fmt.Sprintf("%s = %q (present: %v); want %q", name, v, ok, value))
 				}
 			}
-			refused := []string{"SystemRoot", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA"}
+			refused := []string{"SystemRoot", "SystemDrive", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA"}
 			for name := range sessionVariables {
 				refused = append(refused, name)
 			}

@@ -18,9 +18,8 @@ var fixedCodes = []string{"usage", "no_source", "release_damaged", "release_unex
 // Oracle: release A's installer run in a fresh home: one JSON object
 // naming mingos-install and A's commit, the home unchanged to the last
 // entry (no lock either); and the same with no HOME at all.
-//
-//mingos:tier 2
 func TestVersionNamesTheInstallerAndItsCommitAndTouchesNothing(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
@@ -49,9 +48,8 @@ func TestVersionNamesTheInstallerAndItsCommitAndTouchesNothing(t *testing.T) {
 // nothing — `install --from <dir> --help` installs nothing; the document
 // lists both words, the exit codes 0, 1, 2 and at least one failure code,
 // every error code fixed here, and the record format at its version.
-//
-//mingos:tier 2
 func TestHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	src := copyRelease(t, rel)
@@ -126,9 +124,8 @@ func TestHelpComesFirstWhereverTheCommandTakesItAndDescribesTheCodes(t *testing.
 // Oracle: usage errors exit 2 with the code usage and write nothing; a
 // runtime error of each word exits a registered failure code with an error
 // object; `--from=<dir>` and a trailing `--` install like the spaced form.
-//
-//mingos:tier 2
 func TestEachWordRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
 	w.furnish()
@@ -184,9 +181,8 @@ func TestEachWordRefusesABadCommandLineAndReportsRuntimeErrors(t *testing.T) {
 // exit 0, install exits 0 with A in place, uninstall exits 0 with the root
 // gone; stdin a pipe kept open and never written — install and uninstall
 // end within the harness bound, exit 0, having done their work.
-//
-//mingos:tier 2
 func TestBrokenPipeAndAnUnattendedStdinDoNotChangeTheResult(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	src := copyRelease(t, rel)
 	closed := func(t *testing.T) *os.File {

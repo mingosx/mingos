@@ -3,8 +3,14 @@
 package testseal_test
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/testseal"
@@ -109,5 +115,72 @@ func TestEnvironKeepsTheWordListPath(t *testing.T) {
 	}
 	if has("NOT_ON_THE_LIST=y") {
 		t.Errorf("Environ = %q; a variable not on the whitelist must be dropped", env)
+	}
+}
+
+// Intent 2026-12-26「拆两台自造工具」怎么做「结果不进 Go 的测试缓存这件事由它无条件兜住，不靠人记得带
+// `-count=1`」, 「删掉拒绝整树直跑那段」. go keeps a pass and prints it again while
+// the files the test opened are unchanged; it does not see what the test
+// had git or go read for it, so the scan for private words would be
+// answered from before the word came in.
+// Oracle: the go command itself. In a module of two packages, one through
+// the seal and one not, go test ./... run twice passes twice; the second
+// time go marks the unsealed package's result "(cached)" — so these runs
+// do cache — and the sealed one's not.
+func TestAPassThroughTheSealIsNeverAnsweredFromGosCache(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	module := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	dir := filepath.Join(t.TempDir(), "sample")
+	const one = "import \"testing\"\n\nfunc TestOne(t *testing.T) {}\n"
+	for path, content := range map[string]string{
+		"go.mod":             "module sample.invalid\n\ngo 1.27\n\nrequire github.com/mingosx/mingos v0.0.0\n\nreplace github.com/mingosx/mingos => " + strconv.Quote(module) + "\n",
+		"plain/one_test.go":  "package plain\n\n" + one,
+		"sealed/one_test.go": "package sealed\n\n" + one,
+		"sealed/main_test.go": "package sealed\n\nimport (\n\t\"testing\"\n\n\t\"github.com/mingosx/mingos/shared/testseal\"\n)\n\n" +
+			"func TestMain(m *testing.M) { testseal.Main(m) }\n",
+	} {
+		p := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		goBin = filepath.Join(runtime.GOROOT(), "bin", "go")
+	}
+	cache := os.Getenv("GOCACHE") // built packages are reused; dir is new each time, so no result is
+	if cache == "" {
+		cache = t.TempDir()
+	}
+	home := t.TempDir()
+	goTest := func() string {
+		cmd := exec.Command(goBin, "test", "./...")
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + filepath.Dir(goBin) + ":/usr/bin:/bin", "HOME=" + home, "GOCACHE=" + cache,
+			"GOMODCACHE=" + filepath.Join(home, "modcache"), "GOTOOLCHAIN=local", "GOPROXY=off", "GOFLAGS=", "TMPDIR=" + os.TempDir()}
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("go test ./...: %v\n%s", err, out.Bytes())
+		}
+		return out.String()
+	}
+	goTest()
+	again := goTest()
+	cached := func(pkg string) bool {
+		line := regexp.MustCompile(`(?m)^ok\s+sample\.invalid/` + pkg + `\s.*$`).FindString(again)
+		if line == "" {
+			t.Fatalf("go test ./... says nothing of %s\n%s", pkg, again)
+		}
+		return strings.HasSuffix(line, "(cached)")
+	}
+	if !cached("plain") {
+		t.Fatalf("control: the unsealed package's pass was not answered from the cache, so nothing is told of the sealed one's\n%s", again)
+	}
+	if cached("sealed") {
+		t.Errorf("a pass through the seal was answered from go's cache\n%s", again)
 	}
 }

@@ -81,8 +81,6 @@ func (w *world) recordedBy010(source string) {
 // 已删」. Oracle: the release's bytes and commit; what is new in the home,
 // against the installer's places written out in the harness; TMPDIR, which
 // held something while the page served SHA256SUMS, empty afterwards.
-//
-//mingos:tier 2
 func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T) {
 	t.Parallel()
 	rel := built(t, "A")
@@ -108,8 +106,6 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 // B's bytes and commit over A's files under 0.1.0's record, which names
 // ~/mingos-download as its source; the new record names none, and that
 // directory is left as it was.
-//
-//mingos:tier 2
 func TestTheInstallLineUpdatesAnInstallThat010Recorded(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -131,8 +127,6 @@ func TestTheInstallLineUpdatesAnInstallThat010Recorded(t *testing.T) {
 // the output; the whole home unchanged in identity, time and content,
 // directory times included. The second run's shell has no TMPDIR, which
 // Linux does not set.
-//
-//mingos:tier 2
 func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -150,8 +144,6 @@ func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 // 不留锁文件」. Oracle: the home before the install, entry for entry, other
 // programs' files in the same directories with it; the control: the root
 // was there in between. (`mingos uninstall` itself: uninstall_test.go.)
-//
-//mingos:tier 2
 func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -177,8 +169,6 @@ func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 // the home unchanged to its directory times, A's root still answering. A
 // line whose own script does not come ends as the shell's pipe ends, 0 or
 // not (插件的 skill 那段「外层管道救不了」), so its exit code is not read.
-//
-//mingos:tier 2
 func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -222,8 +212,6 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 // Intent 2026-12-26 测什么「没有记录、根还在 → 报失败」, 怎么做「不论成败删临时目录、带回退出码」.
 // Oracle: an install whose record is gone; the uninstall line exits not 0,
 // as the installer it started does, and the root is still there.
-//
-//mingos:tier 2
 func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -243,8 +231,6 @@ func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 
 // Intent 2026-12-26 测什么「任一程序换一个字节 → 拒装，除空锁文件外家目录不变」. Oracle: exit not 0;
 // the empty home as before but the lock, which is empty.
-//
-//mingos:tier 2
 func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 	t.Parallel()
 	rel := built(t, "A")
@@ -271,8 +257,6 @@ func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 // Intent 2026-12-26 怎么做「整段包在函数里、末行才调用，下到一半的脚本什么都不跑」. Oracle: each
 // script cut after every line but its last: the page is asked for nothing,
 // home and TMPDIR stay empty. The control: whole, it asks for the release.
-//
-//mingos:tier 2
 func TestAScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

@@ -1,10 +1,6 @@
 package words
 
-// The one parse of the private word list (intent 2026-12-18 ②「私有词表两处解析
-// 收成一处」; 测什么「同一份词表样本，测试侧与工具侧读出相同，代码里只剩一处解析」). The two
-// tests below moved here from the repository's own scan (repo_test.go,
-// where the list's format was first set), unchanged in what they judge:
-// the same samples, the same entries or refusals.
+// The one parse of the private word list.
 
 import (
 	"os"
@@ -54,8 +50,7 @@ func TestWordListFormat(t *testing.T) {
 
 // [裁] 2026-12-15 06:16「给了却读不出，或读出零个词，记没处理完」(review r14 中1). Oracle:
 // each way the given list can fail gives an error saying which (the
-// repository's scan then skips — the entry's 'not processed'; the release
-// tool refuses); a good list gives its words and no error.
+// repository's scan is then red); a good list gives its words and no error.
 func TestWordListThatCannotBeUsedGivesAReason(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {

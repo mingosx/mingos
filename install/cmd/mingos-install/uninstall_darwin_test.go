@@ -15,9 +15,8 @@ import (
 // hint holds README's uninstall line. With the flag cleared, what that line
 // starts — a release's own installer, with uninstall — finishes. Two places
 // after the manifest: the root, and the record.
-//
-//mingos:tier 2
 func TestAnUninstallThatFailsAfterTheManifestIsGoneHintsTheUninstallLine(t *testing.T) {
+	t.Parallel()
 	rel := built(t, "A")
 	for _, which := range []string{"root", "record"} {
 		t.Run(which, func(t *testing.T) {

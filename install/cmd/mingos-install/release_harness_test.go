@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/testseal"
@@ -282,6 +283,16 @@ func writeSums(dir string) error {
 		fmt.Fprintf(&b, "%x  %s\n", sha256.Sum256(data), e.Name())
 	}
 	return os.WriteFile(filepath.Join(dir, sumsName), []byte(b.String()), 0o644)
+}
+
+// writeFile is os.WriteFile while no process is started: one forked with
+// the file open for writing holds it open until its own exec, and Linux
+// refuses to start a program that anyone has open for writing — the tests
+// here run in parallel, and write programs they then start.
+func writeFile(p string, data []byte, mode fs.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(p, data, mode)
 }
 
 func readDirFiles(dir string) (map[string][]byte, error) {

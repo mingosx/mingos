@@ -12,8 +12,6 @@ import (
 // first on PATH, that answer as the real ones do there (uname x86_64,
 // sysctl.proc_translated 1, everything else the machine's own); the line
 // installs this machine's own release, darwin_arm64.
-//
-//mingos:tier 2
 func TestTheInstallLineKnowsAppleSiliconInATranslatedTerminal(t *testing.T) {
 	t.Parallel()
 	rel := built(t, "A")

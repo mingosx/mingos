@@ -92,9 +92,8 @@ func fmSumsLine(drop bool) fmEdit {
 // details.format, the number read, and details.supported, 1 — the two
 // numbers. A FORMAT of 2 next to a SHA256SUMS that cannot be read is still
 // release_too_new: 开发标准「4.1」「版本检查先于结构校验」.
-//
-//mingos:tier 2
 func TestTheInstallerReadsFormatFirstAndRefusesANewerOrMissingOne(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	rows := []struct {
 		name string
@@ -160,9 +159,8 @@ func TestTheInstallerReadsFormatFirstAndRefusesANewerOrMissingOne(t *testing.T) 
 // a newer release from one that will not.
 // Oracle: help's formats hold the release format, named release, at
 // version 1, beside the install record (receipt, version 1) already there.
-//
-//mingos:tier 2
 func TestHelpListsTheReleaseFormatTheInstallerReads(t *testing.T) {
+	t.Parallel()
 	doc := installerHelp(t)
 	var release, receipt bool
 	for _, f := range field[[]struct {

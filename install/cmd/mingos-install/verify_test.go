@@ -27,7 +27,7 @@ func badRelease(t *testing.T, base release, sums bool, edit func(dir string)) st
 
 func replaceFile(t *testing.T, p string, data []byte) {
 	t.Helper()
-	if err := os.WriteFile(p, data, 0o755); err != nil {
+	if err := writeFile(p, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -84,9 +84,8 @@ func refused(t *testing.T, installed release, src, code string, limit time.Durat
 // Oracle: each bad release made from release B's real files by one change;
 // the home byte for byte and entry for entry as before (lock aside), the
 // old root still answering. Each row breaks one file of the two.
-//
-//mingos:tier 2
 func TestAReleaseSHA256SUMSDoesNotVouchForIsRefusedAndNothingIsWritten(t *testing.T) {
+	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
 	rows := []struct {
 		name string
@@ -134,9 +133,8 @@ func TestAReleaseSHA256SUMSDoesNotVouchForIsRefusedAndNothingIsWritten(t *testin
 // Code release_unexpected ([裁] ④); nothing written but the lock ([裁] ①).
 // The installed version is C, so every bad release — all of A's commit or
 // a mix — differs from it, and no row can be answered «already installed».
-//
-//mingos:tier 2
 func TestAReleaseNotBuiltAsExpectedIsRefusedAndNothingIsWritten(t *testing.T) {
+	t.Parallel()
 	a, b, c := built(t, "A"), built(t, "B"), built(t, "C")
 	fromA := func(name string, vcs bool, dirty bool, env ...string) []byte {
 		return single(t, name, func(dir string) (string, error) {
@@ -197,9 +195,8 @@ func TestAReleaseNotBuiltAsExpectedIsRefusedAndNothingIsWritten(t *testing.T) {
 // them tells. Code release_wont_start ([裁] ④); per [裁] ① the targets are
 // untouched, the temporary files gone and the record's content back as it
 // was, and the old root answers with its own commit.
-//
-//mingos:tier 2
 func TestAReleaseWhoseProgramsDoNotStartRightIsRefusedAndTheOldRootStillWorks(t *testing.T) {
+	t.Parallel()
 	a := built(t, "A")
 	for _, v := range []string{"root-exit", "root-wrong-name", "root-wrong-commit", "installer-exit"} {
 		t.Run(v, func(t *testing.T) {
@@ -213,10 +210,9 @@ func TestAReleaseWhoseProgramsDoNotStartRightIsRefusedAndTheOldRootStillWorks(t 
 // its pid first; the installer gives up by itself — inside this test's
 // bound of four minutes — with release_wont_start, the old root answers,
 // and the hung program it started is gone (a limit that leaves it running
-// has not ended the wait). Tier 3: it waits for the installer's own clock.
-//
-//mingos:tier 3
+// has not ended the wait). It waits for the installer's own clock.
 func TestAReleaseWhoseRootHangsOnVersionIsRefusedWithinTheLimit(t *testing.T) {
+	t.Parallel()
 	a, hang := built(t, "A"), built(t, "root-hang")
 	pids := probeLog("root-hang")
 	_ = os.Remove(pids)

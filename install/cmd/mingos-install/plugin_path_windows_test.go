@@ -24,6 +24,7 @@ import (
 // names no place any more, intent 2026-12-26). Every Windows path to the
 // root it gives is judged (review r1 M1). Controls: a wrong spelling beside the right one is reported.
 func TestSkillGivesTheRootAtTheInstallersWindowsPlace(t *testing.T) {
+	t.Parallel()
 	const lad = `C:\sample-localappdata`
 	pl, err := layout.Resolve(basedir.Env{Home: `C:\sample-home`, LocalAppData: lad})
 	if err != nil {

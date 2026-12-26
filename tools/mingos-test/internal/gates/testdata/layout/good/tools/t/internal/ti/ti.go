@@ -1,3 +1,0 @@
-package ti
-
-func Do() {}
