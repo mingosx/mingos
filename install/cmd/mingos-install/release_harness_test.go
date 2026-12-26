@@ -349,13 +349,6 @@ var variants = map[string]func(name string) (release, error){
 		}
 		return releaseFromTree(name, tr)
 	},
-	"C": func(name string) (release, error) {
-		tr, err := newTree(name, nil, map[string]string{"root/cmd/mingos/main.go": "\n// One line changed for release C.\n"})
-		if err != nil {
-			return release{}, err
-		}
-		return releaseFromTree(name, tr)
-	},
 }
 
 // built returns the master release of a variant, building it on first use.

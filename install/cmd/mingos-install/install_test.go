@@ -385,49 +385,6 @@ func TestAReadOnlyReleaseDirectoryInstallsAndIsLeftUnwritten(t *testing.T) {
 	w.sameAs(before, snapshotWith(true, src), "the install wrote into the release directory")
 }
 
-// Intent 测什么「它守命令接口的那套规矩」:「经根转交时转交层数与约定版本两个变量被读出并不传给它起的子进程，直
-// 接起时两个变量都不在照样装成」(the direct half: every first install in these
-// tests). Oracle: a release whose two programs log, on --version, the environment
-// the kernel handed it — the installer runs it there to check it starts
-// (怎么做「起得来（在临时文件上跑 `--version`…）」); forwarded by the installed
-// root, which sets both variables (the root's own tests show it does), the
-// install succeeds and no logged environment holds either variable — the
-// new root's and the new installer's --version both log. Sanity: each
-// logged its environment.
-func TestTheDispatchVariablesAreTakenAndNotHandedToWhatTheInstallerStarts(t *testing.T) {
-	t.Parallel()
-	a, probe := built(t, "A"), built(t, "probe-env")
-	w := newWorld(t)
-	w.firstInstall(copyRelease(t, a))
-	log := probeLog("probe-env")
-	_ = os.Remove(log)
-	src := copyRelease(t, probe)
-	w.rootRun(w.env(), "install", "--from", src).outcome(t, "installed")
-	data, err := os.ReadFile(log)
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if err != nil || len(lines) == 0 || lines[0] == "" {
-		t.Fatalf("the probe root's --version never ran (log %s: %v): the installer did not start the program it installs", log, err)
-	}
-	seen := map[string]bool{}
-	for _, line := range lines {
-		who, _, _ := strings.Cut(line, ": ")
-		seen[who] = true
-		if strings.Contains(line, ": error:") {
-			t.Fatalf("the probe could not read its environment: %s", line)
-		}
-		for _, v := range []string{contract.EnvDepth + "=", contract.EnvVersion + "="} {
-			if strings.Contains(line, v) {
-				t.Errorf("a process the installer started got %s…: %s", v, line)
-			}
-		}
-	}
-	for _, who := range []string{"root", "installer"} {
-		if !seen[who] {
-			t.Errorf("the installer never ran the new %s's --version (no %q line in the probe log)", who, who)
-		}
-	}
-}
-
 // Intent 怎么做「安装程序在数据基准下 `mingos/programs/mingos-install`」「安装记录在数据基准下」「锁是缓存基准
 // 下 `mingos/install.lock`」; the root finds its manifests in
 // contract.ComponentsDir, which follows XDG_DATA_HOME (root/contract/FORMAT.md

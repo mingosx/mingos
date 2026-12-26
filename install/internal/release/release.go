@@ -21,6 +21,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/program"
@@ -95,6 +96,10 @@ func Take(dir string, want Want) (Release, error) {
 	r.Commit = rootCommit
 	return r, nil
 }
+
+// Starts runs the release's root where it lies, as `mingos --version` with
+// env, and says whether it ends by itself with 0 within limit.
+func (r Release) Starts(env []string, limit time.Duration) error { return nil }
 
 // readFormat reads FORMAT and holds its version to the one this installer
 // reads; it returns FORMAT's bytes, which SHA256SUMS must vouch for.

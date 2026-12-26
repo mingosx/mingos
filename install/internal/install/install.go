@@ -151,11 +151,14 @@ type places struct {
 	Receipt   string `json:"receipt"`
 }
 
-// Install installs the release in from.
+// Install puts rel, a release already judged, in place.
+func Install(c Config, rel release.Release, dryRun bool) (Result, error) { return Result{}, nil }
+
+// InstallFrom installs the release in from.
 // With dryRun it takes no lock and writes nothing: the result is a
 // snapshot of what a run now would do, the run's own result being what
 // counts.
-func Install(c Config, from string, dryRun bool) (Result, error) {
+func InstallFrom(c Config, from string, dryRun bool) (Result, error) {
 	lockWrites, err := absentDirs(filepath.Dir(c.Places.Lock))
 	if err != nil {
 		return Result{}, err

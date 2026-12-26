@@ -70,7 +70,7 @@ func Run(in Input) int {
 	if err != nil {
 		return o.fail(err)
 	}
-	r, err := install.Install(c, from, req.DryRun)
+	r, err := install.InstallFrom(c, from, req.DryRun)
 	return o.done(err, installOut{in.Identity, r})
 }
 

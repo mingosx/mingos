@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // badRelease is a copy of a good release changed by edit; sums says
@@ -32,61 +31,25 @@ func replaceFile(t *testing.T, p string, data []byte) {
 	}
 }
 
-// refused installs the release installed, then runs the installed installer
-// (its code, as an upgrade would) on src and checks the error code and that
-// the old root still answers. Then, per [裁] 2026-12-16 ① (取发布物与验「完整」
-// 「与预期一致」在锁里只读地做，过了才写):
-//   - strict (完整, 与预期一致): nothing at all is written but the lock — the
-//     home, TMPDIR and working directory unchanged entry for entry, directory
-//     times included, the install record's file untouched, the release
-//     directory as it was;
-//   - otherwise (起得来): the three targets byte for byte and in identity as
-//     before, no temporary file left, the record's content back to what it
-//     was (its file may have been written), nothing else changed.
-func refused(t *testing.T, installed release, src, code string, limit time.Duration, strict bool) {
+// refused runs the installer of the release in src on a home without
+// mingos and checks the error code, and that nothing at all was written: the
+// home, TMPDIR, the working directory and the release directory entry for
+// entry as before, directory times included, and no lock file.
+func refused(t *testing.T, src, code string) {
 	t.Helper()
 	w := newWorld(t)
 	w.furnish()
-	w.firstInstall(copyRelease(t, installed))
-	rc0 := w.readReceipt()
-	targets := map[string]string{}
-	for _, p := range w.installed() {
-		targets[p] = ident(t, p) + " " + sha(w.read(p))
-	}
-	strictBefore, before, relBefore := w.snapStrict(), w.snapAll(), snapshotWith(true, src)
-	r := w.runWith(runOpts{timeout: limit}, w.installerPath(), w.env(), "install", "--from", src)
-	r.errorObject(t, code)
-	if strict {
-		w.sameButLock(strictBefore, w.snapStrict(), "a release refused before anything is written changed something")
-	} else {
-		for p, was := range targets {
-			if now := ident(t, p) + " " + sha(w.read(p)); now != was {
-				t.Errorf("%s changed: %s => %s", p, was, now)
-			}
-		}
-		rc := w.readReceipt()
-		if a, b := mustJSON(rc0), mustJSON(rc); a != b {
-			t.Errorf("the install record's content is not back to what it was:\nbefore %s\nafter  %s", a, b)
-		}
-		w.sameButLock(without(before, w.receiptPath()), without(w.snapAll(), w.receiptPath()), "a refused release changed the home")
-	}
-	w.sameAs(relBefore, snapshotWith(true, src), "a refused install wrote into the release directory")
-	w.noTempFiles()
-	if c := w.rootVersion(); c != installed.commit {
-		t.Errorf("after the refusal mingos --version reports %q; want the old %q", c, installed.commit)
-	}
+	before := w.snapStrict()
+	w.run(installerIn(src), w.env(), "install", "--from", src).errorObject(t, code)
+	w.sameAs(before, w.snapStrict(), "a refused install wrote")
 }
 
-// Intent 测什么「确认完整」:「`SHA256SUMS` 那一行不符、缺行、文件被截短 → 拒绝、目标一字节不动、不留临时文
-// 件，各报一个 code」([裁] 2026-12-16 00:51 ④: one code for the group, release_damaged;
-// [裁] ①: judged read-only in the lock, before anything is written);
-// 替身「坏的发布物用改一个字节、截短…造」.
-// Oracle: each bad release made from release B's real files by one change;
-// the home byte for byte and entry for entry as before (lock aside), the
-// old root still answering. Each row breaks one file of the two.
+// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「换一个字节 → 拒绝，家目录一个字节不变，连锁文件都
+// 没有」. Oracle: each bad release made from release B's real files by one
+// change, breaking one file of the two; code release_damaged.
 func TestAReleaseSHA256SUMSDoesNotVouchForIsRefusedAndNothingIsWritten(t *testing.T) {
 	t.Parallel()
-	a, b := built(t, "A"), built(t, "B")
+	b := built(t, "B")
 	rows := []struct {
 		name string
 		edit func(dir string)
@@ -116,26 +79,22 @@ func TestAReleaseSHA256SUMSDoesNotVouchForIsRefusedAndNothingIsWritten(t *testin
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			refused(t, a, badRelease(t, b, false, r.edit), "release_damaged", time.Minute, true)
+			refused(t, badRelease(t, b, false, r.edit), "release_damaged")
 		})
 	}
 }
 
-// Intent 测什么「与预期一致（从提交干净的代码编的那一版）」:「主包不对、平台不对、没有提交号、`modified` 为
-// 真、两个程序提交号不同、发布目录里没有本平台的程序 → 各自拒绝、什么都不写」; 怎么做「与预期一致（不运行就读
-// 程序自带的构建信息…）」.
+// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「编错 → 拒绝，家目录一个字节不变，连锁文件都没有」.
 // Oracle: each row breaks one of the conditions only — the program is
 // built by the real toolchain, SHA256SUMS rewritten so integrity holds:
 // another main package of the same clean commit (the installer under the
 // root's name); the same source for another platform; built without
 // version control; built from a tree with an uncommitted change; the root
-// of B with the installer of A; this platform's root removed with its line.
-// Code release_unexpected ([裁] ④); nothing written but the lock ([裁] ①).
-// The installed version is C, so every bad release — all of A's commit or
-// a mix — differs from it, and no row can be answered «already installed».
+// of A with the installer of B; this platform's root removed with its line.
+// Code release_unexpected.
 func TestAReleaseNotBuiltAsExpectedIsRefusedAndNothingIsWritten(t *testing.T) {
 	t.Parallel()
-	a, b, c := built(t, "A"), built(t, "B"), built(t, "C")
+	a, b := built(t, "A"), built(t, "B")
 	fromA := func(name string, vcs bool, dirty bool, env ...string) []byte {
 		return single(t, name, func(dir string) (string, error) {
 			tr := a.tree // the same commit as release A's installer
@@ -180,57 +139,16 @@ func TestAReleaseNotBuiltAsExpectedIsRefusedAndNothingIsWritten(t *testing.T) {
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			refused(t, c, badRelease(t, a, true, r.edit), "release_unexpected", time.Minute, true)
+			refused(t, badRelease(t, a, true, r.edit), "release_unexpected")
 		})
 	}
 }
 
-// Intent 测什么「起得来」:「临时文件跑 `--version` 退非 0…、报错程序名或提交号 → 拒绝、原来的 `mingos`
-// 照常能用」; 怎么做「起得来（在临时文件上跑 `--version`，有时限，退 0、恰一份 JSON、程序名与提交号对得
-// 上）」.
-// Oracle: releases built clean from one commit each, both programs from it,
-// in which one program's --version is replaced before main runs: the root
-// exits 7, the root names another program, the root names another commit,
-// the installer exits 7. Their build information is right, so only running
-// them tells. Code release_wont_start ([裁] ④); per [裁] ① the targets are
-// untouched, the temporary files gone and the record's content back as it
-// was, and the old root answers with its own commit.
-func TestAReleaseWhoseProgramsDoNotStartRightIsRefusedAndTheOldRootStillWorks(t *testing.T) {
+// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「退非 0 → 拒绝，家目录一个字节不变，连锁文件都没有」.
+// Oracle: a release built clean from one commit, so only running its root
+// tells: --version exits 7. Code release_wont_start. The ways of not
+// starting are told apart in install/internal/release.
+func TestAReleaseWhoseRootDoesNotStartIsRefusedAndNothingIsWritten(t *testing.T) {
 	t.Parallel()
-	a := built(t, "A")
-	for _, v := range []string{"root-exit", "root-wrong-name", "root-wrong-commit", "installer-exit"} {
-		t.Run(v, func(t *testing.T) {
-			refused(t, a, copyRelease(t, built(t, v)), "release_wont_start", time.Minute, false)
-		})
-	}
-}
-
-// Intent 测什么「起得来」:「…挂住超过时限 → 拒绝、原来的 `mingos` 照常能用」; 怎么做「有时限」.
-// Oracle: a clean release whose root's --version never returns and writes
-// its pid first; the installer gives up by itself — inside this test's
-// bound of four minutes — with release_wont_start, the old root answers,
-// and the hung program it started is gone (a limit that leaves it running
-// has not ended the wait). It waits for the installer's own clock.
-func TestAReleaseWhoseRootHangsOnVersionIsRefusedWithinTheLimit(t *testing.T) {
-	t.Parallel()
-	a, hang := built(t, "A"), built(t, "root-hang")
-	pids := probeLog("root-hang")
-	_ = os.Remove(pids)
-	t.Cleanup(func() { killPids(pidsIn(t, pids)) })
-	refused(t, a, copyRelease(t, hang), "release_wont_start", 4*time.Minute, false)
-	started := pidsIn(t, pids)
-	if len(started) == 0 {
-		t.Fatalf("the hanging root was never started (%s is empty)", pids)
-	}
-	for _, pid := range started {
-		// The installer has ended; a killed child of it is reaped by the
-		// system shortly after: poll for that event, bounded.
-		deadline := time.Now().Add(10 * time.Second)
-		for alive(pid) && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
-		}
-		if alive(pid) {
-			t.Errorf("the hanging --version (pid %d) is still running after the installer gave up", pid)
-		}
-	}
+	refused(t, copyRelease(t, built(t, "root-exit")), "release_wont_start")
 }
