@@ -206,15 +206,18 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 	write("clean.md", "clean")
 	write("d-ZORBLAX/gone.md", "clean")
 	write("d-ZORBLAX/x.md", "a zorblax\nin /Users/someone\n")
+	// A link to a file that is there and clean, under a name that is not:
+	// git keeps the name, not the file.
 	if runtime.GOOS != "windows" { // making a link takes a right of its own there
-		if err := os.Symlink("/Users/someone/x", filepath.Join(scratch, "e-link")); err != nil {
+		if err := os.Symlink("untracked-zorblax.md", filepath.Join(scratch, "e-link")); err != nil {
 			t.Fatal(err)
 		}
 	} else {
-		write("e-link", "/Users/someone/x")
+		write("e-link", "untracked-zorblax.md")
 	}
 	git(t, scratch, "add", ".")
 	write("untracked.md", "a zorblax")
+	write("untracked-zorblax.md", "clean")
 	if err := os.Remove(filepath.Join(scratch, "d-ZORBLAX", "gone.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +229,7 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 		"file 4 of git ls-files: its path holds " + zorblax,
 		"file 4 of git ls-files: line 1 holds " + zorblax,
 		"file 4 of git ls-files: line 2 holds " + home,
-		"e-link: line 1 holds " + home,
+		"e-link: line 1 holds " + zorblax,
 	}; !slices.Equal(got, want) {
 		t.Errorf("the scratch repository gives\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
