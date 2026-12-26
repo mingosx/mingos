@@ -44,7 +44,7 @@ var (
 // Options lists every option the root takes; all are switches.
 var Options = cli.Options{
 	{Name: cli.OptHelp, Short: "-h", Description: "print this description and exit 0; before a word it is the word's --help, passed to the component"},
-	{Name: cli.OptVersion, Description: "print the root's identity (program, version, commit, modified: see identity_fields) and exit 0; before a word it is the word's --version, passed to the component"},
+	{Name: cli.OptVersion, Description: "print the root's identity (program, version, commit, modified) and exit 0; before a word it is the word's --version, passed to the component"},
 	{Name: cli.OptEnd, Description: "end of the root's options: the next argument is the word, even one starting with -"},
 }
 

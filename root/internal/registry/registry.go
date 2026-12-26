@@ -17,47 +17,53 @@ import (
 
 // Word is a word the root can forward.
 type Word struct {
-	Name        string
-	Description string
-	Component   string // the manifest's file name without .json
-	Program     string
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Component   string `json:"component"` // the manifest's file name without .json
+	Program     string `json:"-"`
 }
 
 // Broken is a manifest set aside.
 type Broken struct {
-	File    string // file name inside the components directory
-	Problem contract.Problem
-	Detail  string
+	File    string           `json:"file"` // file name inside the components directory
+	Problem contract.Problem `json:"problem"`
+	Detail  string           `json:"detail"`
 }
 
 // Conflict is a word claimed by more than one component.
 type Conflict struct {
-	Word       string
-	Components []string // sorted
+	Word       string   `json:"word"`
+	Components []string `json:"components"` // sorted
 }
 
-// Registry is the components directory as the root sees it.
+// Registry is the components directory as the root sees it, and as its --help
+// prints it.
 type Registry struct {
-	Words     []Word // sorted by Name; conflicting words are not here
-	Broken    []Broken
-	Conflicts []Conflict
+	Words     []Word     `json:"words"` // sorted by Name; conflicting words are not here
+	Broken    []Broken   `json:"broken"`
+	Conflicts []Conflict `json:"conflicts"`
+}
+
+// Empty is the registry of no component; its lists print as [], not null.
+func Empty() *Registry {
+	return &Registry{Words: []Word{}, Broken: []Broken{}, Conflicts: []Conflict{}}
 }
 
 const suffix = ".json"
 
 // Load reads dir. A directory that does not exist holds no components; one
-// that cannot be read is an error. Each manifest is judged on its own: one
-// that cannot be read or used is set aside, the others count. The programs
-// the manifests point at are not looked at.
+// that cannot be read is an error, and the registry then empty. Each manifest
+// is judged on its own: one that cannot be read or used is set aside, the
+// others count. The programs the manifests point at are not looked at.
 func Load(dir string) (*Registry, error) {
+	r := Empty()
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Registry{}, nil
+		return r, nil
 	}
 	if err != nil {
-		return nil, err
+		return r, err
 	}
-	r := &Registry{}
 	claims := map[string][]Word{}
 	for _, e := range entries { // sorted by file name
 		name := e.Name()

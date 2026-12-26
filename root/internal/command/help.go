@@ -15,38 +15,18 @@ type HelpDoc struct {
 	Usage           string                 `json:"usage"`
 	Description     string                 `json:"description"`
 	Options         cli.Options            `json:"options"`
-	IdentityFields  []FieldDoc             `json:"identity_fields"`
 	ExitCodes       []cli.Exit             `json:"exit_codes"`
 	ErrorCodes      []cli.Code             `json:"error_codes"`
 	Formats         []formatOut            `json:"formats"`
 	Problems        []contract.ProblemInfo `json:"manifest_problems"`
 	ContractVersion string                 `json:"contract_version"`
 	ComponentsDir   dirDoc                 `json:"components_dir"`
-	Words           []wordOut              `json:"words"`
-	Broken          []brokenDoc            `json:"broken"`
-	Conflicts       []conflictDoc          `json:"conflicts"`
+	*registry.Registry
 }
 
 type formatOut struct {
 	Name    string `json:"name"`
 	Version int    `json:"version"`
-}
-
-type wordOut struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Component   string `json:"component"`
-}
-
-type brokenDoc struct {
-	File    string           `json:"file"`
-	Problem contract.Problem `json:"problem"`
-	Detail  string           `json:"detail"`
-}
-
-type conflictDoc struct {
-	Word       string   `json:"word"`
-	Components []string `json:"components"`
 }
 
 // dirDoc is the components directory; Error is set when it could not be
@@ -64,46 +44,23 @@ func dirOut(path string, err error) dirDoc {
 	return doc
 }
 
-func brokenOut(bs []registry.Broken) []brokenDoc {
-	out := []brokenDoc{}
-	for _, b := range bs {
-		out = append(out, brokenDoc{File: b.File, Problem: b.Problem, Detail: b.Detail})
-	}
-	return out
-}
-
 func help(id cli.Identity, base basedir.Env) HelpDoc {
 	h := HelpDoc{
 		Identity:        id,
 		Usage:           Name + " [--help | --version] | " + Name + " [--] <word> [arguments...]",
 		Description:     "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; it keeps no state and reaches no network",
 		Options:         Options,
-		IdentityFields:  IdentityFields,
 		ExitCodes:       cli.Exits,
 		ErrorCodes:      append(Codes, cli.Internal),
 		Formats:         []formatOut{{Name: "manifest", Version: contract.FormatVersion}},
 		Problems:        contract.Problems,
 		ContractVersion: contract.Version,
-		Words:           []wordOut{},
-		Broken:          []brokenDoc{},
-		Conflicts:       []conflictDoc{},
+		Registry:        registry.Empty(),
 	}
 	dir, err := contract.ComponentsDir(base)
-	if err != nil {
-		h.ComponentsDir = dirOut(dir, err)
-		return h
+	if err == nil {
+		h.Registry, err = registry.Load(dir)
 	}
-	reg, err := registry.Load(dir)
 	h.ComponentsDir = dirOut(dir, err)
-	if err != nil {
-		return h
-	}
-	for _, w := range reg.Words {
-		h.Words = append(h.Words, wordOut{Name: w.Name, Description: w.Description, Component: w.Component})
-	}
-	h.Broken = brokenOut(reg.Broken)
-	for _, c := range reg.Conflicts {
-		h.Conflicts = append(h.Conflicts, conflictDoc{Word: c.Word, Components: c.Components})
-	}
 	return h
 }

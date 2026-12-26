@@ -24,9 +24,9 @@ const FormatVersion = 1
 // the root hands it to every component it starts, in EnvVersion.
 const Version = "1"
 
-// Variables the root sets in a component's environment. A component reads
-// them at start-up and removes them from its own environment (Take), so a
-// process it starts does not inherit them.
+// Variables the root sets in a component's environment. A component takes
+// both out of its own at start-up (Take), so that no process it starts
+// inherits them.
 const (
 	EnvDepth   = "MINGOS_DISPATCH_DEPTH"
 	EnvVersion = "MINGOS_CONTRACT_VERSION"
@@ -52,14 +52,14 @@ type Problem string
 
 // The problems a manifest can have; Problems describes each.
 const (
-	ProblemUnparsable           Problem = "unparsable"
+	ProblemUnreadable           Problem = "unreadable"
 	ProblemTooNew               Problem = "too_new"
+	ProblemUnparsable           Problem = "unparsable"
 	ProblemUnknownField         Problem = "unknown_field"
 	ProblemProgramNotAbsolute   Problem = "program_not_absolute"
 	ProblemProgramNotExe        Problem = "program_not_exe"
 	ProblemInvalidWord          Problem = "invalid_word"
 	ProblemInvalidComponentName Problem = "invalid_component_name"
-	ProblemUnreadable           Problem = "unreadable"
 )
 
 // ProblemInfo says when a manifest has a problem.
@@ -68,12 +68,12 @@ type ProblemInfo struct {
 	Meaning string  `json:"meaning"`
 }
 
-// Problems is the one table of the problems, in the order a manifest is
-// judged: every Problem has its row here.
+// Problems is the one table of the problems: of a manifest with several, the
+// first here is told. Too new is one whose two versions can be read.
 var Problems = []ProblemInfo{
 	{ProblemUnreadable, "the file cannot be read at all: a link to nothing, a directory, no permission"},
-	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object; text that is not UTF-8; or a known field of the wrong type"},
 	{ProblemTooNew, "min_reader_version is above the format version this reader knows"},
+	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object; text that is not UTF-8; or a known field of the wrong type"},
 	{ProblemUnknownField, "a field this format version does not know, in a manifest not written by a newer version"},
 	{ProblemProgramNotAbsolute, "program is not an absolute path"},
 	{ProblemProgramNotExe, "on Windows, program does not end in .exe"},

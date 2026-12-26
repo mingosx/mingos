@@ -65,7 +65,7 @@ func (r Receipt) Owned() map[string]map[string]bool {
 // AllFiles are the installed files and those of the install in flight.
 func (r Receipt) AllFiles() []File {
 	if r.Pending == nil {
-		return slices.Clone(r.Files)
+		return r.Files
 	}
 	return slices.Concat(r.Files, r.Pending.Files)
 }
@@ -74,7 +74,7 @@ func (r Receipt) AllFiles() []File {
 // flight makes.
 func (r Receipt) AllDirs() []string {
 	if r.Pending == nil {
-		return slices.Clone(r.Dirs)
+		return r.Dirs
 	}
 	return slices.Concat(r.Dirs, r.Pending.Dirs)
 }

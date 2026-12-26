@@ -10,22 +10,6 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// FieldDoc describes one field of the root's outputs.
-type FieldDoc struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
-}
-
-// IdentityFields describes the fields of cli.Identity, which
-// --version prints alone and --help and every error object carry.
-var IdentityFields = []FieldDoc{
-	{"program", "string", "always " + Name + ": the output is the root's, not a forwarded component's"},
-	{"version", "string", "the root's program version"},
-	{"commit", "string", "the commit the root was built from; empty when the build recorded none (built with -buildvcs=false, or by default outside a git checkout)"},
-	{"modified", "boolean or null", "true: that tree had uncommitted changes; false: it had none; null: the build recorded nothing about it, so whether the tree was clean is not known"},
-}
-
 // Input is everything the entry read from the outside world.
 type Input struct {
 	Args []string    // the arguments after the program name
@@ -116,7 +100,7 @@ func notClaimed(o cli.Output, reg *registry.Registry, dir, word string) int {
 				"%q is claimed by %d components; it is not forwarded until one does", word, len(c.Components)))
 		}
 	}
-	details := map[string]any{"word": word, "components_dir": dirOut(dir, nil), "broken": brokenOut(reg.Broken)}
+	details := map[string]any{"word": word, "components_dir": dirOut(dir, nil), "broken": reg.Broken}
 	if len(reg.Broken) == 0 {
 		return o.Fail(cli.ExitUsage, CodeWordNotFound.Fail(details, "no installed component claims %q", word))
 	}

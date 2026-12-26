@@ -6,7 +6,7 @@ the root reads every manifest on each call and forwards a word to the
 program that claims it. The Go package beside this file
 (`github.com/mingosx/mingos/root/contract`) reads and judges manifests
 (`Decode`, `ValidName`), says where the directory is (`ComponentsDir`) and
-reads what the root hands a component (`Take`).
+takes what the root adds out of a component's environment (`Take`).
 
 ## Where
 
@@ -84,9 +84,11 @@ the program; on Windows it starts it as a child, waits, and exits with its
 exit code). The environment is the caller's, plus two variables, each
 exactly once:
 
-- `MINGOS_CONTRACT_VERSION`: the version of this contract, now `1`. A
-  component that cannot work with it refuses; a component started by a
-  host directly sees no such variable.
+- `MINGOS_CONTRACT_VERSION`: the version of this contract, now `1`. With
+  one version there is nothing to judge: a component does not look at it,
+  and `Take` takes it out together with the depth. The change that raises
+  the contract to version 2 adds the judging, in the root and in the
+  components at once.
 - `MINGOS_DISPATCH_DEPTH`: how many times the root has forwarded on the
   way here, counting this time. The root refuses to forward when the count
   would reach 8 (`dispatch_depth_exceeded`). That ends the loops that pass
@@ -105,12 +107,12 @@ exactly once:
 3. An upgrade has two commit points, the program and the manifest: when
    words are added, replace the program first; when words are removed,
    replace the manifest first; both at once takes three steps.
-4. At start-up, read both variables and remove them from its own
-   environment before starting anything (`Take` does both), so that a
+4. At start-up, take both variables out of its own environment before
+   starting anything (`Take` does, and gives the depth), so that a
    session it starts that calls `mingos` again begins counting from 1.
    Left in place, the depth piles up across nested sessions until a
    legitimate call is refused.
-5. Once it has read and removed the two variables, it never calls through
+5. Once it has taken the two variables out, it never calls through
    the root a word that may lead back to itself — its own words, and
    another component's word whose work calls back into it (A calling B
    while B calls A). Every pass through it starts the count again from 1,

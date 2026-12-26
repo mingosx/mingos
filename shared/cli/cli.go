@@ -112,7 +112,8 @@ func (c Code) Fail(details any, format string, args ...any) *Error {
 	return &Error{Type: "error", Code: c.Code, Message: fmt.Sprintf(format, args...), Hint: c.Hint, Details: details}
 }
 
-// Output is where a program writes the one JSON object of a call.
+// Output is where a program writes the one JSON object of a call, and the
+// identity the object carries.
 type Output struct {
 	Identity Identity
 	Stdout   io.Writer

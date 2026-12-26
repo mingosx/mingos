@@ -24,7 +24,9 @@ type Word struct {
 	Arguments string   `json:"arguments"`
 }
 
-// Words are the installer's words, those its manifest claims.
+// Words are the installer's words with what its command takes after each. The
+// words themselves stand in the table of the programs (package layout), which
+// the manifest is written from.
 var Words = []Word{
 	{layout.Install, []string{optFrom}, "none yet: a later version takes the name of a component to install"},
 	{layout.Uninstall, []string{}, "none"},
