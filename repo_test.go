@@ -399,6 +399,21 @@ func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T)
 	}
 }
 
+// Intent 2026-12-19 测什么「AI 一律用完整路径调 mingos」. Oracle: the root's two places, as
+// install/internal/layout's tests write them out, spelled the way each
+// system's shell reads them.
+func TestTheSkillGivesTheRootsPlaces(t *testing.T) {
+	skill, err := os.ReadFile("plugins/luban/skills/mingos/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, place := range []string{`"$HOME/.local/bin/mingos" --version`, `& "$env:LOCALAPPDATA\Programs\mingos\mingos.exe" --version`} {
+		if !strings.Contains(string(skill), place) {
+			t.Errorf("the skill does not run %s", place)
+		}
+	}
+}
+
 // systems are what mingos is released for; a test package is built of
 // other files on each.
 var systems = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}

@@ -57,7 +57,10 @@ func newPage(t *testing.T, files map[string][]byte, faults map[string]fault) *pa
 	t.Helper()
 	p := &page{}
 	files = whole(files)
-	root := projectRoot(t)
+	root, err := projectRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		dir, name, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		p.mu.Lock()

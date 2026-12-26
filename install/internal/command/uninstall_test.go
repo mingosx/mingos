@@ -98,6 +98,7 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 		{"install --from d --from d", "option --from is given twice"},
 		{"--version=1", "option --version is a switch"},
 		{"install -- --from d", "install takes no argument"},
+		{"uninstall -- --help", "uninstall takes no argument"},
 	} {
 		t.Run(r.args, func(t *testing.T) {
 			f := newHome(t).fails(t, strings.Fields(r.args)...)
@@ -105,6 +106,29 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 				t.Errorf("exit %d, %+v; want 2 and a usage error saying %s", f.exit, f, r.says)
 			}
 		})
+	}
+}
+
+// 开发标准「3.5」「3.6」. Oracle: --help and --version, where the command takes them,
+// are answered with 0 before anything is looked at, a home not even named;
+// where --from takes its value they are that value, and = and a last -- change
+// nothing: a directory that is not there.
+func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
+	for args, holds := range map[string]string{
+		"--help": "exit_codes", "-h": "exit_codes", "install --help": "exit_codes", "uninstall -h": "exit_codes",
+		"install --from d --help": "exit_codes", "--bogus --help": "exit_codes", "--version": "commit", "install --version": "commit",
+	} {
+		var out bytes.Buffer
+		code := command.Run(command.Input{Args: strings.Fields(args), Stdout: &out})
+		var answer map[string]any
+		if err := json.Unmarshal(out.Bytes(), &answer); err != nil || code != 0 || answer[holds] == nil {
+			t.Errorf("%s: exit %d, %.200s; want 0 and %s", args, code, out.Bytes(), holds)
+		}
+	}
+	for _, args := range []string{"install --from --help", "install --from=gone", "install --from gone --"} {
+		if f := newHome(t).fails(t, strings.Fields(args)...); f.Code != "no_source" || f.exit != 3 {
+			t.Errorf("%s: exit %d, %s; want 3 and no_source", args, f.exit, f.Code)
+		}
 	}
 }
 

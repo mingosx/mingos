@@ -16,20 +16,20 @@ func TestTheInstallLineKnowsAppleSiliconInATranslatedTerminal(t *testing.T) {
 	t.Parallel()
 	rel := built(t, "A")
 	w := newWorld(t)
-	w.writeFile(filepath.Join(w.aux, "uname"), `#!/bin/sh
+	w.writeFile(filepath.Join(w.aux, "uname"), []byte(`#!/bin/sh
 case "$*" in
 -m | -p) echo x86_64 ;;
 -sm | -ms | "-s -m" | "-m -s") echo Darwin x86_64 ;;
 *) echo Darwin ;;
 esac
-`, 0o755)
-	w.writeFile(filepath.Join(w.aux, "sysctl"), `#!/bin/sh
+`), 0o755)
+	w.writeFile(filepath.Join(w.aux, "sysctl"), []byte(`#!/bin/sh
 case "$*" in
 -*n*sysctl.proc_translated) echo 1 ;;
 *sysctl.proc_translated) echo sysctl.proc_translated: 1 ;;
 *) exec /usr/sbin/sysctl "$@" ;;
 esac
-`, 0o755)
+`), 0o755)
 	p := newPage(t, rel.files, nil)
 	env := w.withPath(w.aux + ":/usr/bin:/bin:/usr/sbin:/sbin")
 	if r := w.run("/bin/sh", env, "-c", p.local(installLine)); r.code != 0 {

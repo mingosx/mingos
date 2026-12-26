@@ -367,7 +367,7 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 		{installLine, "install.ps1", missing, b.files},
 		{installLine, "install.ps1", cut, b.files},
 		{installLine, sumsName, missing, b.files},
-		{installLine, fmFormatName, missing, b.files},
+		{installLine, formatName, missing, b.files},
 		{installLine, root, cut, b.files},
 		{installLine, installer, cut, b.files},
 		{installLine, root, "has a byte changed", withFile(b.files, root, flipLast(b.files[root]))},
@@ -492,7 +492,7 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"install.ps1", "uninstall.ps1"} {
-		data, err := os.ReadFile(filepath.Join(projectRoot(t), name))
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", name))
 		if err != nil {
 			t.Errorf("the repository root holds no %s: %v", name, err)
 			continue

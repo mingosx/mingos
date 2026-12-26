@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,13 +40,17 @@ func manifestJSON(reader, writer int, program, extra string, words ...string) st
 // *contract.Error whose Problem is the literal code help will show.
 func TestDecodeJudgesOneManifest(t *testing.T) {
 	good := manifestJSON(known, known, "/opt/c/bin/c", "", "context", "a1")
-	m, err := contract.Decode([]byte(good))
-	if err != nil {
-		t.Fatalf("good manifest: %v\n%s", err, good)
-	}
-	wantWords := []contract.Word{{Name: "context", Description: "says context"}, {Name: "a1", Description: "says a1"}}
-	if m.Program != "/opt/c/bin/c" || !reflect.DeepEqual(m.Words, wantWords) {
-		t.Errorf("good manifest decoded to %+v; want program /opt/c/bin/c and words %+v", m, wantWords)
+	for name, r := range map[string]struct {
+		data  string
+		words []contract.Word
+	}{
+		"good":                               {good, []contract.Word{{Name: "context", Description: "says context"}, {Name: "a1", Description: "says a1"}}},
+		"no word":                            {manifestJSON(known, known, "/opt/c/bin/c", ""), nil},
+		"an unknown field of a newer writer": {manifestJSON(known, known+1, "/opt/c/bin/c", `, "icon": "c.png"`, "context"), []contract.Word{{Name: "context", Description: "says context"}}},
+	} {
+		if m, err := contract.Decode([]byte(r.data)); err != nil || m.Program != "/opt/c/bin/c" || !slices.Equal(m.Words, r.words) {
+			t.Errorf("%s: %+v, %v; want program /opt/c/bin/c and words %+v", name, m, err, r.words)
+		}
 	}
 
 	rows := []struct {
@@ -98,22 +103,6 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 				t.Errorf("problem %q; want %q\n%s", e.Problem, r.want, r.data)
 			}
 		})
-	}
-}
-
-// Plan 「五」第 1 样: 「写者版本高而读者版本不高的，照常用、不认识的项忽略」(开发标准 4.1).
-// Oracle: a manifest written by a newer version that old readers may still
-// read decodes, its unknown field ignored, its known fields intact — the
-// same unknown field that the previous test showed is refused when the
-// writer is not newer.
-func TestNewerWriterUnknownFieldIsIgnored(t *testing.T) {
-	data := manifestJSON(known, known+1, "/opt/c/bin/c", `, "icon": "c.png"`, "context")
-	m, err := contract.Decode([]byte(data))
-	if err != nil {
-		t.Fatalf("Decode: %v\n%s", err, data)
-	}
-	if m.Program != "/opt/c/bin/c" || len(m.Words) != 1 || m.Words[0].Name != "context" {
-		t.Errorf("decoded %+v; want program /opt/c/bin/c and the word context", m)
 	}
 }
 
@@ -185,14 +174,5 @@ func TestPublishedSamplesDecodeToTheOutcomeTheirNameStates(t *testing.T) {
 		if !seen[want] {
 			t.Errorf("no published sample for %q in root/contract/samples", want)
 		}
-	}
-}
-
-// Plan 第 1 样「`words`（它认领的词与各一句话说明，可以为空）」(review r4 L2). Oracle: a
-// manifest claiming no word decodes, with no words.
-func TestAManifestClaimingNoWordIsGood(t *testing.T) {
-	m, err := contract.Decode([]byte(manifestJSON(known, known, "/opt/c/bin/c", "")))
-	if err != nil || len(m.Words) != 0 || m.Program != "/opt/c/bin/c" {
-		t.Errorf("a manifest claiming no words: %+v, %v; want it decoded with its program and no words", m, err)
 	}
 }

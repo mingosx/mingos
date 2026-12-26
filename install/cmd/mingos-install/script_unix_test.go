@@ -56,8 +56,9 @@ func (w *world) done(p *page, line string) result {
 func (w *world) nothingLeft() {
 	w.t.Helper()
 	for _, dir := range []string{w.tmp, w.cwd} {
-		for p := range without(snapshot(dir), dir) {
-			w.t.Errorf("%s is left behind", p)
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) > 0 {
+			w.t.Errorf("%s holds %v (%v); want nothing left behind", dir, entries, err)
 		}
 	}
 }
@@ -79,8 +80,8 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	if len(during) == 0 {
 		t.Errorf("TMPDIR was empty while the release was downloaded: it went somewhere this test does not see")
 	}
-	own := append(w.installed(), w.receiptPath(), w.lockPath())
-	for p := range w.snap() {
+	own := []string{w.rootPath(), w.installerPath(), w.manifestPath(), w.receiptPath(), w.lockPath()}
+	for p := range snapshot(w.home) {
 		if !slices.ContainsFunc(own, func(o string) bool { return o == p || strings.HasPrefix(o, p+"/") }) {
 			t.Errorf("the install line left %s in the home", p)
 		}
@@ -107,12 +108,12 @@ func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 	w := newWorld(t)
 	p := newPage(t, built(t, "A").files, nil)
 	w.done(p, installLine)
-	before := snapshotWith(true, w.home)
+	before := snapshot(w.home)
 	r := w.lineWithoutTMPDIR(p, installLine)
 	if r.code != 0 || !strings.Contains(string(r.stdout), `"already_installed"`) {
 		t.Errorf("the second run exited %d; want 0 and already_installed\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
 	}
-	w.sameAs(before, snapshotWith(true, w.home), "the second run wrote")
+	w.same(before, snapshot(w.home), "the second run wrote")
 }
 
 // Intent 2026-12-26 测什么「卸载脚本（三系统）…→ 放过的文件含锁都不在，同目录里别人的文件还在；没装过时再卸一次，也
@@ -124,17 +125,17 @@ func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	w := newWorld(t)
 	w.furnish()
 	p := newPage(t, built(t, "A").files, nil)
-	before := w.snap()
+	before := snapshot(w.home)
 	w.done(p, installLine)
 	if !exists(w.rootPath()) {
 		t.Errorf("control: the install line installed no root")
 	}
-	for _, when := range []string{"over an install", "with nothing installed"} {
+	for range 2 { // over an install, and with nothing installed
 		w.done(p, uninstallLine)
 		if !slices.Contains(p.askedFor(), "uninstall.sh") || !slices.Contains(p.askedFor(), sumsName) {
 			t.Errorf("control: uninstall.sh was not fetched, or no release: %q", p.askedFor())
 		}
-		w.sameAfterUninstall(before, w.snap(), "the uninstall line "+when+" left the home different")
+		w.asBefore(before)
 	}
 }
 
@@ -149,7 +150,7 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 	a, b := built(t, "A"), built(t, "B")
 	w := newWorld(t)
 	w.done(newPage(t, a.files, nil), installLine)
-	before := snapshotWith(true, w.home)
+	before := snapshot(w.home)
 	type row struct {
 		line, file string
 		fault      fault
@@ -160,7 +161,7 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 		{installLine, "install.sh", missing}, {installLine, "install.sh", cut},
 		{uninstallLine, "uninstall.sh", missing}, {uninstallLine, "uninstall.sh", cut},
 	}
-	for _, file := range []string{sumsName, fmFormatName, relName(rootProg), relName(installerProg)} {
+	for _, file := range []string{sumsName, formatName, relName(rootProg), relName(installerProg)} {
 		rows = append(rows, row{installLine, file, missing}, row{installLine, file, cut})
 	}
 	for _, r := range rows {
@@ -175,9 +176,9 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 			if !slices.Contains(p.askedFor(), r.file) {
 				t.Errorf("control: %s was never asked for (%q)", r.file, p.askedFor())
 			}
-			w.sameAs(before, snapshotWith(true, w.home), "a failed download changed the home")
+			w.same(before, snapshot(w.home), "a failed download changed the home")
 			w.nothingLeft()
-			if c := w.rootVersion(); c != a.commit {
+			if c := w.commit(); c != a.commit {
 				t.Errorf("the installed root reports commit %q; want %q", c, a.commit)
 			}
 		})
@@ -212,7 +213,7 @@ func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 	for _, program := range []string{rootProg, installerProg} {
 		t.Run(program, func(t *testing.T) {
 			w := newWorld(t)
-			before := snapshotWith(true, w.home)
+			before := snapshot(w.home)
 			p := newPage(t, withFile(rel.files, relName(program), flipLast(rel.files[relName(program)])), nil)
 			if r := w.line(p, installLine); r.code == 0 {
 				t.Errorf("a changed %s went through\nstdout: %s", program, r.stdout)
@@ -220,7 +221,7 @@ func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 			if !slices.Contains(p.askedFor(), relName(program)) {
 				t.Errorf("control: %s was never asked for (%q)", relName(program), p.askedFor())
 			}
-			w.sameAs(before, snapshotWith(true, w.home), "a refused release changed the home")
+			w.same(before, snapshot(w.home), "a refused release changed the home")
 			w.nothingLeft()
 		})
 	}
@@ -234,23 +235,23 @@ func TestAScriptCutShortRunsNothing(t *testing.T) {
 	w := newWorld(t)
 	p := newPage(t, built(t, "A").files, nil)
 	for _, name := range []string{"install.sh", "uninstall.sh"} {
-		data, err := os.ReadFile(filepath.Join(projectRoot(t), name))
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", name))
 		if err != nil {
 			t.Errorf("the repository root holds no %s: %v", name, err)
 			continue
 		}
 		lines := strings.SplitAfter(strings.TrimRight(p.local(string(data)), "\n"), "\n")
 		sh := func(script string) {
-			w.runWith(runOpts{stdin: strings.NewReader(script)}, "/bin/sh", w.shellEnv())
+			w.feed(strings.NewReader(script), "/bin/sh", w.shellEnv())
 		}
-		before := w.snapStrict()
+		before := w.strict()
 		for n := 1; n < len(lines); n++ {
 			sh(strings.Join(lines[:n], ""))
 			if asked := p.askedFor(); len(asked) != 0 {
 				t.Fatalf("%s cut after line %d of %d asked for %q", name, n, len(lines), asked)
 			}
 		}
-		w.sameAs(before, w.snapStrict(), name+" cut short wrote")
+		w.same(before, w.strict(), name+" cut short wrote")
 		sh(strings.Join(lines, ""))
 		if !slices.Contains(p.askedFor(), sumsName) {
 			t.Errorf("control: %s whole asked for no release (%q)", name, p.askedFor())
