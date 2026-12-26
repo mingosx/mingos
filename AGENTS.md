@@ -75,9 +75,9 @@
 在托管机器上走 `.github/workflows/release.yml`，只能手动触发、只认主干；开发机上不编、不发。每次发版先把 `root/cmd/mingos/main.go` 与 `install/cmd/mingos-install/main.go` 的 `version` 一起抬一个次版本号，经 PR 合进主干。会话里 AI 用机器号按两次（起法照「合回走 PR」第 3 步）：
 
 1. `gh workflow run release.yml -f stage=draft`：发的是主干此刻的头。编与扫词 → macOS 26、27 跑全部测试，六台（合并队列那四台加这两台）照 README 的行先装线上那一版、再装这一版、再卸 → 来源证明 → 建草稿。草稿在，就等于前面全绿。`gh run view <运行号> --log` 的末尾有草稿号（`draft_id`）、清单与清单的指纹（`fingerprint`），把清单摆给他看。日志里没交出草稿号的草稿一律作废，下一趟会先删掉它。
-2. 他说「发」，才按 `gh workflow run release.yml -f stage=publish -f draft_id=<草稿号> -f fingerprint=<指纹>`：再读一遍清单，指纹不同就拒；相同就公开、读回，再在四台上照 README 原句装、卸。清单第一行是标签、目标提交、是不是预发布，下面是十个文件的指纹与名字：看过之后这里面哪一样变了，指纹都会变。
+2. 他说「发」，才按 `gh workflow run release.yml -f stage=publish -f draft_id=<草稿号> -f fingerprint=<指纹>`：再读一遍清单，指纹不同就拒；相同就公开、读回，再在四台上照 README 原句装、卸。公开那一步的日志里读到 `draft=false immutable=true` 才算对；读到 `immutable=false`（那一步照样是绿的）就是仓库的「发布后不可改」没开着，报给主会话。清单第一行是标签、目标提交、是不是预发布，下面是十个文件的指纹与名字：看过之后这里面哪一样变了，指纹都会变。
 
-红了：取脚本偶尔回 503（raw.githubusercontent.com），`gh run rerun <运行号> --failed` 重跑红的那几台。公开那一步红了原样重跑：已经公开的只读回、什么都不写。草稿的提交与主干头之间改过 `.github/workflows/` 的，GitHub 不许这趟运行的令牌公开它，重起一次草稿。公开之后标签与文件谁都改不了、版本号永不能重用，毛病在下一版修。
+红了：取脚本偶尔回 503（raw.githubusercontent.com），`gh run rerun <运行号> --failed` 重跑红的那几台；这个版本公开过之后，旧的起草稿那趟不再重跑（`--failed` 不会再查标签用没用过）。公开那一步红了原样重跑：已经公开的只读回、什么都不写。草稿的提交与主干头之间改过 `.github/workflows/` 的，GitHub 不许这趟运行的令牌公开它，重起一次草稿。仓库要一直开着「发布后不可改」：开着，公开之后标签与文件才谁都改不了。用过的版本号永不重用，毛病在下一版修。
 
 ## 已知依赖与缺口
 
