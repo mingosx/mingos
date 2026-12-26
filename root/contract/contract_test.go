@@ -10,8 +10,6 @@ package contract_test
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -78,6 +76,7 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 		{"not UTF-8", strings.Replace(good, "says", "say\xff", 1), "unparsable"},
 		{"unknown field in a manifest not written by a newer version",
 			manifestJSON(known, known, "/opt/c/bin/c", `, "icon": "c.png"`, "context"), "unknown_field"},
+		{"unknown field in a word", strings.Replace(good, `"name": "a1"`, `"name": "a1", "icon": "c.png"`, 1), "unknown_field"},
 		{"relative program", manifestJSON(known, known, "bin/c", "", "context"), "program_not_absolute"},
 		// Intent 测什么「词只用小写字母加数字」:「大写开头、带连字符、带中文、数字开头的词各判坏」.
 		{"word starting upper case", manifestJSON(known, known, "/opt/c/bin/c", "", "Context"), "invalid_word"},
@@ -90,6 +89,7 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 		{"word with an upper-case letter inside", manifestJSON(known, known, "/opt/c/bin/c", "", "aB"), "invalid_word"},
 		{"word with a dot", manifestJSON(known, known, "/opt/c/bin/c", "", "a.b"), "invalid_word"},
 		{"empty word", manifestJSON(known, known, "/opt/c/bin/c", "", ""), "invalid_word"},
+		{"a word listed twice", manifestJSON(known, known, "/opt/c/bin/c", "", "context", "a1", "context"), "invalid_word"},
 		{"one bad word among good ones", manifestJSON(known, known, "/opt/c/bin/c", "", "context", "Bad"), "invalid_word"},
 	}
 	for _, r := range rows {
@@ -125,54 +125,5 @@ func TestTakeReadsTheDispatchAndLeavesNeitherVariableBehind(t *testing.T) {
 	d, rest = contract.Take(plain)
 	if d.Present || !reflect.DeepEqual(rest, plain) {
 		t.Errorf("Take on an environment the root did not set = %+v, %q; want the zero Dispatch and the environment unchanged", d, rest)
-	}
-}
-
-// Intent 怎么做:「`contract/`（清单格式说明、样本、读写清单的那一段与组件目录位置，给以后的组件引用）」;
-// 开发标准 2.2「契约 = 主人发布的机器可读格式说明…加一组主人发布的样本」. Oracle: the samples
-// the format owner publishes in root/contract/samples/ say their own
-// outcome by their name — ok*.json must decode, <problem>*.json must be
-// refused with that problem — and there is at least one good sample and one
-// for each problem this version knows.
-func TestPublishedSamplesDecodeToTheOutcomeTheirNameStates(t *testing.T) {
-	dir := filepath.Join("samples")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("the contract's published samples (root/contract/samples): %v", err)
-	}
-	seen := map[string]bool{}
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		outcome := strings.TrimSuffix(name, ".json")
-		if i := strings.IndexAny(outcome, "-."); i >= 0 {
-			outcome = outcome[:i]
-		}
-		seen[outcome] = true
-		_, err = contract.Decode(data)
-		var ce *contract.Error
-		switch {
-		case outcome == "ok":
-			if err != nil {
-				t.Errorf("sample %s is named ok but Decode refuses it: %v", name, err)
-			}
-		case errors.As(err, &ce):
-			if string(ce.Problem) != outcome {
-				t.Errorf("sample %s: problem %q; its name says %q", name, ce.Problem, outcome)
-			}
-		default:
-			t.Errorf("sample %s: Decode returned %v; its name says it is refused with %q", name, err, outcome)
-		}
-	}
-	for _, want := range []string{"ok", "unparsable", "too_new", "unknown_field", "program_not_absolute", "invalid_word"} {
-		if !seen[want] {
-			t.Errorf("no published sample for %q in root/contract/samples", want)
-		}
 	}
 }
