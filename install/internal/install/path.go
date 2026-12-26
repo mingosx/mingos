@@ -9,7 +9,7 @@ import (
 // directory however spelled: a trailing slash, a link, other case where the
 // disk folds it — and which mingos, if any, PATH finds before it. Entries
 // that are not absolute paths (an empty one, ".") name the working
-// directory, which never counts (开发标准 2.5).
+// directory, which never counts.
 func lookPath(pathList, root string) (onPath bool, shadowedBy string) {
 	dir, name := filepath.Dir(root), filepath.Base(root)
 	for _, entry := range filepath.SplitList(pathList) {

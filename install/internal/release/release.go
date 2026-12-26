@@ -50,7 +50,7 @@ type Release struct {
 
 // Take reads FORMAT, then SHA256SUMS to its end and this platform's build of
 // each of programs out of the release directory dir, and judges them.
-// Failures come back as *program.Error: no_source when dir is not a
+// Failures come back as *cli.Error: no_source when dir is not a
 // directory, release_too_new when FORMAT names a version newer than this
 // installer reads (checked before anything else of the release is read),
 // release_damaged and release_unexpected as the package documentation says,

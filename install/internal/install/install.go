@@ -31,7 +31,7 @@
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.
 //
-// Known gaps, by ruling: a first install stopped after making the record's
+// Known gaps: a first install stopped after making the record's
 // directory and before the record lands leaves directories no record names.
 // An uninstall then clears the record's temporary file, if there, says it is
 // done and leaves the directories, empty. An uninstall stopped after

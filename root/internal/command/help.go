@@ -7,12 +7,9 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// HelpDoc is the root's only self-description: what it is, its options,
-// the identity fields every output carries,
-// its exit codes and error codes, the format it owns with every problem a
-// manifest can have, and what the components directory holds
-// right now. It reads the manifests through the same registry forwarding
-// uses and starts no component.
+// HelpDoc is the root's only self-description, what the components directory
+// holds right now included. It reads the manifests through the same registry
+// forwarding uses and starts no component.
 type HelpDoc struct {
 	cli.Identity
 	Usage           string                 `json:"usage"`

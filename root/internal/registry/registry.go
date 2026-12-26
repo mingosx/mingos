@@ -46,10 +46,9 @@ type Registry struct {
 const suffix = ".json"
 
 // Load reads dir. A directory that does not exist holds no components; one
-// that cannot be read is an error.
-// Each manifest is judged on its own: one that cannot be read or used is
-// set aside, the others count. The programs the manifests point at are not
-// looked at.
+// that cannot be read is an error. Each manifest is judged on its own: one
+// that cannot be read or used is set aside, the others count. The programs
+// the manifests point at are not looked at.
 func Load(dir string) (*Registry, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {

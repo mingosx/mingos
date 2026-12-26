@@ -1,11 +1,12 @@
 // Package command is the root's command: its definition (options, error
-// codes), the parsing of a command line, the self-description
-// --help prints, and forwarding a word to the component that claims it.
+// codes), the parsing of a command line, the self-description --help prints,
+// and forwarding a word to the component that claims it.
 //
 // The root only forwards and describes itself: it keeps no state, starts
 // nothing but the claimed program, never reaches the network and knows no
 // host. Every output is machine-readable — exactly one JSON object on
-// stdout, nothing on stderr — and carries the root's identity.
+// stdout, nothing on stderr unless stdout takes none — and carries the root's
+// identity.
 package command
 
 import (

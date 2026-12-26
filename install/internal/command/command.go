@@ -1,9 +1,10 @@
 // Package command is the installer's command: its one definition (words,
-// options), the parsing of a command line, the
-// self-description --help prints, and the outputs.
+// options), the parsing of a command line, the self-description --help
+// prints, and carrying out a word.
 //
 // Every output is machine-readable — exactly one JSON object on stdout,
-// nothing on stderr — and carries the installer's identity.
+// nothing on stderr unless stdout takes none — and carries the installer's
+// identity.
 package command
 
 import (

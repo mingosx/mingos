@@ -6,9 +6,7 @@ the root reads every manifest on each call and forwards a word to the
 program that claims it. The Go package beside this file
 (`github.com/mingosx/mingos/root/contract`) reads and judges manifests
 (`Decode`, `ValidName`), says where the directory is (`ComponentsDir`) and
-reads what the root hands a component (`Take`); `samples/` holds the
-owner's samples, each named after the outcome it must give (`ok*.json`
-decodes, `<problem>*.json` is refused with that problem).
+reads what the root hands a component (`Take`).
 
 ## Where
 
@@ -38,6 +36,9 @@ letters and digits.
   it ends in `.exe`. It is a stable path: an upgrade replaces the file at
   the same path.
 - `words` (list, may be empty): each word with its one-line description.
+
+Field names are spelled exactly as here, letter case included: `Program` is
+not `program`.
 
 ## How the root judges a manifest
 

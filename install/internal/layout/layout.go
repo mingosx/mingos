@@ -44,8 +44,8 @@ var (
 
 // Places are the absolute paths of everything the installer reads and
 // writes on this system, built on the base directories. The two programs
-// have a name each for what concerns that one; whatever concerns them all,
-// and so what is printed of them, goes by Programs.
+// have a name each for what concerns that one; what concerns every program
+// goes by Programs.
 type Places struct {
 	Root      Program // on PATH
 	Installer Program // off PATH

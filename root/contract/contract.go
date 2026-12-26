@@ -1,9 +1,8 @@
 // Package contract is the root's contract with the components: the format
 // of the manifest each component puts into the components directory, where
 // that directory is, and the two variables the root sets when it starts a
-// component. FORMAT.md beside this file describes the format in prose and
-// samples/ holds the owner's published samples; components import this
-// package instead of writing the format again.
+// component. FORMAT.md beside this file describes the format in prose;
+// components import this package instead of writing the format again.
 package contract
 
 import (
@@ -99,8 +98,9 @@ func refuse(p Problem, format string, args ...any) error {
 // newer format is too new, whatever else is in it). Then a key held twice in
 // any object makes the manifest unparsable, whoever wrote it — readers differ
 // in which copy they keep, so no copy is trusted — and so does text that is
-// not UTF-8. A field this version does not know is refused unless a newer
-// version wrote the manifest, in which case it is ignored.
+// not UTF-8. A field this version does not know, one spelled in another
+// letter case included, is refused unless a newer version wrote the manifest,
+// in which case it is ignored.
 func Decode(data []byte) (Manifest, error) {
 	type versions struct { // the name an error gives
 		Reader *int `json:"min_reader_version"`

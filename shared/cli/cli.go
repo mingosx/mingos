@@ -53,11 +53,10 @@ func NewIdentity(program string, build *debug.BuildInfo) Identity {
 
 // The exit codes of every program.
 const (
-	ExitOK        = 0
-	ExitAttention = 1
-	ExitUsage     = 2 // judged from the command definition alone
-	ExitFailed    = 3
-	ExitInternal  = 4
+	ExitOK       = 0
+	ExitUsage    = 2 // judged from the command definition alone
+	ExitFailed   = 3
+	ExitInternal = 4
 )
 
 // Exit is what a program's self-description says about one exit code.
@@ -70,7 +69,6 @@ type Exit struct {
 // Exits are the exit codes, as every self-description lists them.
 var Exits = []Exit{
 	{ExitOK, "ok", "done, or it already was; help or version printed"},
-	{ExitAttention, "attention", "done, and the result needs the caller, or only part was done"},
 	{ExitUsage, "usage", "the command line is wrong"},
 	{ExitFailed, "failed", "not done (the error object's code says why), or the result could not be written to stdout (stderr says why)"},
 	{ExitInternal, "internal", "a bug in the program"},
@@ -97,8 +95,8 @@ func (cs *Codes) Add(code, meaning, hint string) Code {
 var Internal = Code{"internal", "a bug in the program (exit 4)",
 	"report it at https://github.com/mingosx/mingos/issues with the message"}
 
-// Error is the error object: a code, one line of explanation and the next
-// step. Details carries what the code's meaning says it does.
+// Error is the error object: a code, one line of explanation, the next step,
+// and in Details what a program can use of the case, nil when there is none.
 type Error struct {
 	Type    string `json:"type"` // always "error"
 	Code    string `json:"code"`

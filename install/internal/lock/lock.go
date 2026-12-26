@@ -44,4 +44,4 @@ func Acquire(path string, wait time.Duration) (*Lock, error) {
 }
 
 // Release lets go of the lock.
-func (l *Lock) Release() { _ = l.f.Close() } // closing a file only read from cannot lose data
+func (l *Lock) Release() { _ = l.f.Close() } // nothing was written to it: closing it loses nothing
