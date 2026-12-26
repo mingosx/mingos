@@ -32,8 +32,9 @@ on:
 
 permissions: {}
 
-# One group for both stages: a run pressed while another goes waits for
-# it; none is cancelled.
+# One group for both stages: a run pressed while another goes waits for it,
+# and the one that goes is never cancelled. GitHub keeps one waiting: a third
+# press cancels the one that waits.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -93,7 +94,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, xcode-27, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        # Two machines more, macOS 26 and 27, which the merge queue leaves out
+        # (ci.yml): every test runs on them here, before the lines.
+        include:
+          - {os: macos-26, tests: true}
+          - {os: xcode-27, tests: true}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -102,16 +108,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # macOS 26 and 27 are not in the merge queue (ci.yml): their tests run
-      # here, before the lines.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        if: matrix.os == 'macos-26' || matrix.os == 'xcode-27'
+        if: matrix.tests
         with:
           go-version: '1.27.4'
           cache: false
       # The label's last part is the macOS major version it stands for.
       - name: macOS major version matches the label, and every test
-        if: matrix.os == 'macos-26' || matrix.os == 'xcode-27'
+        if: matrix.tests
         shell: bash
         env:
           LABEL: ${{ matrix.os }}
