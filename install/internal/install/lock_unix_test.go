@@ -26,7 +26,7 @@ import (
 func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 	for name, word := range words {
 		t.Run(name, func(t *testing.T) {
-			c := newHome(t)
+			c := homeIn(t, t.TempDir())
 			put(t, c, bigReleaseOf("A"))
 			// Keeps an uninstall from removing the lock's directory, in which
 			// macOS answers EINVAL to whoever makes a file at that moment.
@@ -46,7 +46,7 @@ func TestTheLockIsHeldWhileAWordIsAtWork(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() {
-				err := word(c, bigReleaseOf("B"))
+				_, err := word(c, bigReleaseOf("B"))
 				// The open below waits for a reader; a word that never was one
 				// leaves that to this.
 				if r, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {

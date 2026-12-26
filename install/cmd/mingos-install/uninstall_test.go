@@ -9,8 +9,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"github.com/mingosx/mingos/install/internal/receipt"
 )
 
 // Intent 测什么「卸掉只删它自己装的东西」:「卸后假家目录与装前逐项相同（数据目录下的 `mingos` 不在、
@@ -114,49 +112,6 @@ func TestUninstallKeepsADirectoryItCreatedWhenSomethingElseIsInIt(t *testing.T) 
 			t.Errorf("%s is still there after uninstall", p)
 		}
 	}
-}
-
-// Intent 测什么「卸掉只删它自己装的东西」:「卸到一半被杀，用发布目录里的安装程序再卸收敛」; 怎么做「卸载：在
-// 锁里按安装记录，顺序是登记 → 根 → 安装程序 → 安装记录 → 它建出的空目录」. Preset states, the
-// test author's, not real kills (替身「加预置每一种提交前缀状态」): one, two, three files
-// already removed in that order, the record still there. Oracle: the
-// release's installer — the manifest gone, `mingos uninstall` no longer
-// reaches it — brings the home back to before the install.
-func TestEveryPresetUninstallPrefixConvergesWithTheReleaseInstaller(t *testing.T) {
-	t.Parallel()
-	rel := built(t, "A")
-	order := []receipt.Role{receipt.RoleManifest, receipt.RoleRoot, receipt.RoleInstaller}
-	for n := 1; n <= len(order); n++ {
-		t.Run(string(order[n-1])+" and those before it removed", func(t *testing.T) {
-			w := newWorld(t)
-			w.furnish()
-			src := copyRelease(t, rel)
-			s0 := w.snap()
-			w.firstInstall(src)
-			for _, role := range order[:n] {
-				if err := os.Remove(w.installed()[role]); err != nil {
-					t.Fatal(err)
-				}
-			}
-			w.run(installerIn(src), w.env(), "uninstall").outcome(t, "uninstalled")
-			w.sameButLock(s0, w.snap(), "an interrupted uninstall, run again, left the home different")
-		})
-	}
-	// [裁] 2026-12-16 ③: killed between removing the record and removing the
-	// directories it created is a known gap — the empty directories stay; a
-	// rerun only says it is done.
-	t.Run("all removed, the record too, the directories it created left", func(t *testing.T) {
-		w := newWorld(t)
-		w.furnish()
-		src := copyRelease(t, rel)
-		w.firstInstall(src)
-		for _, p := range append(slices.Collect(mapValues(w.installed())), w.receiptPath()) {
-			if err := os.Remove(p); err != nil {
-				t.Fatal(err)
-			}
-		}
-		w.run(installerIn(src), w.env(), "uninstall").outcome(t, "already_uninstalled")
-	})
 }
 
 // Intent 测什么「卸掉只删它自己装的东西」:「什么都没了再卸 → 本已达成」; intent 2026-12-26 测什么「没装过

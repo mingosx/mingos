@@ -22,16 +22,25 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// newHome is a home of the test's own, with nothing in it.
-func newHome(t *testing.T) Config {
+// homeIn is a home in dir, which holds nothing but the cache base, which is
+// every program's.
+func homeIn(t *testing.T, dir string) Config {
 	t.Helper()
-	dir := t.TempDir()
 	places, err := layout.Resolve(basedir.Env{Home: dir, LocalAppData: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Config{Places: places, Words: []contract.Word{{Name: "install", Description: "a word"}},
-		Clock: Clock{Now: time.Now, Sleep: time.Sleep}}
+	if err := os.MkdirAll(filepath.Dir(filepath.Dir(places.Lock)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return Config{Places: places, Clock: Clock{Now: time.Now, Sleep: time.Sleep}}
+}
+
+// of is c for the installer of the release commit: the words it registers
+// are its own.
+func (c Config) of(commit string) Config {
+	c.Words = []contract.Word{{Name: "install", Description: "the word of " + commit}}
+	return c
 }
 
 // releaseOf is a judged release whose two programs are short texts naming
@@ -48,7 +57,7 @@ func releaseOf(commit string) release.Release {
 // put installs rel, which must go through, and checks both programs are its.
 func put(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
-	if _, err := Install(c, rel, false); err != nil {
+	if _, err := Install(c.of(rel.Commit), rel, false); err != nil {
 		t.Fatal(err)
 	}
 	holds(t, c.Places.Root, rel.Root.Data)
@@ -63,14 +72,14 @@ func holds(t *testing.T, path string, want []byte) {
 }
 
 // words are the two that change a home, install putting the release in place.
-var words = map[string]func(Config, release.Release) error{
-	"install": func(c Config, rel release.Release) error {
-		_, err := Install(c, rel, false)
-		return err
+var words = map[string]func(Config, release.Release) (Outcome, error){
+	"install": func(c Config, rel release.Release) (Outcome, error) {
+		r, err := Install(c.of(rel.Commit), rel, false)
+		return r.Outcome, err
 	},
-	"uninstall": func(c Config, _ release.Release) error {
-		_, err := Uninstall(c)
-		return err
+	"uninstall": func(c Config, _ release.Release) (Outcome, error) {
+		r, err := Uninstall(c)
+		return r.Outcome, err
 	},
 }
 
@@ -81,7 +90,7 @@ var words = map[string]func(Config, release.Release) error{
 func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 	for name, word := range words {
 		t.Run(name, func(t *testing.T) {
-			c := newHome(t)
+			c := homeIn(t, t.TempDir())
 			held, err := lock.Acquire(c.Places.Lock, 0, lock.Clock{Now: time.Now, Sleep: time.Sleep})
 			if err != nil {
 				t.Fatal(err)
@@ -89,7 +98,7 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 			defer held.Release()
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
-				err := word(c, releaseOf("B"))
+				_, err := word(c, releaseOf("B"))
 				var e *program.Error
 				if !errors.As(err, &e) || e.Code != "busy" {
 					t.Errorf("got %v; want busy", err)
@@ -109,7 +118,7 @@ func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
 // name for each installed program, as a running process holds on to its file:
 // after an update that name still holds the old bytes.
 func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
-	c := newHome(t)
+	c := homeIn(t, t.TempDir())
 	a := releaseOf("A")
 	put(t, c, a)
 	aside := t.TempDir()

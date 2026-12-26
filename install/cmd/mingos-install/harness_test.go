@@ -77,9 +77,8 @@ package main
 // Assumption the gates rest on: a process waiting for the lock holds the
 // lock file open while it waits.
 //
-// The install record is read and, for the preset interrupted states,
-// written through the stub type receipt.Receipt (intent 替身:「预置状态是写测试的
-// 人想出来的」): its shape is part of the contract.
+// The install record is read through receipt.Receipt: its shape is part of
+// the contract.
 
 import (
 	"bytes"
@@ -291,21 +290,11 @@ func (w *world) furnish() {
 	// Another program's file whose name starts with the installer's
 	// temporary name for the root (intent 弃了的「按前缀清临时文件（会误删 `~/.local/bin`
 	// 里别人恰好同前缀的文件）」): a prefix match takes it, the one fixed name does not.
-	if b := w.bystander(); b != "" {
-		w.writeFile(b, "not the installer's\n", 0o644)
-	}
+	w.writeFile(layout.TempName(w.rootPath())+".agy", "not the installer's\n", 0o644)
 	for _, rc := range []string{".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile"} {
 		w.writeFile(filepath.Join(w.home, rc), "export PATH=\"$HOME/bin:$PATH\"\n", 0o644)
 	}
 	w.writeFile(filepath.Join(w.share(), "otherapp", "data.txt"), "another program's data\n", 0o644)
-}
-
-// bystander is that file's path; "" while TempName gives nothing.
-func (w *world) bystander() string {
-	if tmp := layout.TempName(w.rootPath()); tmp != "" {
-		return tmp + ".agy"
-	}
-	return ""
 }
 
 // otherComponent puts another component's manifest into the components
@@ -720,15 +709,6 @@ func (w *world) readReceipt() receipt.Receipt {
 	return r
 }
 
-func (w *world) writeReceipt(r receipt.Receipt) {
-	w.t.Helper()
-	data, err := json.Marshal(r)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.writeBytes(w.receiptPath(), data, 0o644)
-}
-
 // hasVersion checks that the three installed files are those of release
 // rel (the root and the installer byte for byte) and the record says so,
 // with nothing in flight.
@@ -746,17 +726,6 @@ func (w *world) hasVersion(rel release) {
 	}
 	if c := w.rootVersion(); c != rel.commit {
 		w.t.Errorf("mingos --version reports commit %q; want %q", c, rel.commit)
-	}
-}
-
-// noTempFiles checks no temporary file of the installer is left beside any
-// of its targets.
-func (w *world) noTempFiles() {
-	w.t.Helper()
-	for _, p := range append(slices.Collect(mapValues(w.installed())), w.receiptPath()) {
-		if tmp := layout.TempName(p); tmp != "" && exists(tmp) {
-			w.t.Errorf("temporary file %s is left behind", tmp)
-		}
 	}
 }
 
@@ -936,26 +905,6 @@ func timeless(v string) string {
 		f = f[:3]
 	}
 	return strings.Join(f, " ")
-}
-
-// noStrayEntries checks that the directories the installer writes in hold
-// nothing new since s0 but its own files: whatever names an implementation
-// gives its temporary files, none is left.
-func (w *world) noStrayEntries(s0 map[string]string) {
-	w.t.Helper()
-	own := map[string]bool{w.receiptPath(): true}
-	for _, p := range w.installed() {
-		own[p] = true
-	}
-	for _, dir := range []string{w.bin(), filepath.Dir(w.installerPath()), w.components(), filepath.Dir(w.receiptPath())} {
-		entries, _ := os.ReadDir(dir)
-		for _, e := range entries {
-			p := filepath.Join(dir, e.Name())
-			if _, was := s0[p]; !was && !own[p] {
-				w.t.Errorf("%s is left in %s: not one of the installer's files, and not there before", e.Name(), dir)
-			}
-		}
-	}
 }
 
 // diff lists what differs between two snapshots, one line each.

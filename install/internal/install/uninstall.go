@@ -94,6 +94,10 @@ func (r *UninstallResult) uninstall(c Config) error {
 	return nil
 }
 
+// steps are what an uninstall removes, in order, each changing at most one
+// thing on disk.
+func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error { return nil }
+
 // noProgram fails when something is at the root's place or the
 // installer's, which no record names; the root is told of first.
 func noProgram(p layout.Places) error {

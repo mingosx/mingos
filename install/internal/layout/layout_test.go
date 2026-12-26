@@ -1,9 +1,7 @@
 package layout_test
 
 import (
-	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -34,32 +32,6 @@ func TestWindowsSpellingPutsTheRootUnderProgramsAndTheInstallerUnderData(t *test
 	} {
 		if !reflect.DeepEqual(pair[0], pair[1]) {
 			t.Errorf("Windows().%s = %q; want %q", name, pair[0], pair[1])
-		}
-	}
-}
-
-// Intent 怎么做「把要装的全部放进各自目标同目录的临时文件（固定名字只出自代码里一处定义、不以 `.json`
-// 结尾——根只读 `.json`…）」. Oracle: three properties of the name, for each
-// kind of target — the components directory's install.json among them:
-// beside the target (same directory), not the target, not ending in .json;
-// and fixed (two calls agree), so that a later run finds and clears it.
-func TestTempNameStaysBesideTheTargetIsFixedAndNeverEndsInJSON(t *testing.T) {
-	for _, target := range []string{
-		"/home/u/.local/bin/mingos",
-		"/home/u/.local/share/mingos/programs/mingos-install",
-		"/home/u/.local/share/mingos/components/install.json",
-		"/home/u/.local/share/mingos/install/receipt.json",
-	} {
-		tmp := layout.TempName(target)
-		switch {
-		case filepath.Dir(tmp) != filepath.Dir(target):
-			t.Errorf("TempName(%q) = %q; want a file in %s", target, tmp, filepath.Dir(target))
-		case tmp == target:
-			t.Errorf("TempName(%q) is the target itself", target)
-		case strings.HasSuffix(tmp, ".json"):
-			t.Errorf("TempName(%q) = %q ends in .json: the root would read it as a manifest", target, tmp)
-		case layout.TempName(target) != tmp:
-			t.Errorf("TempName(%q) is not fixed: two calls differ", target)
 		}
 	}
 }

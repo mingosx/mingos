@@ -96,7 +96,7 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	}
 	own := append(slices.Collect(mapValues(w.installed())), w.receiptPath(), w.lockPath())
 	for p := range w.snap() {
-		if !slices.ContainsFunc(own, func(o string) bool { return o == p || isAncestor(p, o) }) {
+		if !slices.ContainsFunc(own, func(o string) bool { return o == p || strings.HasPrefix(o, p+"/") }) {
 			t.Errorf("the install line left %s in the home", p)
 		}
 	}

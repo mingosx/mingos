@@ -52,6 +52,11 @@ func (s *survey) apply(c Config) (err error) {
 	return w.record(s.final)
 }
 
+// steps are what an install writes, in order, each changing at most one
+// thing on disk — a file written, renamed or removed, a directory made — so
+// that stopped after any of them, the next run finishes it.
+func (s *survey) steps(c Config) []func() error { return nil }
+
 // inFlight is the record written before any file: what is installed now —
 // every file at its path that is the installer's, whichever install put it
 // there — and this install in flight.
