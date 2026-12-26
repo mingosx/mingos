@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -44,13 +43,6 @@ func replace(tmp, target string) error {
 	_ = os.Remove(aside) // fails while the old program runs; a later run clears it
 	return nil
 }
-
-// isolate: nothing to do; killTree ends the process alone, not what it
-// started (Windows has no process group to end at once without a job
-// object; --version starts nothing).
-func isolate(*exec.Cmd) {}
-
-func killTree(cmd *exec.Cmd) { _ = cmd.Process.Kill() } // a process already gone has nothing left to end
 
 // Quote spells p for cmd.exe and PowerShell: in double quotes when it holds
 // a space or a character either reads specially. A Windows path holds no

@@ -70,7 +70,7 @@ func help(in Input) HelpDoc {
 			{Name: "receipt", Version: receipt.FormatVersion,
 				Description: "the install record (places.receipt): commit, files {role, path, sha256}, dirs it made, the install in flight (pending), and source, empty since 0.2.0; read and written by this installer only"}},
 		Release:      "a release directory holds " + format.FormatName + ", the programs mingos_<goos>_<goarch> and " + program.Name + "_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
-		Limits:       limitsOut{LockWait: install.LockWait.String(), VersionLimit: install.VersionLimit.String()},
+		Limits:       limitsOut{LockWait: install.LockWait.String(), VersionLimit: versionLimit.String()},
 		FirstInstall: program.InstallLine,
 	}
 	p, err := layout.Resolve(in.Base)

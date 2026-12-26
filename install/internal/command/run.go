@@ -6,13 +6,19 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"time"
 
+	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
+
+// versionLimit bounds the trial run of a release's root.
+const versionLimit = 15 * time.Second
 
 // Input is everything the entry read from the outside world.
 type Input struct {
@@ -20,7 +26,7 @@ type Input struct {
 	Base      basedir.Env // the variables the base directories are built on
 	Cwd       string      // the working directory; "" when it could not be read
 	PathList  string      // PATH
-	Child     []string    // the environment, the root's two variables taken out, for the programs it starts
+	Child     []string    // the environment, the root's two variables taken out, for the trial run of a release's root
 	Forwarded bool        // the root started this process
 	Self      string      // this program's absolute path; "" when it could not be read
 	Identity  program.Identity
@@ -59,8 +65,8 @@ func Run(in Input) int {
 		return o.fail(program.Fail(program.CodeBaseDirUnknown, map[string]string{"error": err.Error()}, "no base directory: %v", err))
 	}
 	c := install.Config{
-		Places: places, Want: install.Want(in.Module, in.GOOS, in.GOARCH), Self: in.Identity,
-		Words: ManifestWords(), Child: in.Child, PathList: in.PathList, Forwarded: in.Forwarded, Program: in.Self, Clock: in.Clock,
+		Places: places, Self: in.Identity,
+		Words: ManifestWords(), PathList: in.PathList, Forwarded: in.Forwarded, Program: in.Self, Clock: in.Clock,
 	}
 	if req.Word == WordUninstall {
 		r, err := install.Uninstall(c)
@@ -70,8 +76,25 @@ func Run(in Input) int {
 	if err != nil {
 		return o.fail(err)
 	}
-	r, err := install.InstallFrom(c, from, req.DryRun)
+	rel, err := release.Take(from, wanted(in))
+	if err != nil {
+		return o.fail(err)
+	}
+	if err := rel.Starts(in.Child, versionLimit); err != nil {
+		return o.fail(err)
+	}
+	r, err := install.Install(c, rel, req.DryRun)
 	return o.done(err, installOut{in.Identity, r})
+}
+
+// wanted is what a release must hold for this process: both programs built
+// from its module for its platform.
+func wanted(in Input) release.Want {
+	return release.Want{
+		GOOS: in.GOOS, GOARCH: in.GOARCH,
+		Root:      release.Program{Name: format.Root.Name, Package: in.Module + "/" + format.Root.Package},
+		Installer: release.Program{Name: format.Installer.Name, Package: in.Module + "/" + format.Installer.Package},
+	}
 }
 
 type installOut struct {
@@ -132,13 +155,8 @@ type output struct {
 func (o output) read(v any) int { return o.emit(true, cli.ExitOK, v) }
 
 // done writes the result of a word that writes, or its error. A reader
-// gone away changes nothing: the exit code is the result's. A run the
-// caller aborted, once undone, ends by that signal and writes nothing.
+// gone away changes nothing: the exit code is the result's.
 func (o output) done(err error, result any) int {
-	var aborted *install.AbortedError
-	if errors.As(err, &aborted) {
-		cli.ExitBySignal(aborted.Signal)
-	}
 	if err != nil {
 		return o.fail(err)
 	}

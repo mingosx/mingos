@@ -3,10 +3,11 @@
 // again. Everything it does to a home goes through the install record
 // (package receipt) and one side lock (package lock).
 //
-// An install is one unit, in this order, every step inside the lock:
+// An install is given a release already in memory, judged and tried
+// (package release), and is one unit, in this order, every step inside the
+// lock:
 //
-//  1. read the record and the release, and judge the release — complete
-//     and as expected — without writing anything;
+//  1. read the record;
 //  2. look at every path it is to take: one holding what neither the
 //     record's installed files nor its install in flight put there is
 //     refused, and so is another manifest claiming one of its words;
@@ -17,8 +18,7 @@
 //     with the fingerprint it will hold, every directory to make;
 //  5. make the other directories and put every file that differs into a
 //     temporary file beside its target, flushed to disk;
-//  6. run each new program's --version on its temporary file, bounded;
-//  7. rename the temporary files into place one at a time — installer,
+//  6. rename the temporary files into place one at a time — installer,
 //     manifest, root — and last write the record with the install done.
 //
 // A failure before the first rename undoes the run: temporary files gone,
@@ -28,10 +28,6 @@
 //
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.
-//
-// Aborted by a signal while a new program's --version runs, it ends that
-// program with its process group, undoes the run and ends by the signal; at
-// any other moment the signal ends it as a kill would.
 //
 // Known gaps, by ruling: a first install killed after making the record's
 // directory and before the record lands leaves directories the record
@@ -65,44 +61,26 @@ import (
 	"github.com/mingosx/mingos/root/contract"
 )
 
-// The bounds of the two waits on something outside.
-const (
-	LockWait     = time.Minute      // for another install or uninstall to let go of the lock
-	VersionLimit = 15 * time.Second // for a new program's --version to end
-)
+// LockWait bounds the wait for another install or uninstall to let go of
+// the lock.
+const LockWait = time.Minute
 
 // RootName is the root's program name, as its identity says it (root/contract
 // FORMAT.md): the start of its file name in a release directory.
 const RootName = format.RootName
 
-// Clock is where the installer reads the time, sleeps and sets timers.
-type Clock struct {
-	Now   func() time.Time
-	Sleep func(time.Duration)
-	After func(time.Duration) <-chan time.Time
-}
+// Clock is where the wait for the lock reads the time and sleeps.
+type Clock = lock.Clock
 
 // Config is what the entry read and the command decided, handed down.
 type Config struct {
 	Places    layout.Places
-	Want      release.Want
 	Self      program.Identity // this process
 	Words     []contract.Word  // the manifest's words, from the command definition
-	Child     []string         // the environment of the programs it starts
 	PathList  string           // PATH, to say whether the root is found by name
 	Forwarded bool             // the root started this process
 	Program   string           // this process's own file
 	Clock     Clock
-}
-
-// Want is what a release must hold for this process: both programs built
-// from module for this platform.
-func Want(module, goos, goarch string) release.Want {
-	return release.Want{
-		GOOS: goos, GOARCH: goarch,
-		Root:      release.Program{Name: format.Root.Name, Package: module + "/" + format.Root.Package},
-		Installer: release.Program{Name: format.Installer.Name, Package: module + "/" + format.Installer.Package},
-	}
 }
 
 // Outcome is how an install or uninstall ended.
@@ -151,14 +129,11 @@ type places struct {
 	Receipt   string `json:"receipt"`
 }
 
-// Install puts rel, a release already judged, in place.
-func Install(c Config, rel release.Release, dryRun bool) (Result, error) { return Result{}, nil }
-
-// InstallFrom installs the release in from.
+// Install puts rel, a release already judged and tried, in place.
 // With dryRun it takes no lock and writes nothing: the result is a
 // snapshot of what a run now would do, the run's own result being what
 // counts.
-func InstallFrom(c Config, from string, dryRun bool) (Result, error) {
+func Install(c Config, rel release.Release, dryRun bool) (Result, error) {
 	lockWrites, err := absentDirs(filepath.Dir(c.Places.Lock))
 	if err != nil {
 		return Result{}, err
@@ -173,7 +148,7 @@ func InstallFrom(c Config, from string, dryRun bool) (Result, error) {
 		}
 		defer l.Release()
 	}
-	s, err := look(c, from)
+	s, err := look(c, rel)
 	if err != nil {
 		return Result{}, err
 	}
@@ -191,7 +166,7 @@ func InstallFrom(c Config, from string, dryRun bool) (Result, error) {
 }
 
 func acquire(c Config) (*lock.Lock, error) {
-	l, err := lock.Acquire(c.Places.Lock, LockWait, lock.Clock{Now: c.Clock.Now, Sleep: c.Clock.Sleep})
+	l, err := lock.Acquire(c.Places.Lock, LockWait, c.Clock)
 	switch {
 	case errors.Is(err, lock.ErrBusy):
 		return nil, program.Fail(program.CodeBusy, map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
@@ -223,13 +198,10 @@ type target struct {
 func (t target) differs() bool { return t.now.sum != t.file.SHA256 }
 
 // look is steps 1 to 3: everything an install reads and judges.
-func look(c Config, from string) (*survey, error) {
-	s := &survey{}
+func look(c Config, rel release.Release) (*survey, error) {
+	s := &survey{rel: rel}
 	var err error
 	if s.record, s.found, err = readRecord(c.Places.Receipt); err != nil {
-		return nil, err
-	}
-	if s.rel, err = release.Take(from, c.Want); err != nil {
 		return nil, err
 	}
 	manifest, err := json.Marshal(contract.Manifest{

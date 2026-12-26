@@ -58,7 +58,7 @@ func main() {
 			Module:    module,
 			GOOS:      runtime.GOOS,
 			GOARCH:    runtime.GOARCH,
-			Clock:     install.Clock{Now: time.Now, Sleep: time.Sleep, After: time.After},
+			Clock:     install.Clock{Now: time.Now, Sleep: time.Sleep},
 			Stdout:    os.Stdout,
 			Stderr:    os.Stderr,
 		})

@@ -5,9 +5,7 @@ package install
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"strings"
-	"syscall"
 )
 
 // rootWaits says whether the root that forwarded a word waits for the
@@ -26,13 +24,6 @@ func runnable(info fs.FileInfo) bool { return info.Mode().Perm()&0o111 != 0 }
 // or the new one at every moment. A running program's file can be renamed
 // over; the process keeps the old one.
 func replace(tmp, target string) error { return os.Rename(tmp, target) }
-
-// isolate starts cmd in a process group of its own, so that it can be
-// ended with everything it started.
-func isolate(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
-
-// killTree ends cmd's process group.
-func killTree(cmd *exec.Cmd) { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // a group already gone has nothing left to end
 
 // Quote spells p for a POSIX shell: as it is when it holds only
 // characters the shell reads as themselves, else in single quotes.

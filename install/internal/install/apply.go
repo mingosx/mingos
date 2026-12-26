@@ -1,21 +1,18 @@
 package install
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 
-	format "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/receipt"
-	"github.com/mingosx/mingos/root/contract"
 )
 
-// apply is steps 4 to 7 of an install (see the package documentation).
+// apply is steps 4 to 6 of an install (see the package documentation).
 func (s *survey) apply(c Config) (err error) {
 	w := &writes{s: s, receiptPath: c.Places.Receipt}
 	defer func() {
@@ -41,13 +38,6 @@ func (s *survey) apply(c Config) (err error) {
 	for _, t := range s.targets {
 		if t.differs() {
 			if err := w.temp(t); err != nil {
-				return err
-			}
-		}
-	}
-	for _, t := range s.targets {
-		if t.differs() && t.file.Role != receipt.RoleManifest {
-			if err := s.starts(c, t); err != nil {
 				return err
 			}
 		}
@@ -147,13 +137,11 @@ func (w *writes) undo(cause error) error {
 			}
 		}
 	}
-	err := errors.Join(errs...)
 	var e *program.Error
-	if err == nil || !errors.As(cause, &e) {
-		return errors.Join(cause, err)
+	if err := errors.Join(errs...); err != nil && errors.As(cause, &e) {
+		e.Message += "; undoing the install failed too: " + err.Error()
 	}
-	e.Message += "; undoing the install failed too: " + err.Error()
-	return e
+	return cause
 }
 
 func (w *writes) restoreRecord() error {
@@ -167,69 +155,6 @@ func (w *writes) restoreRecord() error {
 		return err
 	}
 	return nil
-}
-
-// starts runs the program placed in t's temporary file with --version and
-// checks it answers as the release's build of that program.
-func (s *survey) starts(c Config, t target) error {
-	tmp := layout.TempName(t.file.Path)
-	out, err := runVersion(tmp, c.Child, VersionLimit, c.Clock.After)
-	var aborted *AbortedError
-	switch {
-	case errors.As(err, &aborted):
-		return err
-	case err != nil:
-		return wontStart(t, "%v", err)
-	}
-	name, commit, err := identify(t.file.Role, out)
-	switch {
-	case err != nil:
-		return wontStart(t, "its --version printed no identity (%v): %d bytes starting %q", err, len(out), clip(string(out)))
-	case name != programName(t.file.Role) || commit != s.rel.Commit:
-		return wontStart(t, "its --version names %q at commit %q; the release is %s at commit %s", clip(name), clip(commit), programName(t.file.Role), s.rel.Commit)
-	}
-	return nil
-}
-
-// clip keeps what a program printed short enough for a one-line message.
-func clip(s string) string {
-	if len(s) <= 80 {
-		return s
-	}
-	return s[:80] + "…"
-}
-
-func wontStart(t target, format string, args ...any) error {
-	e := program.Fail(program.CodeReleaseWontStart, map[string]string{"program": programName(t.file.Role), "path": layout.TempName(t.file.Path)}, format, args...)
-	e.Message = "the new " + programName(t.file.Role) + " does not start right: " + e.Message
-	return e
-}
-
-// identify reads a --version output: exactly one line holding the
-// identity, the root's read through the root's contract.
-func identify(role receipt.Role, out []byte) (name, commit string, err error) {
-	line, ok := oneLine(out)
-	if !ok {
-		return "", "", errors.New("not exactly one line")
-	}
-	if role == receipt.RoleRoot {
-		id, err := contract.DecodeIdentity(line)
-		return id.Program, id.Commit, err
-	}
-	id, err := format.DecodeIdentity(line)
-	return id.Program, id.Commit, err
-}
-
-func oneLine(out []byte) ([]byte, bool) {
-	line, rest, _ := bytes.Cut(out, []byte{'\n'})
-	return line, len(line) > 0 && len(rest) == 0
-}
-
-func programName(role receipt.Role) string {
-	if role == receipt.RoleRoot {
-		return RootName
-	}
-	return program.Name
 }
 
 // writeNew creates path, which must not be there, with data, flushed to

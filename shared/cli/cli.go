@@ -1,9 +1,7 @@
 // Package cli holds what every mingos program needs at its command
 // boundary: the exit-code tiers shared by all commands, the error object,
-// JSON Lines output that knows what a broken pipe means for the command, a
-// top level that turns a crash into the program's registered code, the
-// goroutine wrapper that routes a crash there too, and ending the process
-// the way the platform marks an abort.
+// JSON Lines output that knows what a broken pipe means for the command, and
+// a top level that turns a crash into the program's registered code.
 //
 // Each program keeps its own code table and version; this package only
 // fixes the parts that are the same for every command.
@@ -125,48 +123,20 @@ func (l *Lines) Emit(v any) error {
 	return nil
 }
 
-var crash struct {
-	once    sync.Once
-	handler func(v any) int
-	code    int
-}
-
-// Main runs the program body. A panic anywhere in it — or in a goroutine
-// started with Go — reaches onCrash, which reports it without a stack and
-// returns the exit code registered for a crash; Main then exits with it.
-// It also keeps the runtime from killing the process on a broken pipe, so
-// writes report it and the command decides.
+// Main runs the program body and exits with its code. A panic in it reaches
+// onCrash, which reports it without a stack and returns the exit code
+// registered for a crash. It also keeps the runtime from killing the
+// process on a broken pipe, so writes report it and the command decides.
 func Main(onCrash func(v any) int, body func() int) {
-	crash.handler = onCrash
 	catchBrokenPipeSignal()
-	os.Exit(guarded(body))
+	os.Exit(guarded(onCrash, body))
 }
 
-func guarded(body func() int) (code int) {
+func guarded(onCrash func(v any) int, body func() int) (code int) {
 	defer func() {
 		if v := recover(); v != nil {
-			code = crashed(v)
+			code = onCrash(v)
 		}
 	}()
 	return body()
-}
-
-// crashed reports a panic once; a second concurrent panic waits for the
-// first report and exits with the same code.
-func crashed(v any) int {
-	crash.once.Do(func() { crash.code = crash.handler(v) })
-	return crash.code
-}
-
-// Go starts f in a goroutine that does not process a unit of its own: a
-// panic in it is a crash of the whole program, reported like one in Main.
-func Go(f func()) {
-	go func() {
-		defer func() {
-			if v := recover(); v != nil {
-				os.Exit(crashed(v))
-			}
-		}()
-		f()
-	}()
 }
