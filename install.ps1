@@ -23,10 +23,8 @@ param([string]$MingosWord)
         say 'Downloading mingos'
         try {
             Invoke-WebRequest -UseBasicParsing -Uri ($page + 'SHA256SUMS') -OutFile "$dir\SHA256SUMS"
-            # A bare name belongs to every system: 0.2.0 lists such a file, and its
-            # installer refuses a release without it. To go once 0.3.0 is public.
             foreach ($line in Get-Content -LiteralPath "$dir\SHA256SUMS") {
-                if ($line -match '^[0-9a-f]+  ([^_.]+|.*_windows_amd64\.exe)$') {
+                if ($line -match '^[0-9a-f]+  (.*_windows_amd64\.exe)$') {
                     $name = $Matches[1]
                     Invoke-WebRequest -UseBasicParsing -Uri ($page + $name) -OutFile "$dir\$name"
                 }
