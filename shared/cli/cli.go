@@ -9,6 +9,7 @@
 package cli
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -109,7 +110,7 @@ var (
 	CodeUsage = Code{"usage", "the command line is wrong (exit 2)",
 		"--help lists the words and their options; an argument that starts with - goes after --"}
 	CodeInternal = Code{"internal", "a bug in the program (exit 4)",
-		"report it at https://github.com/mingosx/mingos/issues with the message"}
+		"report it at https://github.com/mingosx/mingos/issues with the whole answer"}
 	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " or " + basedir.VarLocalAppData + ") is unset or not an absolute path; nothing was written",
 		"set " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " and " + basedir.VarLocalAppData + ") to an absolute path, then run the same command"}
 	CodeIOFailed = Code{"io_failed", "reading or writing the file system failed (details: path, error)",
@@ -152,7 +153,7 @@ type Output struct {
 // Human is the same result in words, without a newline at the end.
 func (o Output) Done(result interface{ Human() string }) int {
 	if o.Terminal {
-		return o.write(ExitOK, []byte(result.Human()))
+		return o.write(ExitOK, []byte(result.Human()+"\n"))
 	}
 	return o.writeJSON(ExitOK, result)
 }
@@ -186,18 +187,19 @@ func (o Output) Fail(exit int, err error) int {
 // which refuses text that is not UTF-8: an error repeats what the caller
 // typed, whatever it is.
 func (o Output) writeJSON(exit int, v any) int {
-	data, err := json.Marshal(v)
-	if err != nil {
+	var line bytes.Buffer
+	enc := json.NewEncoder(&line)
+	enc.SetEscapeHTML(false) // else <word> comes out as \u003cword\u003e
+	if err := enc.Encode(v); err != nil {
 		panic(fmt.Sprintf("cli: unencodable output %T: %v", v, err))
 	}
-	return o.write(exit, data)
+	return o.write(exit, line.Bytes())
 }
 
-// write writes data and a newline to stdout and returns exit. A failed write is
-// a failure — what happened never reached the caller — told on stderr, the one
-// channel left.
+// write writes data to stdout and returns exit. A failed write is a failure —
+// what happened never reached the caller — told on stderr, the one channel left.
 func (o Output) write(exit int, data []byte) int {
-	if _, err := o.Stdout.Write(append(data, '\n')); err != nil {
+	if _, err := o.Stdout.Write(data); err != nil {
 		fmt.Fprintf(o.Stderr, "%s: writing the result to stdout failed: %v\n", o.Identity.Program, err)
 		return ExitFailed
 	}
@@ -205,8 +207,8 @@ func (o Output) write(exit int, data []byte) int {
 }
 
 // Main runs a program and exits with the code run returns; run is given
-// where the program answers. A panic is written there as an error without a
-// stack.
+// where the program answers. A panic is written there as an error, its
+// stack in the details.
 func Main(program string, run func(Output) int) {
 	build, _ := debug.ReadBuildInfo()
 	o := Output{Identity: NewIdentity(program, build), Stdout: os.Stdout, Stderr: os.Stderr, Terminal: isTerminal(os.Stdout)}
@@ -216,7 +218,7 @@ func Main(program string, run func(Output) int) {
 func guarded(o Output, run func() int) (exit int) {
 	defer func() {
 		if v := recover(); v != nil {
-			exit = o.Fail(ExitInternal, CodeInternal.Fail(nil, "%s crashed: %v", o.Identity.Program, v))
+			exit = o.Fail(ExitInternal, CodeInternal.Fail(map[string]string{"stack": string(debug.Stack())}, "%s crashed: %v", o.Identity.Program, v))
 		}
 	}()
 	return run()

@@ -94,9 +94,11 @@ func ReadOptions(args []string, word Word) (Line, error) {
 	}
 	err := fs.Parse(args)
 	line.Rest = fs.Args()
-	if read := len(args) - len(line.Rest); err == nil && word.Argument != "" && len(line.Rest) > 0 {
+	read := len(args) - len(line.Rest)
+	ended := read > 0 && args[read-1] == "--" // what follows is no option, whatever it looks like
+	if err == nil && word.Argument != "" && len(line.Rest) > 0 {
 		line.Argument, line.Rest = line.Rest[0], line.Rest[1:]
-		if read == 0 || args[read-1] != "--" {
+		if !ended {
 			err = fs.Parse(line.Rest)
 			line.Rest = fs.Args()
 		}
