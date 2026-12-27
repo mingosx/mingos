@@ -6,9 +6,9 @@
 - 组件是各自独立的程序，装在 `~/.mingos/bin`，不在 PATH 上，每个旁边有一张登记写明它认领哪些词。`install` 组件管装、更新、卸载，也是新组件照着抄的样板。
 - 一个组件一个顶层目录：
 	- `cmd/<程序名>/`：只有 `main.go`，把环境读一次，往下传。
-	- `internal/command/`：它的词、`--help`、每个词做什么。
+	- `internal/command/`：它的 `--help`、每个词做什么。
 	- `contract/`：别的组件能引用的全部，至少有程序名与词。
-- `shared/` 是每个程序都用的：`cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`testseal`（测试碰不到真家目录）。仓库根只放测试。
+- `shared/` 是每个程序都用的：`cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
 - 引用方向：别的组件只经它的 `contract/` 引用；`contract/` 不引用任何组件的 `internal/`、`cmd/`；`shared/` 不引用组件。
 - 根的 `contract` 引用时用原名，组件的一律起别名 `<组件名>contract`（如 `installcontract`）。
 - 错误码：哪个程序都用得上的在 `shared/cli`；组件自己的放它的 `command` 包，跟根一样。更里层的包也要报时才单开 `internal/codes`，今天只有 `install` 是这样。
@@ -21,14 +21,20 @@
 以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。
 
 1. `note/contract/contract.go`：程序名 `Name` 与每个词（`cli.Word`：名字、一句说明、它的选项）。照 `install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
-2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。
-3. `note/internal/command/run.go`：`Run` 交给 `o.Run` 一张表，一个词一项，写它做什么；读命令行、帮助、版本、报错、退出码都在 `o.Run` 里。结果是一个内嵌 `cli.Identity` 的结构：机读是它的 JSON，人读是它的 `Human()`。`Human()` 里，做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
+2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来，照 `install` 的 `places`。
+3. `note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里一个词一项，写它做什么；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
+	- 结果是一个内嵌 `cli.Identity` 的结构，机读是它的 JSON：回显做成了什么，结果不止一种的才有 `outcome`。
+	- 人读是它的 `Human()`：做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
+	- 列出来是空的：机读给空数组（Go 的 nil 切片会印成 `null`），对人说一句还没有。
+	- 做不成就返回错误：参数给得不对用 `cli.WrongLine`，家目录找不到用 `cli.BaseDirUnknown`，读写文件不成用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列。
 4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。目录名就是程序名，发布里的文件名照它起。
-5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。
-6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`（列第 1 步的词）、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。
-7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`（带 `//go:build ignore` 的不算），两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
+5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。一个词测三样：做成了什么、做不成怎么报、人看见的字；命令行写错不重测，`shared/cli` 测过了。
+6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`（列第 1 步的词）、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。漏了这一项，或跟别的组件抢同一个词，`install/internal/layout` 的测试红。
+7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`，两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。
+
+组件先不改名、不退役。新版不带的组件，更新与卸载都不碰它：老机器上它的程序与登记没人删，更新后旧词照样敲得到。改了组件名而词不变的更糟：老登记的文件名排在前面，敲这个词就一直起旧程序，再贴一次也救不回。今天的表放不下「只删不装」的名字；第一次有组件要改名或退役的那张单，先把它加上，再改名。
 
 编出来，装进一个假家目录试（`darwin/arm64` 换成这台机器的系统）：
 
@@ -46,8 +52,8 @@ try "$out/mingos-install_darwin_arm64" uninstall
 
 - 这个仓以外的任何文件（别的项目、家目录里的配置）都不改。要动的，报给派活给你的会话，由它去改。
 - 这是公开仓：代码、注释、文档、提交说明里没有能指到个人的字样（用户名、个人邮箱），没有带用户名的家目录路径。
-- 对一组取值（错误码、登记的毛病）分支的 switch，把每个值都列出来。
 - `go.mod` 不带 toolchain 行。
+- `go.mod` 里没有依赖：装到用户机器上的，只有这个仓与标准库的代码。`startup_windows.go`、`lock_windows.go`、`shared/cli/sys_unix.go` 里直接调系统的那几处，不值得为它们开这个头。
 - 注释只写代码里看不出来的为什么。测试的注释写一句：这条防谁受什么害。都不写出处，不引仓里查不到的标准。
 - 跑测试：`go test ./...` 跑全部，`go test ./<目录>` 跑一个包。没变的包可能答的是缓存里的旧结果，要真跑加 `-count=1`。
 - 要拿结果放行的地方（合并队列、发版前、推之前）一律用 `bash .github/test.sh`，参数照 `go test` 的写。`go test` 遇到跳过、一条都没跑到照样退 0，它不会。没给私有词表时扫词那条是跳过，经它跑就是红。
@@ -56,7 +62,7 @@ try "$out/mingos-install_darwin_arm64" uninstall
 - 别在自己的 Windows 上跑 `install/cmd/mingos-install` 的测试：假家目录隔不住注册表，它会改真的用户级 Path。
 - 改了四份装卸脚本，合并前在 macOS 27 的开发机上跑一遍 `go test -count=1 ./install/cmd/mingos-install`：合并队列只有 macOS 15。
 - 改 `install/internal/install` 时守住：装与卸要写的是一串步骤，每步至多动一个文件，装的由 `look(…).steps(…)` 给、卸的由 `removal` 给，除此之外不写盘。测试靠它停在每一步之后。
-- 改 `install/internal/lock`，或改拿锁的先后，要重跑压测：两边同时装、装与卸混着，在三个系统的托管机器上。没有常驻测试守这件事。
+- 改 `install/internal/lock`，或改拿锁的先后，要重跑压测：两边同时装、装与卸混着，在三个系统的托管机器上。常驻测试只守「另一个在装就报 `busy`」，守不到「两边都停下以后不掺着两版」。
 
 ## 怕什么、不怕什么
 
@@ -75,7 +81,7 @@ try "$out/mingos-install_darwin_arm64" uninstall
 - 再贴一次那一行、重跑一次就好的。取不到脚本不算：那一行自己没跑起来，管道照样退 0，再贴不一定好。
 - 有这个仓库写权限的账号存心作恶；发布文件不另做签名。
 - 只在 macOS 26 或 27 上坏的：合并队列只有 15，发版前才看见。
-- 上面引用方向、环境、路径片段、switch、toolchain 行这五条规矩，以及插件版本漏抬，都没有机器守。
+- 上面引用方向、环境、路径片段、toolchain 行这四条规矩，以及插件版本漏抬，都没有机器守。
 
 ## 装卸脚本与插件
 
@@ -84,7 +90,12 @@ try "$out/mingos-install_darwin_arm64" uninstall
 - 四份脚本不改名、不挪：已装出去的 skill 永远起主干上这几个名字。
 - 每一版发布的附件里也得有这四个名字：程序自己的提示（`shared/cli` 的 `InstallLine`、`UninstallLine`）指的是那里。
 - 装的脚本也被卸的脚本拿去用，所以它说给人的话，装与卸都要说得通。
-- 0.3.0 公开之后要改的：根目录的卸载脚本改取发布附件，`build.sh` 换地址那几行删掉；两份装的脚本里为 0.2.0 下裸名文件的那一支删掉。
+- 0.3.0 公开之后要改的：
+	- 根目录的两份卸载脚本改取发布附件，`build.sh` 换地址那几行删掉。
+	- 两份装的脚本里为 0.2.0 下裸名文件的那一支删掉。
+	- 两份 README 与 skill 里的四行改指发布附件，`repo_test.go` 的 `installLines` 与 `.github/smoke.sh` 找那几行用的地址跟着改；这一节与「发版」里讲脚本从哪取的话也跟着改。
+	- `.github/smoke.sh` 里先卸 0.2.0 的那一支删掉。
+	- `script_test.go` 的 `asPublic` 删掉，连同查 `FORMAT` 的两处；用它的旧两行（`oldInstallLine`、`oldUninstallLine`）改试普通的发布，不删：旧 README 与旧 skill 还在用。
 - 往用户 PATH 加的那一行（`install/internal/install/startup_unix.go` 的 `exportLine`）字面不许改：卸载按整行认它，以后每一版都要认得老机器上的。
 - 这个仓同时是 Claude Code 的插件市场 `mingosx`：清单在 `.claude-plugin/marketplace.json`，唯一的插件 `luban` 在 `plugins/luban/`。
 - 改了 `plugins/luban/` 里任何一个字节，就照 0.x 抬 `plugins/luban/.claude-plugin/plugin.json` 的 `version`：漏抬了，装过的人晚收到更新。第三方市场默认不自动更新。
@@ -151,7 +162,7 @@ try "$out/mingos-install_darwin_arm64" uninstall
 ## 装上以后怎么转
 
 - 发布的样子与安装程序认什么，写在 `install/internal/release` 的包注释里。编得对不对由发版流程管，安装程序只核下载完不完整、跑一次根。
-- 安装程序不联网、不记来源。四份脚本把最新发布下到临时目录，起 `mingos-install_<goos>_<goarch> install --from <那个目录>`，再删掉它。
+- 安装程序不联网、不记来源。四份脚本把最新发布里这个系统的文件下到临时目录，起其中的安装程序（装是 `install --from <那个目录>`，卸是 `uninstall`），再删掉那个目录。
 - 照那一行更新，干活的是新发布自己的安装程序。直接敲 `mingos install --from <目录>`，干活的是已装的旧代码。
 - 不保留前一版，也不自动退回。新版出了毛病，往前再发一版，各台机器再贴那一行；不把「最新」指回更早的发布。
 - 装着 0.2.0 的，先用它自己卸掉，再装新的：它的文件放在别处，新版不认识，直接盖上去就没人收。
@@ -172,6 +183,6 @@ try "$out/mingos-install_darwin_arm64" uninstall
 	- 已装的程序自己取更新之前，先补上不归这个仓库权限管的信任根。
 - Go 在 Apple 芯片上给程序做的是临时签名，源码一改身份就变（Go 1.27.4，2026-12-08 实测）。系统授权按路径认还是按签名认没验过。根不碰受系统保护的目录；第一个会碰的组件来时先验。
 - Windows 上按 Ctrl-C，根等组件自己收尾（`root/internal/command/start_windows.go`）。这一行没有常驻测试，改它要在托管 Windows 上当场验。根被杀时不带走组件。
-- 合并队列里的 Windows 是服务器版。桌面版只在发版前跑，是 `windows-11-arm`，转译着跑 x64 的程序。
+- 合并队列里的 Windows 是服务器版。桌面版只在发版时跑，是 `windows-11-arm`，转译着跑 x64 的程序。
 - 装与卸在半路真的失败的测试（`install/internal/install/halfway_test.go`）只在 macOS 与 Windows 上编：Linux 的普通用户钉不住文件。
 - 私有词表不在公开仓里。测试经 `MINGOS_FORBIDDEN_WORDS_FILE` 拿到它的绝对路径；托管机器上从加密变量 `MINGOS_FORBIDDEN_WORDS` 写进 `$RUNNER_TEMP`，只在要它的那一步。

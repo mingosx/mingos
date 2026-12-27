@@ -57,9 +57,16 @@ an older release left may.
 
 - It keeps its words in its own `contract` package. The installer writes the
   manifest from there; a component never writes one.
-- It keeps the user's data in `~/.mingos/<component>/`, one directory for each
-  component, never in `bin`. `shared/basedir` gives `~/.mingos`.
+- It keeps the user's data in `~/.mingos/<component>/<file>`, one directory for
+  each component, never in `bin`. `shared/basedir` gives `~/.mingos`. The
+  directory has the mode 0755, the file 0600: what it holds is the user's own.
+- A data file holds one JSON value on each line, read and written with
+  `encoding/json/v2`, which takes no text that is not UTF-8: a component given
+  such text to keep answers `usage`. A file whose content it cannot understand
+  is `io_failed`, as one that cannot be read is.
 - It leaves that data to the user. An uninstall removes the programs and the
   manifests, leaves the data, and says where: on the screen, and in `kept_dirs`.
   Such a directory is not a leftover: nobody deletes `~/.mingos` whole to tidy
   up.
+- It does not look for `sudo`: an install or uninstall that sudo runs in the
+  user's home is refused by the installer already.
