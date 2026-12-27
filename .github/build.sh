@@ -33,7 +33,13 @@ if [ $# -gt 0 ]; then
 			ext=.exe
 		fi
 		for program in $programs; do
-			go build -trimpath -buildvcs=true -o "$out/${program##*/}_${GOOS}_$GOARCH$ext" "$program"
+			file=$out/${program##*/}_${GOOS}_$GOARCH$ext
+			go build -trimpath -buildvcs=true -o "$file" "$program"
+			# Why: shared/cli/sys_windows.go. No hosted machine would show it missing.
+			if [ "$GOOS" = windows ] && ! grep -q 'level="asInvoker"' "$file"; then
+				echo "::error::$program has no manifest saying asInvoker: does it import shared/cli?" >&2
+				exit 1
+			fi
 		done
 	done
 	cp install.sh install.ps1 "$out"

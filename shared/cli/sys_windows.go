@@ -16,6 +16,12 @@ const (
 	UninstallLine = "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex"
 )
 
+// manifest_windows_amd64.syso, which go build links into every program that
+// imports this package, tells Windows that the program needs no administrator.
+// Without it Windows 11 Home takes any with install, setup or update in its name
+// for one that does, and asks the user to let an unknown publisher change the
+// computer. mkmanifest.go holds its text and makes it again.
+
 func catchBrokenPipeSignal() {}
 
 // ERROR_NO_DATA is what a write to a pipe whose reader is gone returns.

@@ -26,7 +26,8 @@
 4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。目录名就是程序名，发布里的文件名照它起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。
 6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。
-7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`，两个的目录名也不能相同。
+7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`（带 `//go:build ignore` 的不算），两个的目录名也不能相同。
+8. 引用了 `shared/cli` 的 Windows 程序都自动带一份清单，说自己不要管理员：名字里有 install、setup、update 也不会弹管理员确认。`build.sh` 会核它在不在。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。
 
