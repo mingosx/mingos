@@ -18,7 +18,9 @@ const (
 // manifest_windows_amd64.syso, which go build links into every program that
 // imports this package, tells Windows that the program needs no administrator.
 // Without it mingos cannot be installed on Windows 11 Home (docs/go-stack.md).
-// mkmanifest.go holds its text and makes it again.
+// Made in this directory, by
+//
+//	go run github.com/tc-hib/go-winres@v0.3.3 simply --manifest cli --arch amd64 --out manifest
 
 // isTerminal says whether f is a terminal, as the system answers it: nothing
 // else has a console mode.
