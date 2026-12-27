@@ -64,14 +64,15 @@ var lines = map[string]func(*testing.T, Config){
 
 // Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「首装、更新停在任一步，写出的文件完整或截短 → 盘上没有写了
 // 一半的登记；再装同版、再装另一版都成」「首装、更新、卸载停在任一步 → 直接卸，自己的一个不剩」; 怎么做「命令最后换上」
-// 「倒着来，命令最先」.
+// 「倒着来，命令最先」「锁，空文件，卸载最后删」.
 // Oracle: each job stopped after each of its steps, nothing taken back; and
 // once more with the file that step wrote, whatever its name, cut short. No
 // step is seen to change more than one file, which would hide another place
-// to stop. No manifest is broken then, and the command is there only with the
-// rest of its release; the line pasted next puts its release in place; and an
-// uninstall leaves the home as it was before the job. After its last step the
-// job is done: its word says so.
+// to stop. No manifest is broken then, the command is there only with the
+// rest of its release, and none of the three files without the lock; the line
+// pasted next puts its release in place; and an uninstall leaves the home as
+// it was before the job. After its last step the job is done: its word says
+// so.
 func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 	for name, job := range jobs {
 		for line, paste := range lines {
@@ -129,6 +130,13 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 	noBrokenManifest(t, c)
 	if root, _ := os.ReadFile(c.Places.Root.Path); bytes.Equal(root, releaseOf(j.release).Files["mingos"]) {
 		holdsAll(t, c, releaseOf(j.release))
+	}
+	if _, err := os.Lstat(c.Places.Lock); err != nil {
+		for _, path := range c.files() {
+			if _, err := os.Lstat(path); err == nil {
+				t.Errorf("the lock is gone, and %s is there", path)
+			}
+		}
 	}
 	if n == all {
 		if got, err := words[j.word](c, releaseOf("B")); got != j.done {

@@ -64,8 +64,8 @@ func onlyShared(t *testing.T, dir string) {
 	}
 }
 
-// own is the directory that holds everything of mingos but the command and
-// the lock.
+// own is the directory that holds everything of mingos but the command and,
+// on macOS and Linux, the lock.
 func (c Config) own() string { return filepath.Dir(filepath.Dir(c.Places.Installer.Path)) }
 
 // files are the three files an install puts in place.

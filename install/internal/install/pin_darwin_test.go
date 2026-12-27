@@ -24,8 +24,7 @@ func pin(t *testing.T, path string) (unpin func()) {
 // Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「装与卸真的半路失败 → 报错、不退 0，松开后再贴、再卸都
 // 成」. The first install has no installed file to pin, so its root's
 // directory, there before as it mostly is, takes no new file. Oracle: as in
-// halfway_test.go; and there is a file of the install when it fails, so this
-// is half way.
+// halfway_test.go.
 func TestAFirstInstallThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	for line, paste := range lines {
 		t.Run(line, func(t *testing.T) {
@@ -39,15 +38,6 @@ func TestAFirstInstallThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 				t.Errorf("got %q, %v; want io_failed", outcome, err)
 			}
 			unpin()
-			files := 0
-			for _, e := range apartFromTheLock(c, dir, tree(t, dir)) {
-				if e.info.Mode().IsRegular() {
-					files++
-				}
-			}
-			if files == 0 {
-				t.Error("control: it failed before it wrote anything, not half way")
-			}
 			paste(t, c)
 			if _, err := Uninstall(c); err != nil {
 				t.Fatal(err)

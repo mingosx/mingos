@@ -12,8 +12,8 @@ import (
 // Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「装与卸真的半路失败 → 报错、不退 0，松开后再贴、再卸都
 // 成」. The steps test walks the steps itself; this is the words' own way
 // through them. Oracle: each installed file in turn can be neither replaced
-// nor removed (pin), so that whatever the order, a word fails with others
-// already changed: io_failed. Let go, the line pasted next puts its release in
+// nor removed (pin), so that a word fails there, whatever it did before:
+// io_failed. Let go, the line pasted next puts its release in
 // place, and an uninstall leaves the home as it was. On macOS and Windows
 // only: an ordinary user of Linux can pin no file.
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {

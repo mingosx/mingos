@@ -163,32 +163,38 @@ func bigReleaseOf(commit string) release.Release {
 // Intent 2026-12-27 搬进一个文件夹 测什么「两个会话同时装不混搭」:「等锁时家里被卸空 → 照样装成」. Oracle:
 // an install that waits for the lock on an installed home; whoever holds the
 // lock takes everything away meanwhile, step by step as an uninstall does,
-// the lock and its directory too. The install then puts everything in place.
+// the lock and its directory too. The install then puts everything in place:
+// the release that was there too, which an install that looked at the home
+// before it had the lock would take for installed.
 func TestAnInstallThatWaitedOutAnUninstallInstalls(t *testing.T) {
-	c := homeIn(t, t.TempDir())
-	put(t, c, releaseOf("A"))
-	synctest.Test(t, func(t *testing.T) {
-		held, err := lock.Acquire(c.Places.Lock, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan struct{})
-		defer func() { <-done }() // whatever the install does
-		go func() {
-			defer close(done)
-			time.Sleep(time.Millisecond) // the install waits by then
-			for _, step := range new(UninstallResult).removal(c, held) {
-				if err := step(); err != nil {
-					t.Error(err)
+	for name, commit := range map[string]string{"the same release": "A", "another release": "B"} {
+		t.Run(name, func(t *testing.T) {
+			c := homeIn(t, t.TempDir())
+			put(t, c, releaseOf("A"))
+			synctest.Test(t, func(t *testing.T) {
+				held, err := lock.Acquire(c.Places.Lock, 0)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if _, err := os.Lstat(filepath.Dir(c.Places.Lock)); err == nil {
-				t.Errorf("control: the home was not emptied, %s is there", filepath.Dir(c.Places.Lock))
-			}
-			held.Release()
-		}()
-		put(t, c, releaseOf("B"))
-	})
+				done := make(chan struct{})
+				defer func() { <-done }() // whatever the install does
+				go func() {
+					defer close(done)
+					time.Sleep(time.Millisecond) // the install waits by then
+					for _, step := range new(UninstallResult).removal(c, held) {
+						if err := step(); err != nil {
+							t.Error(err)
+						}
+					}
+					if _, err := os.Lstat(filepath.Dir(c.Places.Lock)); err == nil {
+						t.Errorf("control: the home was not emptied, %s is there", filepath.Dir(c.Places.Lock))
+					}
+					held.Release()
+				}()
+				put(t, c, releaseOf(commit))
+			})
+		})
+	}
 }
 
 // Intent 2026-12-26 干净的开局 测什么「正在跑的旧程序不被原地改写」:「更新之后，旧文件的内容没变」. Oracle: a second
