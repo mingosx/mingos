@@ -2,23 +2,15 @@ package cli
 
 import (
 	"errors"
-	"slices"
+	"fmt"
 )
 
-// Action is one word of a component and what it does.
-type Action struct {
-	Word Word
-	Do   func(Line) (Result, error)
-}
-
 // Run carries out one call of a component and returns its exit code. help is
-// what the component says of itself; the words are added here. A word that
-// finds what it was given wrong returns WrongLine, which exits as any wrong
-// command line does; every other *Error exits as not done.
-func (o Output) Run(args []string, help Help, actions []Action) int {
-	for _, a := range actions {
-		help.Words = append(help.Words, a.Word)
-	}
+// what the component says of itself, its words among it; does is what each word
+// does, by its name. A word that finds what it was given wrong returns
+// WrongLine, which exits as any wrong command line does; every other *Error
+// exits as not done.
+func (o Output) Run(args []string, help Help, does map[string]func(Line) (Result, error)) int {
 	line, err := parse(o.Identity.Program, help.Words, args)
 	o.Word = line.Word
 	switch {
@@ -28,9 +20,10 @@ func (o Output) Run(args []string, help Help, actions []Action) int {
 		return o.Done(o.Help(help))
 	case line.Version:
 		return o.Version()
+	case does[line.Word] == nil:
+		return o.Fail(ExitInternal, fmt.Errorf("the program has the word %q but nothing for it to do", line.Word))
 	}
-	i := slices.IndexFunc(actions, func(a Action) bool { return a.Word.Name == line.Word })
-	result, err := actions[i].Do(line)
+	result, err := does[line.Word](line)
 	if e, is := errors.AsType[*Error](err); is && e.Code == codeUsage.Code {
 		return o.Fail(ExitUsage, err)
 	}

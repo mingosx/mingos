@@ -18,6 +18,9 @@ import (
 // Name is the root's program name, the command a person types.
 const Name = "mingos"
 
+// ProgramOf is the name of a component's program.
+func ProgramOf(component string) string { return Name + "-" + component }
+
 // Package is the import path of the root's main package, and what an installer
 // knows the installed command by. The install line runs the newest release's
 // installer over whatever command is there, however old. So the release that

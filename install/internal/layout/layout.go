@@ -65,6 +65,12 @@ func (p Program) Files() []string {
 	return []string{p.Path, p.Manifest}
 }
 
+// component is the program of the component name, which claims words.
+func component(bin, name string, words []cli.Word) Program {
+	program := contract.ProgramOf(name)
+	return Program{Name: program, Path: filepath.Join(bin, program+Exe), Words: words, Manifest: filepath.Join(bin, name+".json")}
+}
+
 // Resolve builds the places on the directories of env.
 func Resolve(env basedir.Env) (Places, error) {
 	programs, err := basedir.Programs(env)
@@ -77,9 +83,7 @@ func Resolve(env basedir.Env) (Places, error) {
 	}
 	own := filepath.Dir(bin)
 	components := []Program{
-		{Name: installcontract.Name, Path: filepath.Join(bin, installcontract.Name+Exe),
-			Words:    []cli.Word{installcontract.Install, installcontract.Uninstall},
-			Manifest: filepath.Join(bin, "install.json")},
+		component(bin, installcontract.Name, installcontract.Words),
 	}
 	command := Program{Name: contract.Name, Path: filepath.Join(programs, commandFile), Package: contract.Package}
 	p := Places{

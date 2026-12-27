@@ -36,15 +36,15 @@ type Input struct {
 
 // Run carries out one call and returns its exit code.
 func Run(o cli.Output, in Input) int {
-	return o.Run(in.Args, help(in.Base), []cli.Action{
-		{Word: installcontract.Install, Do: func(line cli.Line) (cli.Result, error) {
+	return o.Run(in.Args, help(in.Base), map[string]func(cli.Line) (cli.Result, error){
+		"install": func(line cli.Line) (cli.Result, error) {
 			r, err := runInstall(in, line.Values[installcontract.From])
 			return installOut{o.Identity, r}, err
-		}},
-		{Word: installcontract.Uninstall, Do: func(cli.Line) (cli.Result, error) {
+		},
+		"uninstall": func(cli.Line) (cli.Result, error) {
 			r, err := runUninstall(in)
 			return uninstallOut{o.Identity, r}, err
-		}},
+		},
 	})
 }
 
