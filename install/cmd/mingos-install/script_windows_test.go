@@ -88,8 +88,7 @@ func (w *winWorld) root() string { return filepath.Join(w.local, "Programs", "mi
 func (w *winWorld) installer() string {
 	return filepath.Join(w.own(), "bin", "mingos-install.exe")
 }
-func (w *winWorld) manifest() string { return filepath.Join(w.own(), "bin", "install.json") }
-func (w *winWorld) own() string      { return filepath.Join(w.home, ".mingos") }
+func (w *winWorld) own() string { return filepath.Join(w.home, ".mingos") }
 
 // elsewhere is where HOME points, which Git Bash sets and nothing of mingos
 // may follow.
@@ -458,6 +457,7 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 			empty := w.tree()
 			next, installed := built(t, "A"), built(t, "B")
 			var running []func()
+			var files []string // what an install puts there, as the first one did
 			run := func(program string, args ...string) (code int) {
 				w.script = filepath.Base(program) + " " + strings.Join(args, " ")
 				return w.run(&w.out, program, args...)
@@ -488,8 +488,15 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 					}
 					w.answers(next)
 					next, installed = installed, next
+					if files == nil {
+						for rel := range w.tree() {
+							if _, was := empty[rel]; !was {
+								files = append(files, filepath.Join(filepath.Dir(w.home), rel))
+							}
+						}
+					}
 					if do == "update" { // the other way both programs it replaces run too
-						w.adds(empty, len(running), w.root(), w.installer(), w.manifest())
+						w.adds(empty, len(running), files...)
 					}
 				case "the same again":
 					if code := run(setup(installed), "install", "--from", installed.dir); code != 0 || !strings.Contains(w.out, `"already_installed"`) {

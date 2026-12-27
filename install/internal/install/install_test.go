@@ -2,6 +2,7 @@ package install
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,9 +136,13 @@ func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 		},
 		"the installer cut short": func(c Config) error { return half(c.installer()) },
 		"the manifest cut short":  func(c Config) error { return half(c.manifest()) },
-		"the installer gone":      func(c Config) error { return os.Remove(c.installer()) },
-		"the manifest gone":       func(c Config) error { return os.Remove(c.manifest()) },
-		"the command gone":        func(c Config) error { return os.Remove(c.command()) },
+		"the manifest of a home moved here since, naming its old place": func(c Config) error {
+			data, err := os.ReadFile(c.manifest())
+			return errors.Join(err, os.WriteFile(c.manifest(), bytes.Replace(data, []byte(".mingos"), []byte("old"), 1), 0o644))
+		},
+		"the installer gone": func(c Config) error { return os.Remove(c.installer()) },
+		"the manifest gone":  func(c Config) error { return os.Remove(c.manifest()) },
+		"the command gone":   func(c Config) error { return os.Remove(c.command()) },
 	} {
 		for line, paste := range lines {
 			t.Run(name+", then "+line, func(t *testing.T) {
