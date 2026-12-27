@@ -4,12 +4,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
 )
 
@@ -29,9 +27,9 @@ type leftFile struct {
 	Error string `json:"error"`
 }
 
-// Uninstall removes the files an install puts in place, the lock file
-// and mingos's own directories, those while they are empty, and what an
-// install added to the user's PATH. It needs no release directory. Something
+// Uninstall removes the files an install puts in place, mingos's own
+// directories while they are empty, and what an install added to the user's
+// PATH. It needs no release directory. Something
 // else in the command's place, and a file the system does not remove, are left
 // there; the rest goes, and then the uninstall fails, telling of such files
 // first and, once there are none, of what is in the command's place.
@@ -43,7 +41,7 @@ func Uninstall(c Config) (UninstallResult, error) {
 			"%s is running and cannot remove itself", c.Program)
 	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, KeptDirs: []string{}}
-	err := locked(c, func(l *lock.Lock) error { return run(r.removal(c, l)) })
+	err := alone(c, func() error { return run(r.removal(c)) })
 	switch {
 	case err != nil:
 		return r, err
@@ -54,30 +52,21 @@ func Uninstall(c Config) (UninstallResult, error) {
 	return r, r.notOurs
 }
 
-// removal is what an uninstall does while it holds the lock, in order, each
-// step changing at most one file on disk. The lock goes after every other
-// file: whoever takes it next finds no file still to go, only the directories
-// it lies in, which may be going.
-func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
+// removal is what an uninstall does, in order, each step changing at most one
+// file on disk.
+func (r *UninstallResult) removal(c Config) []func() error {
 	steps := clearPathLeftovers(c)
-	step := func(do func()) { steps = append(steps, func() error { do(); return nil }) }
-	clearing := func(target string) {
-		for _, p := range leftovers(target) {
-			step(func() { r.gone(p, os.Remove(p)) })
-		}
-	}
 	for _, p := range slices.Backward(c.Places.Programs) {
 		for _, path := range slices.Backward(p.Files()) {
-			clearing(path)
+			for _, left := range leftovers(path) {
+				steps = append(steps, func() error { r.gone(left, os.Remove(left)); return nil })
+			}
 			steps = append(steps, func() error { return r.remove(p, path) })
 		}
 	}
 	steps = append(steps, takeOffPath(c, func(hint string) { r.PathHint = strings.TrimPrefix(r.PathHint+"\n"+hint, "\n") })...)
 	for _, dir := range c.Places.Dirs {
-		if dir == filepath.Dir(c.Places.Lock) {
-			step(func() { r.gone(c.Places.Lock, held.Remove()) })
-		}
-		step(func() { r.removeDir(dir) })
+		steps = append(steps, func() error { r.removeDir(dir); return nil })
 	}
 	return steps
 }
@@ -108,7 +97,7 @@ func (r *UninstallResult) gone(path string, err error) bool {
 
 // removeDir removes the directory dir while it holds nothing. A link the
 // user put in its place stays. That a directory stays is told and fails
-// nothing: another install or uninstall may be at work in it by now.
+// nothing.
 func (r *UninstallResult) removeDir(dir string) {
 	if info, err := os.Lstat(dir); err == nil && info.IsDir() {
 		_ = os.Remove(dir) // never what is in it

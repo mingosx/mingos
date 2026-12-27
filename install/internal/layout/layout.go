@@ -27,13 +27,15 @@ type Places struct {
 	// Programs are all of them, in the order an install puts them in place: the
 	// command last, so that it leads to no program not there yet.
 	Programs []Program `json:"programs"`
-	Lock     string    `json:"lock"` // the side lock file
 
 	// Dirs are mingos's own directories, in the order an uninstall removes
 	// them: the command's, where it has one, then that of the other programs and
 	// the one it lies in. Every other directory on the way to a place is shared
 	// with other programs, and stays.
 	Dirs []string `json:"-"`
+
+	// Home is the directory mingos's own lies in.
+	Home string `json:"-"`
 }
 
 // Command is the root, the one program a person runs by name.
@@ -70,6 +72,7 @@ func Resolve(env basedir.Env) (Places, error) {
 	if err != nil {
 		return Places{}, err
 	}
+	own := filepath.Dir(bin)
 	p := Places{
 		Programs: []Program{
 			{Name: installcontract.Name, Path: filepath.Join(bin, installcontract.Name+Exe),
@@ -77,8 +80,8 @@ func Resolve(env basedir.Env) (Places, error) {
 				Manifest: filepath.Join(bin, "install.json")},
 			{Name: contract.Name, Path: filepath.Join(programs, commandFile), Package: contract.Package},
 		},
-		Lock: filepath.Join(bin, "install.lock"),
-		Dirs: []string{bin, filepath.Dir(bin)},
+		Dirs: []string{bin, own},
+		Home: filepath.Dir(own),
 	}
 	if dir := filepath.Dir(p.Command().Path); dir != programs { // on Windows the command has a directory of its own
 		p.Dirs = append([]string{dir}, p.Dirs...)

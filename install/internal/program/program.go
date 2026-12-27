@@ -20,10 +20,10 @@ var (
 		"run "+cli.InstallLine)
 	CodeReleaseWontStart = Codes.Add("release_wont_start", "the release is whole, but its root, run once as a trial (details: path), did not start or did not end well; the same release would bring the same program; nothing was installed",
 		"the system does not let this program run")
-	CodeTargetNotOurs = Codes.Add("target_not_ours", "what is in the place of the command mingos is not mingos (details: path and kind) and was left as it is: an install wrote nothing but the lock, an uninstall removed all the rest of mingos",
+	CodeTargetNotOurs = Codes.Add("target_not_ours", "what is in the place of the command mingos is not mingos (details: path and kind) and was left as it is: an install wrote nothing, an uninstall removed all the rest of mingos",
 		"move that away, or remove it if it is not needed (mingos neither replaces nor removes what it does not know), then run the same command")
-	CodeBusy = Codes.Add("busy", "another install or uninstall holds the lock and did not end within the wait (details: lock and wait); nothing was written",
-		"wait until the other install or uninstall has ended, then run the same command")
+	CodeBusy = Codes.Add("busy", "another install or uninstall is at work in this home; nothing was written",
+		"once the other install or uninstall has ended, run the same command again")
 	CodeSelfUninstall = Codes.Add("self_uninstall", "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"run "+cli.UninstallLine)
 	CodeNotRemoved = Codes.Add("not_removed", "an uninstall could not remove the files details.files names, each with its path and what the system said (error); it removed all the rest of mingos. On Windows, .mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are older mingos programs, which an update moved aside: one that stays is mostly a mingos still open",

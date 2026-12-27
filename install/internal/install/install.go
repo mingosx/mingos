@@ -10,10 +10,10 @@
 // An install is given a release already in memory, checked and tried
 // (package release). It puts its programs and their manifests in place, all
 // the same way, the command last. An uninstall goes the other way round, the
-// command first, so that no word leads to a program already gone. An install also adds the
-// command's directory to the user's PATH, an uninstall takes it out again, and
-// neither fails by that. Both do everything, looking included, while they hold
-// one side lock (package lock).
+// command first, so that no word leads to a program already gone. An install also
+// adds the command's directory to the user's PATH, an uninstall takes it out
+// again, and neither fails by that. Both do everything, looking included, while
+// they hold the home's lock (package lock).
 //
 // What they write is a list of steps, each changing at most one file on
 // disk. A step that fails ends the run there, as a kill would: nothing is
@@ -34,7 +34,6 @@ import (
 	"io/fs"
 	"os"
 	"slices"
-	"time"
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
@@ -42,10 +41,6 @@ import (
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
 )
-
-// LockWait bounds the wait for another install or uninstall to let go of
-// the lock.
-const LockWait = time.Minute
 
 // Config is what the entry read and the command decided, handed down.
 type Config struct {
@@ -84,7 +79,7 @@ type Result struct {
 // Install puts rel, a release already checked and tried, in place.
 func Install(c Config, rel release.Release) (Result, error) {
 	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit, Places: c.Places}
-	err := locked(c, func(*lock.Lock) error {
+	err := alone(c, func() error {
 		todo, err := look(c, rel)
 		if err != nil {
 			return err
@@ -103,18 +98,14 @@ func Install(c Config, rel release.Release) (Result, error) {
 	return r, nil
 }
 
-// locked takes the lock, has work done and lets go of the lock.
-func locked(c Config, work func(*lock.Lock) error) error {
-	l, err := lock.Acquire(c.Places.Lock, LockWait)
-	switch {
-	case errors.Is(err, lock.ErrBusy):
-		return program.CodeBusy.Fail(map[string]string{"lock": c.Places.Lock, "wait": LockWait.String()},
-			"another install or uninstall held %s for %s", c.Places.Lock, LockWait)
-	case err != nil:
-		return program.IOFailed("locking", c.Places.Lock, err)
+// alone has work done while nobody else installs or uninstalls in this home.
+func alone(c Config, work func() error) error {
+	letGo, busy := lock.Hold(c.Places.Home)
+	defer letGo()
+	if busy {
+		return program.CodeBusy.Fail(nil, "another install or uninstall is at work in %s", c.Places.Home)
 	}
-	defer l.Release()
-	return work(l)
+	return work()
 }
 
 // file is one file as an install leaves it.

@@ -4,38 +4,21 @@ package lock
 
 import (
 	"errors"
-	"os"
+	"strings"
 	"syscall"
+	"unsafe"
 )
 
-// errorSharingViolation is what opening a file another process holds
-// without sharing gives.
-const errorSharingViolation = syscall.Errno(32)
+var createMutex = syscall.NewLazyDLL("kernel32.dll").NewProc("CreateMutexW")
 
-// hold opens the lock file, once, sharing it with nobody: while it is open no
-// other process can open, rename or remove it, and the system closes it when
-// the holder dies.
-func hold(path string) (*os.File, error) {
-	name, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, err
-	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil,
-		syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	switch {
-	case errors.Is(err, errorSharingViolation):
-		return nil, ErrBusy
-	case err != nil:
-		return nil, err
-	}
-	return os.NewFile(uintptr(h), path), nil
-}
-
-// Remove lets go of the lock and removes its file, in this order: Windows
-// does not remove a file held open without sharing. One that cannot be
-// removed is held by the next process already, and is left to it.
-func (l *Lock) Remove() error {
-	l.Release()
-	_ = os.Remove(l.f.Name())
-	return nil
+// Hold is the same as on Unix (lock_unix.go), where a directory can be locked.
+// Here it is a named object, there for as long as a process has it open: that
+// it is there already says busy, and so does being denied it, when a process
+// with more rights made it. Global: seen from every session of the machine. A
+// name holds no backslash.
+func Hold(home string) (letGo func(), busy bool) {
+	name, _ := syscall.UTF16PtrFromString(`Global\mingos ` + strings.ReplaceAll(strings.ToLower(home), `\`, "/"))
+	mutex, _, err := createMutex.Call(0, 0, uintptr(unsafe.Pointer(name)))
+	return func() { _ = syscall.CloseHandle(syscall.Handle(mutex)) },
+		errors.Is(err, syscall.ERROR_ALREADY_EXISTS) || errors.Is(err, syscall.ERROR_ACCESS_DENIED)
 }
