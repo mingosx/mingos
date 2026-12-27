@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,8 +132,8 @@ func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
 
 // Intent 2026-12-27 搬进一个文件夹 测什么「自己文件夹里别人放的文件」:「卸完都在」. Oracle: a file of
 // someone else's beside the manifest and one a directory above it, there
-// through an update and an uninstall; and of mingos nothing else is. (What the
-// uninstall says of the directories: command_test.go in package command.)
+// through an update and an uninstall; the uninstall lists the directories it
+// left; and of mingos nothing else is.
 func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	dir := t.TempDir()
 	c := homeIn(t, dir)
@@ -148,6 +149,13 @@ func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	r, err := Uninstall(c)
 	if err != nil || r.Outcome != Uninstalled {
 		t.Errorf("got %q, %v; want %q", r.Outcome, err, Uninstalled)
+	}
+	printed, _ := json.Marshal(r) // as the caller gets it
+	var said struct {
+		KeptDirs []string `json:"kept_dirs"`
+	}
+	if err := json.Unmarshal(printed, &said); err != nil || !slices.Contains(said.KeptDirs, beside) || !slices.Contains(said.KeptDirs, c.own()) {
+		t.Errorf("%s (%v); want kept_dirs to list %s and %s", printed, err, beside, c.own())
 	}
 	for _, p := range theirs {
 		for ; strings.HasPrefix(p, c.own()); p = filepath.Dir(p) {

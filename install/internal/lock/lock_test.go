@@ -112,7 +112,7 @@ func TestAWaiterTakesTheLockThoughItsDirectoryWasRemoved(t *testing.T) {
 // uninstall does, take it and its two directories away, for two seconds: none
 // is ever told anything but that the lock is its own. No moment is made here, each is met by chance: a lock that takes
 // only a missing directory for one going away fails some six times a second
-// on macOS. What the systems say is fed one by one in retry_test.go.
+// on macOS.
 func TestTheLockIsTakenWhileItsDirectoriesComeAndGo(t *testing.T) {
 	top := filepath.Join(t.TempDir(), "mingos")
 	path := filepath.Join(top, "bin", "install.lock")

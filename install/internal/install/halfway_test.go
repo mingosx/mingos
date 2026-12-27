@@ -4,7 +4,6 @@ package install
 
 import (
 	"errors"
-	"runtime"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/cli"
@@ -13,11 +12,11 @@ import (
 // Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「装与卸真的半路失败 → 报错、不退 0，松开后再贴、再卸都
 // 成」. The steps test walks the steps itself; this is the words' own way
 // through them. Oracle: each installed file in turn can be neither replaced
-// nor removed (pin), so that a word fails there, whatever it did before:
-// io_failed, or in_use where Windows will not remove a file someone holds
-// open. Let go, the line pasted next puts its release in
-// place, and an uninstall leaves the home as it was. On macOS and Windows
-// only: an ordinary user of Linux can pin no file.
+// nor removed (pin), so that a word fails there, whatever it did before: an
+// install with io_failed, an uninstall, which goes on with the rest, with
+// not_removed. Let go, the line pasted next puts its release in place, and an
+// uninstall leaves the home as it was. On macOS and Windows only: an ordinary
+// user of Linux can pin no file.
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	for name, word := range words {
 		for stuck, place := range map[string]func(Config) string{
@@ -34,10 +33,7 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 					unpin := pin(t, place(c))
 					outcome, err := word(c, releaseOf("B"))
 					var e *cli.Error
-					want := "io_failed"
-					if runtime.GOOS == "windows" && name == "uninstall" {
-						want = "in_use"
-					}
+					want := map[string]string{"install": "io_failed", "uninstall": "not_removed"}[name]
 					if !errors.As(err, &e) || e.Code != want {
 						t.Errorf("got %q, %v; want %s", outcome, err, want)
 					}

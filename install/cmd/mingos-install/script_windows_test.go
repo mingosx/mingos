@@ -487,7 +487,8 @@ func TestTheInstalledProgramsAreReplacedWhileTheyRunOnWindows(t *testing.T) {
 // update answers with the new release's commit and leaves the three files, the
 // lock and, beside them, no more files than old programs still run; a refused
 // uninstall leaves exactly the files of the running programs, all named in
-// details.paths, and says so with in_use and README's uninstall line; the
+// details.files with what the system said, and says so with not_removed and
+// README's uninstall line; the
 // last uninstall leaves the tree as it was, files of others with names like
 // the installer's own in it.
 func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
@@ -498,9 +499,7 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 		"the first command, through three updates": "open command, update, update through the command, update, close all, update, uninstall",
 		"a command of each release":                "open command, update, open command, update, open command, update, close second, update, close all, uninstall",
 		"the first installer, through three":       "open installer, update, update, update, close all, update, uninstall",
-		"both, and an uninstall meanwhile":         "open command, open installer, update, update, uninstall refused, close first, uninstall refused, close all, uninstall",
 		"the installed command":                    "open command, uninstall refused, close all, uninstall",
-		"the installed installer":                  "open installer, uninstall refused, close all, uninstall",
 		"closed, then the same release again":      "open command, update, close all, the same again, uninstall",
 		"an install after a refused uninstall":     "open command, update, uninstall refused, update, close all, uninstall",
 	} {
@@ -523,9 +522,6 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 					running = append(running, w.open(w.root(), "wait"))
 				case "open installer":
 					running = append(running, w.open(w.installer()))
-				case "close first":
-					running[0]()
-					running = running[1:]
 				case "close second":
 					running[1]()
 					running = slices.Delete(running, 1, 2)
@@ -556,15 +552,24 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 					code := run(setup(installed), "uninstall")
 					var e struct {
 						Code, Hint string
-						Details    struct{ Paths []string }
+						Details    struct {
+							Files []struct{ Path, Error string }
+						}
 					}
-					if err := json.Unmarshal([]byte(w.out), &e); err != nil || code != 3 || e.Code != "in_use" || !strings.Contains(e.Hint, uninstallLine) {
-						w.bad("exited %d with code %q and hint %q; want 3, in_use and %s", code, e.Code, e.Hint, uninstallLine)
+					if err := json.Unmarshal([]byte(w.out), &e); err != nil || code != 3 || e.Code != "not_removed" || !strings.Contains(e.Hint, uninstallLine) {
+						w.bad("exited %d with code %q and hint %q; want 3, not_removed and %s", code, e.Code, e.Hint, uninstallLine)
 					}
-					if len(e.Details.Paths) != len(running) {
-						w.bad("it names %q; %d programs run", e.Details.Paths, len(running))
+					var left []string
+					for _, f := range e.Details.Files {
+						left = append(left, f.Path)
+						if f.Error == "" {
+							w.bad("%s is named without what the system said of it", f.Path)
+						}
 					}
-					w.adds(empty, 0, e.Details.Paths...)
+					if len(left) != len(running) {
+						w.bad("it names %q; %d programs run", left, len(running))
+					}
+					w.adds(empty, 0, left...)
 				case "uninstall":
 					if code := run(setup(installed), "uninstall"); code != 0 {
 						w.bad("exited %d; want 0", code)

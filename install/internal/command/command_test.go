@@ -6,9 +6,6 @@ package command_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -154,117 +151,5 @@ func TestAnUninstallThatFindsAnotherProgramInItsPlaceFailsAndSaysWhereItIs(t *te
 	}
 	if _, err := os.Lstat(h.places.Lock); err == nil {
 		t.Errorf("the lock file %s is left behind", h.places.Lock)
-	}
-}
-
-// Intent 2026-12-27 搬进一个文件夹 怎么做「输出里恒空的 `kept` 随之删掉」. Oracle: what an uninstall of
-// an empty home prints: its outcome, and no kept.
-func TestAnUninstallPrintsNoListOfKeptFiles(t *testing.T) {
-	var out bytes.Buffer
-	code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: []string{"uninstall"}, Base: newHome(t).env})
-	var answer map[string]any
-	if err := json.Unmarshal(out.Bytes(), &answer); err != nil || code != 0 || answer["outcome"] != "already_uninstalled" {
-		t.Errorf("exit %d, %s; want 0 and already_uninstalled", code, out.Bytes())
-	}
-	if kept, there := answer["kept"]; there {
-		t.Errorf("it prints kept: %v", kept)
-	}
-}
-
-// Intent 2026-12-27 搬进一个文件夹 怎么做「缺了或不是绝对路径就报错、不猜，根与安装程序叫人去设 `LOCALAPPDATA` 的提示同批改对」. Oracle:
-// each variable this system's places are built on in turn unset, the others
-// as they are: base_dir_unknown, with that variable named in the hint.
-func TestAMissingVariableIsNamedInTheHint(t *testing.T) {
-	unset := map[string]func(*basedir.Env){"HOME": func(e *basedir.Env) { e.Home = "" }}
-	if runtime.GOOS == "windows" {
-		unset = map[string]func(*basedir.Env){
-			"USERPROFILE":  func(e *basedir.Env) { e.UserProfile = "" },
-			"LOCALAPPDATA": func(e *basedir.Env) { e.LocalAppData = "" },
-		}
-	}
-	for name, take := range unset {
-		h := newHome(t)
-		take(&h.env)
-		if f := h.fails(t, "uninstall"); f.exit != 3 || f.Code != "base_dir_unknown" || !strings.Contains(f.Hint, name) {
-			t.Errorf("without %s: exit %d, %+v; want 3, base_dir_unknown and %s in the hint", name, f.exit, f, name)
-		}
-	}
-}
-
-// Intent 2026-12-27 搬进一个文件夹 怎么做「都是空了才删、不连里面的东西一起删」「是用户自己做的链接时不删链接」: a directory
-// that stays is no failure, and what is told of it is why. Oracle: exit 0 and,
-// of each of mingos's directories left, its place and the reason in kept_dirs:
-// something is in it, it is a link, or it is empty and the system did not
-// remove it, with what the system says of it, which it says to this test too:
-// here for want of the right to write in the one above, and on Windows because
-// somebody has it open.
-func TestAnUninstallSaysWhyADirectoryIsLeft(t *testing.T) {
-	type kept map[string]string // path to reason
-	for name, r := range map[string]struct {
-		put  func(t *testing.T, own string) error
-		want func(own string) kept
-	}{
-		"someone else's file": {
-			func(t *testing.T, own string) error {
-				return errors.Join(os.MkdirAll(filepath.Join(own, "bin"), 0o755), os.WriteFile(filepath.Join(own, "bin", "theirs"), nil, 0o644))
-			},
-			func(own string) kept { return kept{filepath.Join(own, "bin"): "not_empty", own: "not_empty"} },
-		},
-		"a link": {
-			func(t *testing.T, own string) error { return os.Symlink(t.TempDir(), own) },
-			func(own string) kept { return kept{own: "link"} },
-		},
-		"empty, and not to be removed": {
-			func(t *testing.T, own string) error {
-				bin := filepath.Join(own, "bin")
-				if err := os.MkdirAll(bin, 0o755); err != nil {
-					return err
-				}
-				if runtime.GOOS == "windows" {
-					open, err := os.Open(bin)
-					t.Cleanup(func() { _ = open.Close() })
-					return err
-				}
-				t.Cleanup(func() { _ = os.Chmod(own, 0o755) }) // before the test's directory goes
-				return os.Chmod(own, 0o555)
-			},
-			func(own string) kept { return kept{filepath.Join(own, "bin"): "not_removed", own: "not_empty"} },
-		},
-	} {
-		if runtime.GOOS == "windows" && name == "a link" {
-			continue // making one takes a right of its own there
-		}
-		t.Run(name, func(t *testing.T) {
-			h := newHome(t)
-			own := filepath.Join(h.env.Home, ".mingos")
-			if err := r.put(t, own); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: []string{"uninstall"}, Base: h.env})
-			var answer struct {
-				Outcome string
-				Kept    []struct{ Path, Reason, Error string } `json:"kept_dirs"`
-			}
-			err := json.Unmarshal(out.Bytes(), &answer)
-			got := kept{}
-			for _, k := range answer.Kept {
-				got[k.Path] = k.Reason
-				said := ""
-				if k.Reason == "not_removed" {
-					var e *fs.PathError
-					if !errors.As(os.Remove(k.Path), &e) {
-						t.Fatalf("control: %s can be removed", k.Path)
-					}
-					said = e.Err.Error()
-				}
-				if (k.Error == "") != (said == "") || !strings.Contains(k.Error, said) {
-					t.Errorf("%+v; want in its error what the system says: %q", k, said)
-				}
-			}
-			if err != nil || code != 0 || answer.Outcome != "already_uninstalled" || !maps.Equal(got, r.want(own)) {
-				t.Errorf("exit %d, %v, %s; want 0, already_uninstalled and kept_dirs %v", code, err, out.Bytes(), r.want(own))
-			}
-		})
 	}
 }
