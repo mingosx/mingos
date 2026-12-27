@@ -1,8 +1,9 @@
 package command
 
 import (
-	"errors"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/root/internal/registry"
@@ -10,10 +11,20 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
+// EnvHops is the variable that counts how many words the root has forwarded on
+// the way to a component, this one included. The root alone looks at it, and
+// nobody sets it back: what a component starts goes on counting.
+const EnvHops = "MINGOS_DISPATCH_DEPTH"
+
+// hopLimit is the forward the root refuses, so that a component whose program
+// leads back to the root ends.
+const hopLimit = 20
+
 // Input is everything the entry read from the outside world.
 type Input struct {
 	Args []string    // the arguments after the program name
 	Env  []string    // the root's whole environment, handed on to a component
+	Hops string      // EnvHops
 	Base basedir.Env // the variables the components directory is built on
 }
 
@@ -62,12 +73,14 @@ func forward(o cli.Output, in Input, line cli.Line) int {
 	if !found {
 		return notClaimed(o, reg, dir, name)
 	}
-	env, err := componentEnv(in.Env)
-	if err != nil {
+	hops, _ := strconv.Atoi(in.Hops) // none yet: 0
+	if hops++; hops >= hopLimit {
 		return o.Fail(cli.ExitFailed, CodeDispatchDepthExceeded.Fail(
-			map[string]any{"word": word.Name, "component": word.Component, "program": word.Program, "limit": depthLimit},
-			"forwarding %q would be hop %d of at most %d: a component's program leads back to the root", word.Name, depthLimit, depthLimit-1))
+			map[string]any{"word": word.Name, "component": word.Component, "program": word.Program, "limit": hopLimit},
+			"forwarding %q would be forward %d in a row: a component's program leads back to the root", word.Name, hops))
 	}
+	env := slices.DeleteFunc(in.Env, func(kv string) bool { return strings.HasPrefix(kv, EnvHops+"=") })
+	env = append(env, EnvHops+"="+strconv.Itoa(hops))
 	code, err := start(word.Program, append([]string{word.Program, word.Name}, args...), env)
 	if err != nil {
 		return o.Fail(cli.ExitFailed, CodeComponentStartFailed.Fail(
@@ -75,22 +88,6 @@ func forward(o cli.Output, in Input, line cli.Line) int {
 			"component %s claims %q but its program cannot be started: %v", word.Component, word.Name, err))
 	}
 	return code
-}
-
-// depthLimit is the depth the root refuses to forward to.
-const depthLimit = 8
-
-// componentEnv is the environment a component is started with: env without
-// any earlier copy of the root's two variables, plus both, the depth one
-// higher than env carried (absent counts as 0). They are read the way a
-// component reads them (contract.Take), so both sides agree on what a stale
-// or doubled value means.
-func componentEnv(env []string) ([]string, error) {
-	depth, rest := contract.Take(env)
-	if depth+1 >= depthLimit {
-		return nil, errors.New("the depth limit is reached")
-	}
-	return append(rest, contract.EnvVersion+"="+contract.Version, contract.EnvDepth+"="+strconv.Itoa(depth+1)), nil
 }
 
 func lookupWord(reg *registry.Registry, name string) (registry.Word, bool) {
@@ -103,9 +100,7 @@ func lookupWord(reg *registry.Registry, name string) (registry.Word, bool) {
 }
 
 // notClaimed reports a word no single manifest claims: two that both
-// claim it, or none. With every manifest read, no claimant is a usage
-// error (the words of the installed components are the command's
-// definition); with a manifest set aside, the word may well be that one's.
+// claim it, or none.
 func notClaimed(o cli.Output, reg *registry.Registry, dir, word string) int {
 	for _, c := range reg.Conflicts {
 		if c.Word == word {
@@ -113,10 +108,6 @@ func notClaimed(o cli.Output, reg *registry.Registry, dir, word string) int {
 				"%q is claimed by the components %q; it is not forwarded until one does", word, c.Components))
 		}
 	}
-	details := map[string]any{"word": word, "components_dir": dirOut(dir, nil), "broken": reg.Broken}
-	if len(reg.Broken) == 0 {
-		return o.Fail(cli.ExitUsage, CodeWordNotFound.Fail(details, "no installed component claims %q", word))
-	}
-	return o.Fail(cli.ExitFailed, CodeWordNotFound.Fail(details,
-		"no usable manifest claims %q; %d manifest(s) set aside may be the one", word, len(reg.Broken)))
+	return o.Fail(cli.ExitUsage, CodeWordNotFound.Fail(
+		map[string]any{"word": word, "components_dir": dirOut(dir, nil), "broken": reg.Broken}, "no installed component claims %q", word))
 }

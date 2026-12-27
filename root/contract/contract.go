@@ -1,8 +1,8 @@
 // Package contract is the root's contract with the components: what the root
-// is known by, the format of the manifest each component has in the components directory, where that
-// directory is, and the two variables the root sets when it starts a
-// component. FORMAT.md beside this file describes the format in prose;
-// components import this package instead of writing the format again.
+// is known by, the format of the manifest each component has in the components
+// directory, and where that directory is. FORMAT.md beside this file describes
+// it in prose; components import this package instead of writing the format
+// again.
 package contract
 
 import (
@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/mingosx/mingos/shared/basedir"
@@ -30,18 +29,6 @@ const Package = "github.com/mingosx/mingos/root/cmd/mingos"
 
 // FormatVersion is the manifest format version this code reads and writes.
 const FormatVersion = 1
-
-// Version is the version of the contract between the root and a component;
-// the root hands it to every component it starts, in EnvVersion.
-const Version = "1"
-
-// Variables the root sets in a component's environment. A component takes
-// both out of its own at start-up (Take), so that no process it starts
-// inherits them.
-const (
-	EnvDepth   = "MINGOS_DISPATCH_DEPTH"
-	EnvVersion = "MINGOS_CONTRACT_VERSION"
-)
 
 // Word is one word a component claims.
 type Word struct {
@@ -151,27 +138,4 @@ func ComponentsDir(env basedir.Env) (string, error) {
 		return "", err
 	}
 	return filepath.Join(own, "bin"), nil
-}
-
-// Take reads the root's two variables from env: the depth, 0 when it is not
-// there or no non-negative decimal number, which the root never writes; and
-// returns env without them, in its original order. When a variable appears
-// more than once, the first counts and every copy is removed.
-func Take(env []string) (depth int, rest []string) {
-	seen := false
-	rest = make([]string, 0, len(env))
-	for _, kv := range env {
-		k, v, _ := strings.Cut(kv, "=")
-		switch {
-		case k == EnvDepth && !seen:
-			seen = true
-			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				depth = n
-			}
-		case k == EnvVersion, k == EnvDepth: // the version, or a later copy
-		default:
-			rest = append(rest, kv)
-		}
-	}
-	return depth, rest
 }

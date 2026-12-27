@@ -5,8 +5,7 @@ directory tells the root which words a component answers to; the root reads
 every manifest on each call and forwards a word to the program that claims
 it. The Go package beside this file
 (`github.com/mingosx/mingos/root/contract`) reads and judges manifests
-(`Decode`, `ValidName`), says where the directory is (`ComponentsDir`) and
-takes what the root adds out of a component's environment (`Take`).
+(`Decode`, `ValidName`) and says where the directory is (`ComponentsDir`).
 
 ## Where
 
@@ -69,22 +68,11 @@ naming both components), every other word works.
 `mingos <word> [arguments…]` starts `program` with the arguments `<word>`
 and the rest unchanged (on macOS and Linux the root replaces itself with
 the program; on Windows it starts it as a child, waits, and exits with its
-exit code). The environment is the caller's, plus two variables, each
-exactly once:
-
-- `MINGOS_CONTRACT_VERSION`: the version of this contract, now `1`. With
-  one version there is nothing to judge: a component does not look at it,
-  and `Take` takes it out together with the depth. The change that raises
-  the contract to version 2 adds the judging, in the root and in the
-  components at once.
-- `MINGOS_DISPATCH_DEPTH`: how many times the root has forwarded on the
-  way here, counting this time. The root refuses to forward when the count
-  would reach 8 (`dispatch_depth_exceeded`). That ends the loops that pass
-  through no component keeping rule 4 below — a manifest pointing at
-  `mingos`, at a link or a copy of it, or at a script that calls it. A
-  component that keeps rule 4 starts the count again from 1, so a loop
-  through it is not ended by the root: rule 5 keeps such loops from being
-  made.
+exit code). The environment is the caller's, plus `MINGOS_DISPATCH_DEPTH`:
+how many words the root has forwarded on the way here, counting this one. It
+is only ever counted up. The root refuses the twentieth
+(`dispatch_depth_exceeded`), which ends a component that leads back to
+itself; a component has nothing to do with it.
 
 ## What a component must do
 
@@ -96,16 +84,6 @@ exactly once:
    points, the program and the manifest: when words are added, replace the
    program first; when words are removed, replace the manifest first; both
    at once takes three steps.
-4. At start-up, take both variables out of its own environment before
-   starting anything (`Take` does, and gives the depth), so that a
-   session it starts that calls `mingos` again begins counting from 1.
-   Left in place, the depth piles up across nested sessions until a
-   legitimate call is refused.
-5. Once it has taken the two variables out, it never calls through
-   the root a word that may lead back to itself — its own words, and
-   another component's word whose work calls back into it (A calling B
-   while B calls A). Every pass through it starts the count again from 1,
-   so the root's limit never stops such a loop and it never ends.
 
 ## What the root says about itself: `mingos --version`
 
