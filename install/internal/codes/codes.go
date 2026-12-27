@@ -14,7 +14,7 @@ var (
 		"run "+cli.InstallLine)
 	ReleaseWontStart = All.Add("release_wont_start", "the release is whole, but its root, run once as a trial (details: path), did not start or did not end well; the same release would bring the same program",
 		"nothing was installed; if the system blocked it, a security setting has to allow it first")
-	TargetNotOurs = All.Add("target_not_ours", "what is in the place of the command mingos is not mingos (details: path and kind, of an uninstall also what stays of mingos: kept_dirs and path_hint) and was left as it is: an install wrote nothing, an uninstall removed all the rest of mingos",
+	TargetNotOurs = All.Add("target_not_ours", "what is in the place of the command mingos is not mingos (details: path, of an uninstall also what stays of mingos: kept_dirs and path_hint) and was left as it is: an install wrote nothing, an uninstall removed all the rest of mingos",
 		"move what is in the command's place away, or remove it if it is not needed (mingos neither replaces nor removes what it does not know), then run the same command")
 	Busy = All.Add("busy", "another install or uninstall is at work in this home; nothing was written",
 		"once the other install or uninstall has ended, run the same command again")

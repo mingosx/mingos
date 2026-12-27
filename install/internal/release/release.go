@@ -57,10 +57,7 @@ func Take(dir string, programs []layout.Program) (Release, error) {
 		if line := fmt.Sprintf("%x  %s", sha256.Sum256(data), name); !slices.Contains(lines, line) {
 			return Release{}, unusable(dir, fmt.Errorf("%s has no line %q", sumsName, line))
 		}
-		build, err := buildinfo.Read(bytes.NewReader(data))
-		if err != nil {
-			return Release{}, unusable(dir, fmt.Errorf("%s: %w", name, err))
-		}
+		build, _ := buildinfo.Read(bytes.NewReader(data)) // every program that build.sh makes has it
 		r.Files[p.Name], r.Commit = data, cli.NewIdentity(p.Name, build).Commit
 	}
 	return r, nil

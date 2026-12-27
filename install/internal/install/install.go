@@ -123,11 +123,11 @@ type changes struct {
 func look(c Config, rel release.Release) (*changes, error) {
 	var files []file
 	for _, p := range c.Places.Programs {
-		switch kind, err := stranger(p); {
+		switch is, err := stranger(p); {
 		case err != nil:
 			return nil, err
-		case kind != "":
-			return nil, codes.TargetNotOurs.Fail(map[string]string{"path": p.Path, "kind": kind}, "%s", notMingos(p.Path, kind))
+		case is:
+			return nil, codes.TargetNotOurs.Fail(map[string]string{"path": p.Path}, "%s is not mingos", p.Path)
 		}
 		files = append(files, file{p.Path, rel.Files[p.Name], 0o755})
 		if p.Manifest != "" {
@@ -162,38 +162,27 @@ func manifest(p layout.Program) []byte {
 	return append(data, '\n')
 }
 
-// stranger is what kind of thing is at the place of the program p when that
-// is not p, whichever build of it; "" when it is, or nothing is there, or p has
-// the place to itself. A link is one wherever it leads. What cannot be read is
-// an error: nothing says whose it is.
-func stranger(p layout.Program) (kind string, err error) {
+// stranger says that something else than the program p is at its place: anything
+// but a regular file, a link wherever it leads, and a file that is no build of p.
+// Where nothing is, or p has the place to itself, there is none. What cannot be
+// read is an error: nothing says whose it is.
+func stranger(p layout.Program) (is bool, err error) {
 	if p.Package == "" {
-		return "", nil
+		return false, nil
 	}
 	info, err := os.Lstat(p.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "", nil
+		return false, nil
 	case err != nil:
-		return "", cli.IOFailed("looking at", p.Path, err)
-	case info.Mode()&fs.ModeSymlink != 0:
-		return "symlink", nil
-	case info.IsDir():
-		return "directory", nil
-	case !info.Mode().IsRegular(): // a pipe, say: reading it would wait for ever
-		return "file", nil
+		return false, cli.IOFailed("looking at", p.Path, err)
+	case !info.Mode().IsRegular():
+		return true, nil
 	}
 	data, err := os.ReadFile(p.Path)
 	if err != nil {
-		return "", cli.IOFailed("reading", p.Path, err)
+		return false, cli.IOFailed("reading", p.Path, err)
 	}
-	if build, err := buildinfo.Read(bytes.NewReader(data)); err != nil || build.Path != p.Package {
-		return "file", nil
-	}
-	return "", nil
-}
-
-// notMingos says what stranger found at path.
-func notMingos(path, kind string) string {
-	return path + " is not mingos: a " + kind + " mingos does not know is in the command's place"
+	build, err := buildinfo.Read(bytes.NewReader(data))
+	return err != nil || build.Path != p.Package, nil
 }

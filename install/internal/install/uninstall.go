@@ -19,7 +19,7 @@ type UninstallResult struct {
 	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why, as a person reads it; "" when it is nowhere
 
 	left     []leftFile // files the system did not remove
-	inTheWay string     // the kind of what is in the command's place and is not mingos
+	inTheWay bool       // what is in the command's place is not mingos
 }
 
 // Stays is what the uninstall left of mingos, as a person reads it, "" when
@@ -64,10 +64,10 @@ func Uninstall(c Config) (UninstallResult, error) {
 			said += "\n  " + f.Error
 		}
 		return r, codes.NotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
-	case r.inTheWay != "":
+	case r.inTheWay:
 		path := c.Places.Command().Path
-		return r, codes.TargetNotOurs.Fail(map[string]any{"path": path, "kind": r.inTheWay, "kept_dirs": r.KeptDirs, "path_hint": r.PathHint},
-			"%s", strings.TrimSpace(notMingos(path, r.inTheWay)+"; mingos itself is gone\n"+r.Stays()))
+		return r, codes.TargetNotOurs.Fail(map[string]any{"path": path, "kept_dirs": r.KeptDirs, "path_hint": r.PathHint},
+			"%s", strings.TrimSpace(path+" is not mingos; mingos itself is gone\n"+r.Stays()))
 	}
 	return r, nil
 }
@@ -94,12 +94,12 @@ func (r *UninstallResult) removal(c Config) []func() error {
 // remove removes path, one of p's files. Anything else in p's place is left,
 // and told of when all the rest is done.
 func (r *UninstallResult) remove(p layout.Program, path string) error {
-	kind, err := stranger(p)
+	is, err := stranger(p)
 	switch {
 	case err != nil:
 		return err
-	case kind != "":
-		r.inTheWay = kind
+	case is:
+		r.inTheWay = true
 		return nil
 	}
 	if r.removeFile(path) {
