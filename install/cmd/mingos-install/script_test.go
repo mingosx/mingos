@@ -136,11 +136,11 @@ func asPublic(files map[string][]byte) map[string][]byte {
 	return out
 }
 
-// onlyOwn checks the page was asked for no program but this system's two.
+// onlyOwn checks the page was asked for no program built for another system.
 func (p *page) onlyOwn(t *testing.T) {
 	t.Helper()
 	for _, name := range p.askedFor() {
-		if strings.HasPrefix(name, rootProg) && name != relName(rootProg) && name != relName(installerProg) {
+		if strings.HasPrefix(name, rootProg) && !strings.HasSuffix(name, relName("")) {
 			t.Errorf("%s was downloaded, another system's program", name)
 		}
 	}

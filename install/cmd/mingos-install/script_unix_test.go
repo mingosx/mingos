@@ -91,9 +91,10 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	if len(during) == 0 {
 		t.Errorf("TMPDIR was empty while the release was downloaded: it went somewhere this test does not see")
 	}
-	own := []string{w.rootPath(), w.installerPath(), w.manifestPath()}
+	bin := filepath.Dir(w.installerPath()) // the components' programs and manifests
 	for p := range snapshot(w.home) {
-		if !slices.ContainsFunc(own, func(o string) bool { return o == p || strings.HasPrefix(o, p+"/") }) {
+		program, _ := strings.CutPrefix(p, bin+"/")
+		if !strings.HasPrefix(w.rootPath(), p) && !strings.HasPrefix(bin, p) && rel.files[relName(program)] == nil && filepath.Ext(program) != ".json" {
 			t.Errorf("the install line left %s in the home", p)
 		}
 	}

@@ -15,14 +15,15 @@ func TestAWordTakesTheOneArgumentItNames(t *testing.T) {
 		{Name: "list"},
 	}
 	for args, want := range map[string]string{ // the argument and --in; "" for a usage error
-		"note hello":        "hello ",
-		"note hello --in d": "hello d",
-		"note --in d hello": "hello d",
-		"note -- --in":      "--in ",
-		"note":              "",
-		"note hello there":  "",
-		"note hello --on d": "",
-		"list hello":        "",
+		"note hello":           "hello ",
+		"note hello --in d":    "hello d",
+		"note --in d hello":    "hello d",
+		"note -- --in":         "--in ",
+		"note -- hello --in d": "",
+		"note":                 "",
+		"note hello there":     "",
+		"note hello --on d":    "",
+		"list hello":           "",
 	} {
 		line, err := cli.Parse("a-program", words, strings.Fields(args))
 		if got := line.Argument + " " + line.Values["--in"]; (err != nil) != (want == "") || err == nil && got != want {

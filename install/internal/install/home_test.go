@@ -81,9 +81,12 @@ func (c Config) own() string { return filepath.Dir(filepath.Dir(c.installer())) 
 // startUpFile is the start-up file of the homes here, on Unix.
 const startUpFile = ".zshrc"
 
-// files are the three files an install puts in place.
-func (c Config) files() []string {
-	return []string{c.command(), c.installer(), c.manifest()}
+// files are all the files an install puts in place.
+func (c Config) files() (files []string) {
+	for _, p := range c.Places.Programs {
+		files = append(files, p.Files()...)
+	}
+	return files
 }
 
 // of is c for the installer of the release commit: the words it registers

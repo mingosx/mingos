@@ -50,8 +50,8 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 	for _, word := range words {
 		claimed[word.Name] = word.Component
 	}
-	if want := map[string]string{"install": "install", "uninstall": "install"}; !maps.Equal(claimed, want) {
-		t.Errorf("mingos --help says who claims what: %v; want %v", claimed, want)
+	if claimed["install"] != "install" || claimed["uninstall"] != "install" {
+		t.Errorf("mingos --help says who claims what: %v; want install and uninstall claimed by install", claimed)
 	}
 	if string(help["broken"]) != "[]" {
 		t.Errorf("mingos --help finds broken %s", help["broken"])
