@@ -12,7 +12,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,13 +89,18 @@ func (r Release) Starts(env []string, limit time.Duration) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = env
-	err := cmd.Run()
+	cmd.WaitDelay = time.Second // for what it leaves behind, which may hold its output
+	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
 	}
-	why := err.Error()
-	if ctx.Err() != nil {
-		why = "no end within " + limit.String()
+	if p, is := errors.AsType[*fs.PathError](err); is {
+		err = p.Err // without the path, a temporary one
 	}
-	return program.CodeReleaseWontStart.Fail(map[string]string{"path": path}, "%s does not run: %s", path, why)
+	why := strings.TrimSpace(err.Error() + "\n" + string(out))
+	if ctx.Err() != nil {
+		why = fmt.Sprintf("no answer in %v seconds", limit.Seconds())
+	}
+	return program.CodeReleaseWontStart.Fail(map[string]string{"path": path},
+		"%s was downloaded but does not run on this computer: %s", contract.Name, why)
 }

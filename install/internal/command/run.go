@@ -2,6 +2,7 @@ package command
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,7 +75,11 @@ func (r installOut) Human() string {
 	if r.InstalledCommit != r.Commit {
 		id.Version = "of another release"
 	}
-	return ending(r.PathHint, id.Human()+" is installed")
+	said := []string{r.PathHint}
+	if r.ShadowedBy != "" {
+		said = append(said, "warning: "+r.ShadowedBy+" comes first on your PATH: "+contract.Name+" runs that one, not this")
+	}
+	return ending(said, id.Human()+" is installed")
 }
 
 type uninstallOut struct {
@@ -82,11 +87,22 @@ type uninstallOut struct {
 	install.UninstallResult
 }
 
-// Human says the same of a mingos that was gone before.
-func (r uninstallOut) Human() string { return ending(r.PathHint, "mingos is uninstalled") }
+// Human says the same of a mingos that was gone before. Of the directories
+// that stay it names those no other one lies around.
+func (r uninstallOut) Human() string {
+	said := []string{r.PathHint}
+	for _, dir := range r.KeptDirs {
+		if !slices.Contains(r.KeptDirs, filepath.Dir(dir)) {
+			said = append(said, "Kept, with what is in it: "+dir)
+		}
+	}
+	return ending(said, "mingos is uninstalled")
+}
 
-// ending is hint, if there is one, and then how it ended.
-func ending(hint, end string) string { return strings.TrimPrefix(hint+"\n✓ "+end, "\n") }
+// ending is what was said, "" when there is nothing, and then how it ended.
+func ending(said []string, end string) string {
+	return strings.TrimPrefix(strings.Join(append(said, "✓ "+end), "\n"), "\n")
+}
 
 func runInstall(in Input, from string) (install.Result, error) {
 	c, err := config(in)

@@ -12,8 +12,8 @@ var (
 		"leave out sudo: run the same command")
 	CodeReleaseUnusable = Codes.Add("release_unusable", "the directory --from names (details: source) holds no whole release for this system; nothing was written",
 		"run "+cli.InstallLine)
-	CodeReleaseWontStart = Codes.Add("release_wont_start", "the release is whole, but its root, run once as a trial (details: path), did not start or did not end well; the same release would bring the same program; nothing was installed",
-		"the system does not let this program run")
+	CodeReleaseWontStart = Codes.Add("release_wont_start", "the release is whole, but its root, run once as a trial (details: path), did not start or did not end well; the same release would bring the same program",
+		"nothing was installed; if the system blocked it, a security setting has to allow it first")
 	CodeTargetNotOurs = Codes.Add("target_not_ours", "what is in the place of the command mingos is not mingos (details: path and kind) and was left as it is: an install wrote nothing, an uninstall removed all the rest of mingos",
 		"move that away, or remove it if it is not needed (mingos neither replaces nor removes what it does not know), then run the same command")
 	CodeBusy = Codes.Add("busy", "another install or uninstall is at work in this home; nothing was written",

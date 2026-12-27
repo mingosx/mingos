@@ -16,7 +16,7 @@
 // they hold the home's lock (package lock).
 //
 // What they write is a list of steps, each changing at most one file on
-// disk. A step that fails ends the run there, as a kill would: nothing is
+// disk, so that a test can stop after any of them. A step that fails ends the run there, as a kill would: nothing is
 // taken back, and the next run, of either word, finds its way from there. A
 // file that the system does not remove fails no step: an install goes on past
 // what an earlier run left, an uninstall removes the rest and then says which

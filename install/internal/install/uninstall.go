@@ -29,12 +29,11 @@ type leftFile struct {
 
 // Uninstall removes the files an install puts in place, mingos's own
 // directories while they are empty, and what an install added to the user's
-// PATH. It needs no release directory. Something
-// else in the command's place, and a file the system does not remove, are left
-// there; the rest goes, and then the uninstall fails, telling of such files
-// first and, once there are none, of what is in the command's place.
-// The installed installer cannot do this on a system that removes no running
-// program: it refuses before it touches anything.
+// PATH. It needs no release directory. Something else in the command's place,
+// and a file the system does not remove, are left there; the rest goes, and then
+// the uninstall fails, telling of such files first and, once there are none, of
+// what is in the command's place. The installed installer cannot do this on a
+// system that removes no running program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
 	if !removesRunning && slices.ContainsFunc(c.Places.Programs, func(p layout.Program) bool { return sameFile(c.Program, p.Path) }) {
 		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Program},
@@ -46,8 +45,11 @@ func Uninstall(c Config) (UninstallResult, error) {
 	case err != nil:
 		return r, err
 	case len(r.left) > 0:
-		return r, program.CodeNotRemoved.Fail(map[string]any{"files": r.left},
-			"%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
+		said := "these files of mingos could not be removed:"
+		for _, f := range r.left {
+			said += "\n  " + f.Error
+		}
+		return r, program.CodeNotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
 	}
 	return r, r.notOurs
 }
