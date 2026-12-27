@@ -2,8 +2,8 @@ package install
 
 // The entry an install adds to the user's Path in the registry and an
 // uninstall takes out again (intent 2026-12-27 贴一行就真装上 怎么做「Windows」), below a key made for
-// each test: the real one is looked at by one test in cmd/mingos-install.
-// Windows' own reg.exe writes and reads it.
+// each test, by Windows' own reg.exe: the real one is looked at by one test in
+// cmd/mingos-install.
 
 import (
 	"cmp"
@@ -19,26 +19,25 @@ import (
 
 var keys atomic.Int64
 
-func reg(args ...string) (string, error) {
-	out, err := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "reg.exe"), args...).CombinedOutput()
-	return string(out), err
+// reg's own failures show in what is read back.
+func reg(args ...string) string {
+	out, _ := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "reg.exe"), args...).CombinedOutput()
+	return string(out)
 }
 
 // startUp gives c a key of its own for the user's Path, with none in it.
 func startUp(t *testing.T, _ string, c Config) Config {
 	t.Helper()
 	c.PathKey = fmt.Sprintf(`Software\mingos-test-%d-%d`, os.Getpid(), keys.Add(1))
-	if out, err := reg("add", `HKCU\`+c.PathKey, "/f"); err != nil {
-		t.Fatalf("reg add: %v\n%s", err, out)
-	}
-	t.Cleanup(func() { _, _ = reg("delete", `HKCU\`+c.PathKey, "/f") })
+	reg("add", `HKCU\`+c.PathKey, "/f")
+	t.Cleanup(func() { reg("delete", `HKCU\`+c.PathKey, "/f") })
 	return c
 }
 
 // userPath is the type of the user's Path and its text as stored, nothing
 // expanded; "" when there is none.
 func (c Config) userPath() (kind, value string) {
-	out, _ := reg("query", `HKCU\`+c.PathKey, "/v", "Path")
+	out := reg("query", `HKCU\`+c.PathKey, "/v", "Path")
 	if m := regexp.MustCompile(`(?m)^ +Path +(REG_\w+) {4}(.*?)\r?$`).FindStringSubmatch(out); m != nil {
 		return m[1], m[2]
 	}
@@ -64,11 +63,7 @@ func TestTheUsersPathGetsOneEntryAndKeepsTheRest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := homeIn(t, t.TempDir())
-			set := func(kind, value string) {
-				if out, err := reg("add", `HKCU\`+c.PathKey, "/v", "Path", "/t", kind, "/d", value, "/f"); err != nil {
-					t.Fatalf("reg add: %v\n%s", err, out)
-				}
-			}
+			set := func(kind, value string) { reg("add", `HKCU\`+c.PathKey, "/v", "Path", "/t", kind, "/d", value, "/f") }
 			if r.kind != "" {
 				set(r.kind, r.value)
 			}

@@ -22,8 +22,7 @@ func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 	for _, r := range []struct {
 		name, sudoUser, home string // home "" for this test's own
 		euid                 int
-		word                 string
-		want                 string
+		word, want           string
 	}{
 		{"all three, install", "someone", "", 0, "install --from gone", "with_sudo"},
 		{"all three, uninstall", "someone", "", 0, "uninstall", "with_sudo"},

@@ -3,8 +3,7 @@
 package install
 
 // The line an install adds to a start-up file and an uninstall takes out
-// again (intent 2026-12-27 贴一行就真装上 怎么做「装完能敲」). That a new shell then finds the
-// command is tested with real shells, in cmd/mingos-install.
+// again (intent 2026-12-27 贴一行就真装上 怎么做「装完能敲」). Real shells: cmd/mingos-install.
 
 import (
 	"fmt"
@@ -17,8 +16,7 @@ import (
 	"testing"
 )
 
-// The line, written out from the intent: every later version has to know it
-// again.
+// The line, written out: every later version has to know it again.
 const pathLine = `export PATH="$PATH:$HOME/.local/bin" # mingos` + "\n"
 
 // startUp gives the home dir a zsh and its start-up file.

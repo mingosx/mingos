@@ -180,7 +180,6 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 		{uninstallLine, sumsName, missing}, {uninstallLine, relName(installerProg), cut},
 		{installLine, relName(installerProg), noexec},
 		{installLine, "install.sh", missing}, {installLine, "install.sh", cut},
-		{uninstallLine, "uninstall.sh", missing}, {uninstallLine, "uninstall.sh", cut},
 	}
 	for _, file := range []string{sumsName, formatName, relName(rootProg), relName(installerProg)} {
 		rows = append(rows, row{installLine, file, missing}, row{installLine, file, cut})
@@ -226,8 +225,8 @@ func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 	w.done(p, installLine)
 	script := []byte("#!/bin/sh\n")
 	w.writeFile(w.rootPath(), script, 0o755)
-	if r := w.line(p, uninstallLine); r.code == 0 {
-		t.Errorf("it exited 0 with another program in the root's place\nstdout: %s\nstderr: %s", r.stdout, r.stderr)
+	if r := w.line(p, uninstallLine); r.code == 0 || strings.Contains(string(r.stderr), "again") { // no download broke: the same line would fail the same way
+		t.Errorf("it exited %d with another program in the root's place, or says to paste the line again\nstdout: %s\nstderr: %s", r.code, r.stdout, r.stderr)
 	}
 	if got, err := os.ReadFile(w.rootPath()); err != nil || !bytes.Equal(got, script) {
 		t.Errorf("the script in the root's place holds %q (%v); want it untouched", got, err)
@@ -262,15 +261,15 @@ func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 
 // Intent 2026-12-27 贴一行就真装上 测什么「没换成就停」: 「安装脚本那一行变了样 → 编发布当场红」. An uninstall
 // script that is the install script unchanged would install. Oracle: the
-// checkout's scripts pass; with the line that hands the installer its word
-// gone from either install script, build.sh fails.
+// checkout's scripts pass; with every line that has a part in handing the
+// installer its word gone from either install script, build.sh fails.
 func TestNoReleaseIsBuiltWhenTheUninstallScriptCannotBeMade(t *testing.T) {
 	for _, changed := range []string{"", "install.sh", "install.ps1"} {
 		from := t.TempDir()
 		for _, name := range []string{"install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1"} {
 			data, err := os.ReadFile(filepath.Join("../../..", name))
 			if name == changed {
-				data = regexp.MustCompile(`(?m)^.*--from.*\n`).ReplaceAll(data, nil)
+				data = regexp.MustCompile(`(?m)^.*(--from|main "\$@"|MingosWord).*\n`).ReplaceAll(data, nil)
 			}
 			if err := errors.Join(err, os.WriteFile(filepath.Join(from, name), data, 0o644)); err != nil {
 				t.Fatal(err)

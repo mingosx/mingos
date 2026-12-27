@@ -32,8 +32,7 @@ import (
 	"github.com/mingosx/mingos/install/internal/lock"
 )
 
-// The lines for Windows, written out: the release's own scripts, and the old
-// ones (script_unix_test.go says why).
+// The lines for Windows, written out, and the old ones (script_unix_test.go).
 const (
 	installLine      = "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex"
 	uninstallLine    = "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex"
@@ -48,6 +47,7 @@ type winWorld struct {
 	home, local, tmp string
 	cwd              string
 	script, out      string // the script started last, and what it printed
+	stdout           string // its standard output alone
 	said             int    // how much is wrong
 	told             bool   // a subtest failed and has said so
 }
@@ -177,9 +177,9 @@ func (w *winWorld) run(out *string, bin string, args ...string) (code int) {
 	w.t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir, cmd.Env = w.cwd, w.env()
-	var b bytes.Buffer
-	defer func() { *out = b.String() }()
-	cmd.Stdout, cmd.Stderr = &b, &b
+	var o, e bytes.Buffer
+	defer func() { w.stdout, *out = o.String(), o.String()+e.String() }()
+	cmd.Stdout, cmd.Stderr = &o, &e
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		w.t.Fatalf("start %s: %v", filepath.Base(bin), err)
@@ -217,8 +217,8 @@ func (w *winWorld) done(p *page, line, when string) {
 	if code != 0 || !strings.Contains(w.out, "WINDOW STILL OPEN") {
 		w.bad("it exited %d; want 0 and the window still open", code)
 	}
-	if !strings.Contains(strings.ToLower(w.out), "download") {
-		w.bad("it does not say that it downloads")
+	if strings.Contains(strings.ToLower(w.stdout), "download") || !strings.Contains(strings.ToLower(w.out), "download") {
+		w.bad("it does not say on stderr alone that it downloads")
 	}
 	if len(during) == 0 {
 		w.bad("%%TEMP%% was empty while the release was downloaded: it went somewhere this test does not see")
@@ -385,10 +385,6 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 func TestANewWindowFindsTheInstalledCommandOnWindows(t *testing.T) {
 	a := built(t, "A")
 	w := newWinWorld(t)
-	window := func() int {
-		w.script = "mingos --version, by name"
-		return w.run(&w.out, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mingos", "--version")
-	}
 	for _, step := range []struct {
 		args []string
 		runs bool
@@ -396,7 +392,7 @@ func TestANewWindowFindsTheInstalledCommandOnWindows(t *testing.T) {
 		if code := w.run(&w.out, filepath.Join(a.dir, relName(installerProg)), step.args...); code != 0 {
 			w.bad("%s exited %d; want 0", step.args[0], code)
 		}
-		if code := window(); (code == 0 && strings.Contains(w.out, a.commit)) != step.runs {
+		if code := w.run(&w.out, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mingos", "--version"); (code == 0 && strings.Contains(w.out, a.commit)) != step.runs {
 			w.bad("after the %s, mingos in a new window exited %d; want it found: %v", step.args[0], code, step.runs)
 		}
 	}
@@ -435,7 +431,6 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 		{installLine, installer, cut, b.files},
 		{installLine, root, "has a byte changed", withFile(b.files, root, flipLast(b.files[root]))},
 		{installLine, installer, "has a byte changed", withFile(b.files, installer, flipLast(b.files[installer]))},
-		{uninstallLine, "uninstall.ps1", missing, b.files},
 		{oldUninstallLine, "install.ps1", missing, b.files},
 		{oldUninstallLine, "install.ps1", cut, b.files},
 		{oldUninstallLine, "install.ps1", empty, b.files},

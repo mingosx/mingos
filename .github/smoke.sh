@@ -87,6 +87,10 @@ page)
 	# To be deleted once a later version is the public one.
 	if [[ $public == *'"version":"0.2.0"'* ]]; then
 		run "$uninstall"
+		if [ -e "$root" ]; then
+			echo "::error::the public release's uninstall line did nothing (its script did not come?); run this again"
+			exit 1
+		fi
 	fi
 	local_page "$2"
 	;;
