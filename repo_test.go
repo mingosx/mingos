@@ -56,17 +56,13 @@ type mark struct {
 
 // marks judges one text of the tracked file at path — its content, or that
 // path itself, both public and judged alike: the words of the list, letter
-// case ignored (a " !docs" word is allowed below the top-level docs/), and a
-// path into a home directory, allowed in a Go test.
+// case ignored, and a path into a home directory, allowed in a Go test.
 func marks(path string, text []byte, words []word) (found []mark) {
 	add := func(before []byte, what string) {
 		found = append(found, mark{1 + bytes.Count(before, []byte("\n")), what})
 	}
 	lower := bytes.ToLower(text)
 	for _, w := range words {
-		if w.DocsExempt && strings.HasPrefix(path, "docs/") {
-			continue
-		}
 		if at := bytes.Index(lower, []byte(w.Text)); at >= 0 {
 			add(lower[:at], fmt.Sprintf("the word on line %d of the list", w.Line))
 		}
@@ -123,7 +119,7 @@ func tracked(t *testing.T, root string) (paths []string, read func(path string) 
 // MINGOS_FORBIDDEN_WORDS_FILE names, outside this repository; without it the test
 // is skipped, which .github/test.sh takes for red.
 func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
-	made := []word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}, {Text: "造词", Line: 3}}
+	made := []word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2}, {Text: "造词", Line: 3}}
 	const (
 		zorblax  = "the word on line 1 of the list"
 		quuxfrob = "the word on line 2 of the list"
@@ -142,10 +138,7 @@ func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 		{"", ".go", "package x\n\n// Zorblax", zorblax, 3, true},
 		{"", "_test.go", "zorblax", zorblax, 1, false},
 		{"", ".md", "QuuxFrob", quuxfrob, 1, false},
-		{"docs/", ".md", "QuuxFrob", "", 0, false},
 		{"docs/", ".md", "Zorblax", zorblax, 1, false},
-		{"docs/", ".md", "quuxfrob, then 造词", chinese, 1, false},
-		{"f/docs/", ".md", "quuxfrob", quuxfrob, 1, false},
 		{"", ".md", "写着造词的", chinese, 1, false},
 		{"", "", "\x7fELF\x00\xe4\xff造词\x00\xe9", chinese, 1, true},
 		{"", ".md", "`/Users/` and `/home/` name nobody, nor does $HOME/.local/bin", "", 0, true},

@@ -16,22 +16,15 @@ import (
 // hold, for the scan in repo_test.go.
 //
 // The format: one word per line, case ignored; a line starting with # is a
-// comment (it may be indented); " !docs" after a word — one space, lower
-// case — keeps it out of the check of the repository's top-level docs/;
-// blank lines and spaces around a line do not count. A word holds no space
-// of any kind (Unicode spaces and a byte order mark included). Any other
-// line makes the whole list unusable: a line misread as a word would
-// silently never match.
-
-// marker is what follows a word kept out of docs/: one that the owner's own
-// pages there may say, and the product may not.
-const marker = " !docs"
+// comment (it may be indented); blank lines and spaces around a line do not
+// count. A word holds no space of any kind (Unicode spaces and a byte order mark
+// included). Any other line makes the whole list unusable: a line misread as a
+// word would silently never match.
 
 // word is one word of the list.
 type word struct {
-	Text       string // lower case: every scan ignores case
-	Line       int    // its line in the list, for reports that never repeat the word
-	DocsExempt bool   // " !docs" after the word: not checked under the repository's top-level docs/
+	Text string // lower case: every scan ignores case
+	Line int    // its line in the list, for reports that never repeat the word
 }
 
 // parseWords reads the list's format. The error names the line, never a word.
@@ -42,14 +35,10 @@ func parseWords(data []byte) ([]word, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		w := word{Line: i + 1}
-		line, w.DocsExempt = strings.CutSuffix(line, marker)
-		if line == "" || strings.ContainsFunc(line, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }) ||
-			strings.Contains(strings.ToLower(line), strings.TrimSpace(marker)) {
-			return nil, fmt.Errorf("line %d of the word list is not one word, optionally followed by %q", i+1, marker)
+		if strings.ContainsFunc(line, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }) {
+			return nil, fmt.Errorf("line %d of the word list is not one word", i+1)
 		}
-		w.Text = strings.ToLower(line)
-		out = append(out, w)
+		out = append(out, word{strings.ToLower(line), i + 1})
 	}
 	return out, nil
 }
@@ -82,8 +71,8 @@ func loadWords(path string) ([]word, error) {
 // Oracle: lists written by hand with made-up words, each edge of the format
 // where an easy wrong reading differs, and the entries, or the refusal.
 func TestWordListFormat(t *testing.T) {
-	good := "# a comment\r\n\n   \n  # an indented comment\nZorblax\n  quuxfrob !docs  \nwib#ble\n"
-	want := []word{{Text: "zorblax", Line: 5}, {Text: "quuxfrob", DocsExempt: true, Line: 6}, {Text: "wib#ble", Line: 7}}
+	good := "# a comment\r\n\n   \n  # an indented comment\nZorblax\n  quuxfrob  \nwib#ble\n"
+	want := []word{{Text: "zorblax", Line: 5}, {Text: "quuxfrob", Line: 6}, {Text: "wib#ble", Line: 7}}
 	if got, err := parseWords([]byte(good)); err != nil || !slices.Equal(got, want) {
 		t.Errorf("parseWords(good) = %+v, %v; want %+v", got, err, want)
 	}
@@ -91,16 +80,11 @@ func TestWordListFormat(t *testing.T) {
 		t.Errorf("a list of comments and blank lines gave %+v, %v; want no word and no error", got, err)
 	}
 	for name, bad := range map[string]string{
-		"marker in upper case":           "zorblax !DOCS\n",
-		"marker after a tab":             "zorblax\t!docs\n",
-		"marker after two spaces":        "zorblax  !docs\n",
-		"two words on a line":            "zorb lax\n",
-		"the marker alone":               "!docs\n",
-		"a good line, then a bad one":    "zorblax\nquux frob\n",
-		"marker in upper case, no space": "zorblax!DOCS\n",
-		"a byte order mark":              "\ufeffzorblax\n",
-		"a no-break space inside":        "zorb\u00a0lax\n",
-		"an ideographic space inside":    "zorb\u3000lax\n",
+		"two words on a line":         "zorb lax\n",
+		"a good line, then a bad one": "zorblax\nquux frob\n",
+		"a byte order mark":           "\ufeffzorblax\n",
+		"a no-break space inside":     "zorb\u00a0lax\n",
+		"an ideographic space inside": "zorb\u3000lax\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := parseWords([]byte(bad)); err == nil {
