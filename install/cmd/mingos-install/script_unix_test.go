@@ -151,9 +151,12 @@ func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	if asked := p.askedFor(); slices.Contains(asked, "main/install.sh") {
 		t.Errorf("asked for %q; want nothing but the release's files", asked)
 	}
-	p = newPage(t, withoutScripts(files), nil)
+	p = newPage(t, asPublic(files), nil)
 	w.done(p, oldInstallLine)
 	w.hasVersion(built(t, "A"))
+	if !slices.Contains(p.askedFor(), "FORMAT") {
+		t.Errorf("asked for %q; the installer that is public refuses a release without its FORMAT", p.askedFor())
+	}
 	w.done(p, oldUninstallLine)
 	w.asBefore(before)
 }
@@ -181,7 +184,7 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 		rows = append(rows, row{installLine, file, missing}, row{installLine, file, cut})
 	}
 	for _, r := range rows {
-		t.Run(r.line[strings.LastIndex(r.line, "/")+1:]+", "+r.file+" "+string(r.fault), func(t *testing.T) {
+		if !t.Run(r.line[strings.LastIndex(r.line, "/")+1:]+", "+r.file+" "+string(r.fault), func(t *testing.T) {
 			w := w.with(t)
 			p := newPage(t, b.files, map[string]fault{r.file: r.fault})
 			if r.fault == noexec { // a chmod that does nothing: as on a disk mounted noexec, the shell may not start the file
@@ -209,7 +212,9 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 			if c := w.commit(); c != a.commit {
 				t.Errorf("the installed root reports commit %q; want %q", c, a.commit)
 			}
-		})
+		}) {
+			return // the rows after it begin with what it left
+		}
 	}
 }
 

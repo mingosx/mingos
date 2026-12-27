@@ -317,22 +317,28 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	w.done(pb, installLine, "over an older release")
 	w.answers(b)
 	w.end()
-	for _, when := range []string{"over an install, others' files beside it", "over an install", "with nothing installed"} {
-		uninstall := uninstallLine
-		if when == "over an install" { // nobody else's file in the two directories: they go too
-			if err := errors.Join(os.RemoveAll(w.own()), os.RemoveAll(filepath.Dir(w.root()))); err != nil {
-				t.Fatal(err)
-			}
-			empty = w.tree()
-			uninstall = oldUninstallLine
-			pb = newPage(t, withoutScripts(b.files), nil) // as 0.2.0 is
-			w.done(pb, oldInstallLine, "on an empty home, the old line")
-			w.answers(b)
-			w.end()
-		}
-		w.done(pb, uninstall, when)
-		w.same(empty)
-		w.end()
+	w.done(pb, uninstallLine, "over an install, others' files beside it")
+	w.same(empty)
+	w.end()
+	// Nobody else's file in the two directories: they go too.
+	if err := errors.Join(os.RemoveAll(w.own()), os.RemoveAll(filepath.Dir(w.root()))); err != nil {
+		t.Fatal(err)
+	}
+	empty = w.tree()
+	public := newPage(t, asPublic(b.files), nil)
+	w.done(public, oldInstallLine, "on an empty home, the old line")
+	w.answers(b)
+	if !slices.Contains(public.askedFor(), "FORMAT") {
+		t.Errorf("asked for %q; the installer that is public refuses a release without its FORMAT", public.askedFor())
+	}
+	w.end()
+	w.done(public, oldUninstallLine, "over an install, the old line")
+	w.same(empty)
+	w.end()
+	w.done(pb, uninstallLine, "with nothing installed")
+	w.same(empty)
+	if asked := pb.askedFor(); slices.Contains(asked, "main/install.ps1") {
+		t.Errorf("asked for %q; want nothing but the release's files", asked)
 	}
 }
 
@@ -400,7 +406,9 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 			w := w.with(t)
 			p := newPage(t, r.files, map[string]fault{r.file: r.fault})
 			w.throws(p, r.line)
-			if r.fault == missing && !strings.HasSuffix(r.file, ".ps1") && !strings.Contains(w.out, "again") {
+			// Of its own script not there a line can say nothing; whether 5.1
+			// notices a file cut short is not known here.
+			if (r.fault == missing || r.fault == empty) && r.file != scriptOf(r.line) && !strings.Contains(w.out, "again") {
 				w.t.Errorf("it does not say to paste the same line again")
 			}
 			if !slices.Contains(p.askedFor(), r.file) {

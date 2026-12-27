@@ -136,6 +136,11 @@ func build(name, path, more string) (release, error) {
 		commit = strings.TrimSpace(string(said))
 	}
 	files, err := readFiles(out)
+	for _, program := range []string{rootProg, installerProg} {
+		if files[relName(program)] == nil {
+			err = errors.Join(err, fmt.Errorf(".github/build.sh built no %s", relName(program)))
+		}
+	}
 	return release{dir: out, commit: commit, files: files}, err
 }
 

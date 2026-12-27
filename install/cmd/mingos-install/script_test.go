@@ -122,12 +122,17 @@ func whole(files map[string][]byte) map[string][]byte {
 	return out
 }
 
-// withoutScripts is a release as 0.2.0 is, which has no scripts.
-func withoutScripts(files map[string][]byte) map[string][]byte {
+// asPublic is a release as 0.2.0 is, which the old lines install until 0.3.0
+// is public: no scripts, and a file FORMAT its installer cannot do without.
+func asPublic(files map[string][]byte) map[string][]byte {
 	out := maps.Clone(files)
-	maps.DeleteFunc(out, func(name string, _ []byte) bool {
-		return strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".ps1")
-	})
+	maps.DeleteFunc(out, func(name string, _ []byte) bool { return !strings.HasPrefix(name, rootProg) })
+	out["FORMAT"] = []byte("1\n")
+	sums := ""
+	for _, name := range slices.Sorted(maps.Keys(out)) {
+		sums += sha(out[name]) + "  " + name + "\n"
+	}
+	out[sumsName] = []byte(sums)
 	return out
 }
 

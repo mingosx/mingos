@@ -41,13 +41,13 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		holds         []string
 	}{
 		{"install for fish", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{`export PATH="$PATH:$HOME/.local/bin" # mingos`}},
-		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version", "warning: ", filepath.Join(early, "mingos")}},
+		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version", "warning: "}},
 		{"version", w.rootPath(), []string{"--version"}, 0, version, nil},
 		{"help", w.rootPath(), []string{"--help"}, 0, "", []string{installLine}},
 		{"the installer's help", installer, []string{"uninstall", "--help"}, 0, "", []string{"mingos install ", "mingos uninstall"}},
 		{"bare", w.rootPath(), nil, 2, "", nil},
 		{"a wrong word", w.rootPath(), []string{"frob"}, 2, "✗ ", []string{"fatal: ", "frob", "hint: ", "word_not_found"}},
-		{"a wrong word to the installer", installer, []string{"frob"}, 2, "✗ ", []string{"fatal: ", "frob", "hint: ", "usage"}},
+		{"a wrong option to the installer", installer, []string{"install", "--frob"}, 2, "✗ the install did not finish", []string{"fatal: ", "frob", "hint: ", "mingos install --help", "usage"}},
 		{"uninstall", installer, []string{"uninstall"}, 0, "✓ ", []string{".zshrc", filepath.Join(w.home, ".mingos") + "\n"}},
 	} {
 		argv := append([]string{"-q", "/dev/null", start, r.program}, r.args...)
@@ -63,6 +63,9 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		last := out[strings.LastIndex(out, "\n")+1:]
 		if res.code != r.exit || !strings.HasPrefix(last, r.last) || strings.Contains(out, `{"`) || strings.Contains(out, "\x1b") {
 			t.Errorf("%s: exit %d, last line %q; want %d, %q, and words without a colour:\n%s", r.name, res.code, last, r.exit, r.last, out)
+		}
+		if strings.Contains(out, filepath.Join(early, "mingos")) != (r.name == "install") {
+			t.Errorf("%s: want the mingos that comes first named when there is one, and only then:\n%s", r.name, out)
 		}
 		for _, part := range r.holds {
 			if !strings.Contains(out, part) {

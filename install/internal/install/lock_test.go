@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/shared/cli"
@@ -48,6 +50,8 @@ func TestOnlyOneIsAtWorkInAHome(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = other.Process.Kill() }() // may be gone already
+			// Whoever waits for it instead of saying busy waits no longer than this.
+			defer time.AfterFunc(30*time.Second, func() { _ = other.Process.Kill() }).Stop()
 			if line, err := bufio.NewReader(out).ReadString('\n'); line != "busy: false\n" {
 				t.Fatalf("the other said %q (%v)", line, err)
 			}
@@ -66,5 +70,23 @@ func TestOnlyOneIsAtWorkInAHome(t *testing.T) {
 				t.Errorf("the other killed: %q, %v", outcome, err)
 			}
 		})
+	}
+}
+
+// Where the system gives no lock, an install must go on without: a line that
+// answers busy whenever it is pasted again is no way out. Oracle: a home that
+// cannot be opened, though what is in it can be written.
+func TestAHomeThatCannotBeLockedIsInstalledInto(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return // no home is opened for the lock there
+	}
+	c := homeIn(t, t.TempDir())
+	if err := os.Chmod(c.Home, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(c.Home, 0o755) // or it could not be removed
+	put(t, c, releaseOf("A"))
+	if _, err := Uninstall(c); err != nil {
+		t.Error(err)
 	}
 }

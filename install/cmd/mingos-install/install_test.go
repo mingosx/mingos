@@ -57,9 +57,12 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 		t.Errorf("mingos --help finds broken %s", help["broken"])
 	}
 
-	// Intent 2026-12-27 搬进一个文件夹 [补]「不给 `--from` 是用法错，退 2」, through the root.
-	if e := w.run(w.rootPath(), env, "install").says(t, 2, installerProg); str(t, e, "code") != "usage" {
-		t.Errorf("mingos install said %s; want usage", e)
+	// Not a word on stderr of what is wrong on a command line, which a parser
+	// may write there by itself (says).
+	for _, line := range []struct{ args, program string }{{"install", installerProg}, {"install --frob", installerProg}, {"--frob", rootProg}} {
+		if e := w.run(w.rootPath(), env, strings.Fields(line.args)...).says(t, 2, line.program); str(t, e, "code") != "usage" {
+			t.Errorf("mingos %s said %s; want usage", line.args, e)
+		}
 	}
 	w.run(w.rootPath(), env, "install", "--from", next).outcome(t, "installed")
 	w.hasVersion(b)
