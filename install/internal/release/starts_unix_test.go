@@ -3,6 +3,7 @@
 package release_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -41,7 +42,7 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 	for name, r := range map[string]struct{ end, said string }{
 		"exits 7":           {"exit 7", "exit status 7"},
 		"says why, exits 7": {"echo out of its mind >&2; exit 7", "out of its mind"},
-		"hangs":             {"exec /bin/sleep 60", ""},
+		"hangs":             {"/bin/sleep 35", "no answer"}, // a child, which outlives it and holds its output
 		"is not let run":    {"", "permission denied"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -57,6 +58,11 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 			var e *cli.Error
 			if !errors.As(err, &e) || e.Code != "release_wont_start" {
 				t.Fatalf("got %v; want release_wont_start", err)
+			}
+			details, _ := json.Marshal(e.Details) // as the caller gets them
+			var named struct{ Path string }
+			if _ = json.Unmarshal(details, &named); named.Path != path {
+				t.Errorf("details %s; want the path %s", details, path)
 			}
 			if !strings.Contains(e.Message, r.said) || !strings.Contains(e.Hint, "nothing was installed") {
 				t.Errorf("%q, hint %q; want %q and that nothing was installed", e.Message, e.Hint, r.said)

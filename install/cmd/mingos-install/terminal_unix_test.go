@@ -41,7 +41,7 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		holds         []string
 	}{
 		{"install for fish", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{`export PATH="$PATH:$HOME/.local/bin" # mingos`}},
-		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version", "warning: "}},
+		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version", filepath.Join(early, "mingos")}},
 		{"version", w.rootPath(), []string{"--version"}, 0, version, nil},
 		{"help", w.rootPath(), []string{"--help"}, 0, "", []string{installLine}},
 		{"the installer's help", installer, []string{"uninstall", "--help"}, 0, "", []string{"mingos install ", "mingos uninstall"}},
@@ -64,8 +64,10 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		if res.code != r.exit || !strings.HasPrefix(last, r.last) || strings.Contains(out, `{"`) || strings.Contains(out, "\x1b") {
 			t.Errorf("%s: exit %d, last line %q; want %d, %q, and words without a colour:\n%s", r.name, res.code, last, r.exit, r.last, out)
 		}
-		if strings.Contains(out, filepath.Join(early, "mingos")) != (r.name == "install") {
-			t.Errorf("%s: want the mingos that comes first named when there is one, and only then:\n%s", r.name, out)
+		// Of a PATH that lacks mingos, and of another mingos that comes first; no
+		// warning that is not true.
+		if n, want := strings.Count(out, "warning: "), map[string]int{"install for fish": 1, "install": 1}[r.name]; n != want {
+			t.Errorf("%s: %d warnings; want %d:\n%s", r.name, n, want, out)
 		}
 		for _, part := range r.holds {
 			if !strings.Contains(out, part) {
