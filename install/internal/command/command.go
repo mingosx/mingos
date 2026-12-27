@@ -17,20 +17,9 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Word is one word of the installer.
-type Word struct {
-	contract.Word
-	Options   []string `json:"options"`
-	Arguments string   `json:"arguments"`
-}
-
-// Words are the installer's words with what its command takes after each. The
-// words themselves stand in the table of the programs (package layout), which
-// the manifest is written from.
-var Words = []Word{
-	{layout.Install, []string{optFrom}, "none yet: a later version takes the name of a component to install"},
-	{layout.Uninstall, []string{}, "none"},
-}
+// Words are the installer's words, from the table of the programs (package
+// layout), which the manifest is written from too.
+var Words = []contract.Word{layout.Install, layout.Uninstall}
 
 const optFrom = "--from"
 

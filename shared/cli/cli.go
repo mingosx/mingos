@@ -72,16 +72,15 @@ const (
 // Exit is what a program's self-description says about one exit code.
 type Exit struct {
 	Code    int    `json:"code"`
-	Name    string `json:"name"`
 	Meaning string `json:"meaning"`
 }
 
 // Exits are the exit codes, as every self-description lists them.
 var Exits = []Exit{
-	{ExitOK, "ok", "done, or it already was; help or version printed"},
-	{ExitUsage, "usage", "the command line is wrong"},
-	{ExitFailed, "failed", "not done (the error object's code says why), or the result could not be written to stdout (stderr says why)"},
-	{ExitInternal, "internal", "a bug in the program"},
+	{ExitOK, "done, or it already was; help or version printed"},
+	{ExitUsage, "the command line is wrong"},
+	{ExitFailed, "not done (the error object's code says why), or the result could not be written to stdout (stderr says why)"},
+	{ExitInternal, "a bug in the program"},
 }
 
 // Code is one error code: when it is reported and the caller's next step.
@@ -144,11 +143,12 @@ func (o Output) Done(result interface{ Human() string }) int {
 	return o.writeJSON(ExitOK, result)
 }
 
-// Fail writes err, an *Error, with the identity, and returns exit.
+// Fail writes err with the identity and returns exit. An err that is no *Error
+// has no code: that is a bug, and is told as one.
 func (o Output) Fail(exit int, err error) int {
-	var e *Error
-	if !errors.As(err, &e) {
-		panic(fmt.Sprintf("an error without a code: %v", err))
+	e, is := errors.AsType[*Error](err)
+	if !is {
+		exit, e = ExitInternal, Internal.Fail(nil, "%v", err)
 	}
 	if o.Terminal {
 		fmt.Fprintf(o.Stderr, "fatal: %s\nhint: %s\n    %s  %s\n✗ the %s did not finish\n",

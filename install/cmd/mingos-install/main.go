@@ -18,7 +18,7 @@ import (
 func main() {
 	cli.Main(program.Name, func(o cli.Output) int {
 		_, env := contract.Take(os.Environ())
-		cwd, _ := os.Getwd()       // "": a relative --from is then refused, saying why
+		cwd, _ := os.Getwd()       // "": a relative --from is then looked for as it is
 		self, _ := os.Executable() // "": then this is taken for no installed program
 		return command.Run(o, command.Input{
 			Args: os.Args[1:],

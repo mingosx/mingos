@@ -1,7 +1,6 @@
 package command
 
 import (
-	"errors"
 	"path/filepath"
 	"strings"
 	"time"
@@ -46,7 +45,7 @@ func Run(o cli.Output, in Input) int {
 	case req.Word == layout.Uninstall.Name:
 		r, err := runUninstall(in)
 		if err != nil {
-			return o.Fail(cli.ExitFailed, hintUninstallLine(err))
+			return o.Fail(cli.ExitFailed, err)
 		}
 		return o.Done(uninstallOut{o.Identity, r})
 	}
@@ -88,11 +87,10 @@ func runInstall(in Input, from string) (install.Result, error) {
 	if err != nil {
 		return install.Result{}, err
 	}
-	dir, err := sourceDir(from, in.Cwd)
-	if err != nil {
-		return install.Result{}, err
+	if !filepath.IsAbs(from) {
+		from = filepath.Join(in.Cwd, from)
 	}
-	rel, err := release.Take(dir, c.Places.Programs())
+	rel, err := release.Take(from, c.Places.Programs())
 	if err != nil {
 		return install.Result{}, err
 	}
@@ -123,29 +121,4 @@ func config(in Input) (install.Config, error) {
 	}
 	return install.Config{Places: places, PathList: in.PathList, Program: in.Self,
 		Home: in.Base.Home, Shell: in.Shell, ZDotDir: in.ZDotDir, PathKey: in.PathKey}, nil
-}
-
-// hintUninstallLine has err's hint end in README's uninstall line, where it
-// ends in a command: an uninstall that failed half way may have taken the
-// root away already, and what the caller typed is then not there to run.
-func hintUninstallLine(err error) error {
-	var e *cli.Error
-	if errors.As(err, &e) {
-		e.Hint = strings.NewReplacer(program.SameCommand, cli.UninstallLine, cli.InstallLine, cli.UninstallLine).Replace(e.Hint)
-	}
-	return err
-}
-
-// sourceDir is --from as an absolute path.
-func sourceDir(from, cwd string) (string, error) {
-	switch {
-	case filepath.IsAbs(from):
-		return filepath.Clean(from), nil
-	case cwd == "":
-		e := program.CodeNoSource.Fail(map[string]string{"source": from},
-			"--from %s is relative and the working directory cannot be read", from)
-		e.Hint = "give --from as an absolute path"
-		return "", e
-	}
-	return filepath.Join(cwd, from), nil
 }

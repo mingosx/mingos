@@ -10,7 +10,6 @@ import (
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
-	"github.com/mingosx/mingos/shared/cli"
 )
 
 // UninstallResult is what an uninstall did.
@@ -33,7 +32,8 @@ type leftFile struct {
 // and mingos's own directories, those while they are empty, and what an
 // install added to the user's PATH. It needs no release directory. Something
 // else in the command's place, and a file the system does not remove, are left
-// there; the rest goes, and then the uninstall fails, telling of both at once.
+// there; the rest goes, and then the uninstall fails, telling of such files
+// first and, once there are none, of what is in the command's place.
 // The installed installer cannot do this on a system that removes no running
 // program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
@@ -46,17 +46,11 @@ func Uninstall(c Config) (UninstallResult, error) {
 	switch {
 	case err != nil:
 		return r, err
-	case len(r.left) == 0:
-		return r, r.notOurs
+	case len(r.left) > 0:
+		return r, program.CodeNotRemoved.Fail(map[string]any{"files": r.left},
+			"%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
 	}
-	details := map[string]any{"files": r.left}
-	e := program.CodeNotRemoved.Fail(details, "%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
-	if other, is := errors.AsType[*cli.Error](r.notOurs); is {
-		details["command"] = other.Details
-		e.Message = other.Message + "; " + e.Message
-		e.Hint = "what is in the command's place: " + program.MoveAway + "; mingos's own files: " + e.Hint
-	}
-	return r, e
+	return r, r.notOurs
 }
 
 // removal is what an uninstall does while it holds the lock, in order, each

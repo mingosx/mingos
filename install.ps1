@@ -23,12 +23,12 @@ param([string]$MingosWord) & {
         say 'Downloading mingos, about 10 MB'
         try {
             Invoke-WebRequest -UseBasicParsing -Uri ($page + 'SHA256SUMS') -OutFile "$dir\SHA256SUMS"
-            $names = @('FORMAT')
+            # A bare name belongs to every system: 0.2.0 lists such a file, and its installer refuses a release without it.
             foreach ($line in Get-Content -LiteralPath "$dir\SHA256SUMS") {
-                if ($line -match '^[0-9a-f]+ [ *](.*_windows_amd64\.exe)$') { $names += $Matches[1] }
-            }
-            foreach ($name in $names) {
-                Invoke-WebRequest -UseBasicParsing -Uri ($page + $name) -OutFile "$dir\$name"
+                if ($line -match '^[0-9a-f]+ [ *]([^_.]+|.*_windows_amd64\.exe)$') {
+                    $name = $Matches[1]
+                    Invoke-WebRequest -UseBasicParsing -Uri ($page + $name) -OutFile "$dir\$name"
+                }
             }
         } catch {
             say 'The download broke off. Paste the same line again.'

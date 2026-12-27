@@ -7,7 +7,7 @@ before trusting a line.
 
 ## Running tests
 
-- Cache: go test replays a passing result from the build cache when the binary, its cacheable flags, the environment variables the tests read after `m.Run` starts, and the files they opened inside the module (by size and modification time) are unchanged; files opened outside the module are not rechecked, nor what a child process read, and a run without `-test.testlogfile` is never cached (read in cmd/go/internal/test/test.go and measured, Go 1.27.4) — the seal (`shared/testseal`) takes that flag away, so no result of this repository is ever replayed.
+- Cache: go test replays a passing result from the build cache when the binary, its cacheable flags, the environment variables the tests read after `m.Run` starts, and the files they opened inside the module (by size and modification time) are unchanged; files opened outside the module are not rechecked, nor what a child process read; `-shuffle` is not among the cacheable flags (read in cmd/go/internal/test/test.go and measured, Go 1.27.4) — `.github/test.sh` passes `-shuffle=on`, so no result it judges is ever replayed; a bare `go test` may replay one.
 - Fake clock: the standard library has `testing/synctest` — inside its bubble time moves only when every goroutine of the bubble is blocked; the installer's wait for the lock is tested in it (Go 1.27.4, `go doc testing/synctest`).
 - What the runner cannot do: no time limit per test — `-timeout` panics the whole binary — so the harnesses that start programs carry a limit of their own; no hook that runs before a package's variables and `init` (they run before `TestMain`, and so before the seal) (Go 1.27.4).
 
@@ -18,7 +18,6 @@ before trusting a line.
 - Version stamping runs `git status` in the repository (rewriting its index); without git on PATH `go build` silently records no commit, while `-buildvcs=true` fails loudly — the root's tests build with `-buildvcs=false`, `.github/build.sh` and the installer's tests with `-buildvcs=true` (Go 1.27.4, measured 2026-12-14).
 - The build information also carries a version of the main module made of the git tags at and before the commit: the same commit builds to other bytes once it is tagged, or in a checkout without the tags — `release.yml` builds with the whole history (Go 1.27.4, measured 2026-12-26: v0.2.0's commit built without its tag gives the public `SHA256SUMS` byte for byte, with it not).
 - A `toolchain` line in go.mod makes the go command download that toolchain before anything runs when `GOTOOLCHAIN=auto` (Go 1.27.4, measured 2026-12-14); go.mod carries none.
-- The root's dependency closure, counted as the lines of `go list -deps ./root/cmd/mingos` with GOOS and GOARCH set (the root itself included; standard-library packages only, with `-f '{{if .Standard}}…{{end}}'`, in brackets): darwin/arm64 82 (76), linux/amd64 and linux/arm64 84 (78), windows/amd64 89 (83); the budget test allows 100 (Go 1.27.4, measured 2026-12-26 on this tree).
 
 ## Git and gh
 

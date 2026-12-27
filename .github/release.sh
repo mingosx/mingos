@@ -4,7 +4,7 @@
 #   bash .github/release.sh unused <tag>
 #                        stops unless GitHub says there is no such tag
 #   bash .github/release.sh draft <tag> <commit> <dir>
-#                        makes the draft of the fourteen files in <dir>, in place
+#                        makes the draft of the files in <dir>, in place
 #                        of any older draft of the tag, and prints its id,
 #                        its list and the list's fingerprint once GitHub
 #                        holds what <dir> does

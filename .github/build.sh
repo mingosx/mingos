@@ -2,7 +2,7 @@
 # Builds the release of the commit checked out here.
 #
 #   bash .github/build.sh          prints its tag, v<version>
-#   bash .github/build.sh <out>    also writes its fourteen files into <out>, a
+#   bash .github/build.sh <out>    also writes its files into <out>, a
 #                                  directory that is not there yet, outside
 #                                  the checkout: a file of its own in there
 #                                  would mark the programs as built from a
@@ -12,8 +12,8 @@
 #                                  release into <dir>, a directory that is
 #                                  not there yet
 #
-# The names, FORMAT and SHA256SUMS are the release format's, which the
-# installer reads (install/internal/release).
+# The names and SHA256SUMS are the release format's, which the installer reads
+# (install/internal/release).
 set -euo pipefail
 export LC_ALL=C CGO_ENABLED=0
 
@@ -65,7 +65,6 @@ if [ $# -gt 0 ]; then
 		done
 	done
 	scripts "$1"
-	echo 1 >"$1/FORMAT"
 	sums=$(cd "$1" && shasum -a 256 -- *)
 	echo "$sums" >"$1/SHA256SUMS"
 fi

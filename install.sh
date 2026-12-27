@@ -40,7 +40,8 @@ main() {
 	trap 'exit 1' HUP INT TERM
 	echo "Downloading mingos, about 10 MB" >&2
 	fetch SHA256SUMS
-	for name in FORMAT $(sed -n "s/^[0-9a-f]* [ *]\(.*_$system\)\$/\1/p" "$dir/SHA256SUMS"); do
+	# A bare name belongs to every system: 0.2.0 lists such a file, and its installer refuses a release without it.
+	for name in $(sed -nE "s/^[0-9a-f]+ [ *]([^_.]+|.*_$system)\$/\1/p" "$dir/SHA256SUMS"); do
 		fetch "$name"
 	done
 
