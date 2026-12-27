@@ -1,7 +1,8 @@
 package cli_test
 
 import (
-	"reflect"
+	"bytes"
+	"encoding/json"
 	"runtime/debug"
 	"testing"
 
@@ -24,10 +25,10 @@ func TestTheIdentitySaysWhatTheBuildRecorded(t *testing.T) {
 		{[]debug.BuildSetting{{Key: "vcs.revision", Value: "c0ffee"}, {Key: "vcs.modified", Value: "true"}}, "c0ffee", &yes},
 		{nil, "", nil},
 	} {
-		got := cli.NewIdentity("a-program", &debug.BuildInfo{Settings: r.settings})
-		want := cli.Identity{Program: "a-program", Version: cli.Version, Commit: r.commit, Modified: r.modified}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%v: %+v; want %+v", r.settings, got, want)
+		got, _ := json.Marshal(cli.NewIdentity("a-program", &debug.BuildInfo{Settings: r.settings}))
+		want, _ := json.Marshal(cli.Identity{Program: "a-program", Version: cli.Version, Commit: r.commit, Modified: r.modified})
+		if !bytes.Equal(got, want) {
+			t.Errorf("%v: %s; want %s", r.settings, got, want)
 		}
 	}
 }

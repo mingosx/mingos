@@ -104,9 +104,20 @@ func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.
 		outcome, err := words["uninstall"](c, releaseOf("B"))
 		refusesTheCommand(t, c, outcome, err)
 		// He keeps that program, and sees this each time: it has to say that
-		// mingos is gone all the same, and where his data is.
-		if err != nil && !strings.Contains(err.Error(), c.own()) {
-			t.Errorf("%v; want it to name %s, which stays", err, c.own())
+		// mingos is gone all the same, and what stays of it, to a program too.
+		var e *cli.Error
+		if errors.As(err, &e) && (!strings.Contains(e.Message, "mingos itself is gone") || !strings.Contains(e.Message, c.own())) {
+			t.Errorf("%q; want it to say that mingos is gone, and to name %s, which stays", e.Message, c.own())
+		}
+		said, _ := json.Marshal(e)
+		var stays struct {
+			Details struct {
+				KeptDirs []string `json:"kept_dirs"`
+				PathHint string   `json:"path_hint"`
+			}
+		}
+		if _ = json.Unmarshal(said, &stays); !slices.Contains(stays.Details.KeptDirs, c.own()) || (stays.Details.PathHint != "") != (c.onPath(t) > 0) {
+			t.Errorf("%s; want kept_dirs to name %s, and path_hint to tell of a line that stays", said, c.own())
 		}
 		for p := kept; p != dir; p = filepath.Dir(p) {
 			start[p] = before[p]
