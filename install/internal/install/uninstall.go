@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
@@ -16,7 +17,7 @@ type UninstallResult struct {
 	Outcome  Outcome  `json:"outcome"`
 	Removed  []string `json:"removed"`   // files and directories removed, the lock and what earlier runs left not among them
 	KeptDirs []string `json:"kept_dirs"` // mingos's own directories that are still there
-	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why; "" when it is nowhere
+	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why, as a person reads it; "" when it is nowhere
 
 	left    []leftFile // files the system did not remove
 	notOurs error      // what is in the command's place is not mingos
@@ -29,7 +30,8 @@ type leftFile struct {
 }
 
 // Uninstall removes the three files an install puts in place, the lock file
-// and mingos's own directories, those while they are empty. It needs no
+// and mingos's own directories, those while they are empty, and what an
+// install added to the user's PATH. It needs no
 // release directory. When something else is in the command's place, it is left
 // there, the rest goes, and then the uninstall fails, saying where it is. So
 // it does with every file the system does not remove.
@@ -58,7 +60,7 @@ func Uninstall(c Config) (UninstallResult, error) {
 // file: whoever takes it next finds no file still to go, only the directories
 // it lies in, which may be going.
 func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
-	var steps []func() error
+	steps := clearPathLeftovers(c)
 	step := func(do func()) { steps = append(steps, func() error { do(); return nil }) }
 	clearing := func(target string) {
 		for _, p := range leftovers(target) {
@@ -67,6 +69,7 @@ func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
 	}
 	clearing(c.Places.Root.Path)
 	steps = append(steps, func() error { return r.removeCommand(c.Places.Root) })
+	steps = append(steps, takeOffPath(c, func(hint string) { r.PathHint = strings.TrimPrefix(r.PathHint+"\n"+hint, "\n") })...)
 	for _, path := range []string{c.Places.Installer.Manifest, c.Places.Installer.Path} {
 		clearing(path)
 		step(func() { r.removeInstalled(path) })

@@ -19,6 +19,9 @@ const removesRunning = false
 // name looked for already carries (mingos.exe).
 func runnable(fs.FileInfo) bool { return true }
 
+// OwnedByOther: Windows has no root.
+func OwnedByOther(string) bool { return false }
+
 // replacing puts target's temporary file in its place. Windows cannot replace
 // the file of a running program, only rename it, so the old file is first
 // moved aside, to a name no other has (layout.NextAside), then the new one

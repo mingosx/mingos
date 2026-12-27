@@ -10,8 +10,10 @@
 // An install is given a release already in memory, judged and tried
 // (package release). It puts three files in place, all the same way, the
 // command last. An uninstall goes the other way round, the command first, so
-// that no word leads to a program already gone. Both do everything, looking
-// included, while they hold one side lock (package lock).
+// that no word leads to a program already gone. An install also adds the
+// command's directory to the user's PATH, an uninstall takes it out again, and
+// neither fails by that. Both do everything, looking included, while they hold
+// one side lock (package lock).
 //
 // What they write is a list of steps, each changing at most one file on
 // disk. A step that fails ends the run there, as a kill would: nothing is
@@ -31,7 +33,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -74,7 +75,7 @@ type Result struct {
 	Outcome         Outcome       `json:"outcome"`
 	InstalledCommit string        `json:"installed_commit"` // the commit of the release now in place
 	OnPath          bool          `json:"on_path"`          // a PATH entry is the root's directory
-	PathHint        string        `json:"path_hint"`        // what to do when OnPath is false; "" otherwise
+	PathHint        string        `json:"path_hint"`        // what became of the user's PATH and what to do now, as a person reads it; "" when nothing is to do
 	ShadowedBy      string        `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
 	Places          layout.Places `json:"places"`
 }
@@ -84,19 +85,20 @@ func Install(c Config, rel release.Release) (Result, error) {
 	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit, Places: c.Places}
 	err := locked(c, func(*lock.Lock) error {
 		todo, err := look(c, rel)
-		if err != nil || len(todo) == 0 {
+		if err != nil {
 			return err
 		}
-		r.Outcome = Installed
-		return run(todo.steps(c))
+		if len(todo.files) > 0 {
+			r.Outcome = Installed
+		}
+		err = run(todo.steps(c))
+		r.PathHint = todo.pathHint
+		return err
 	})
 	if err != nil {
 		return Result{}, err
 	}
 	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Root.Path)
-	if !r.OnPath {
-		r.PathHint = filepath.Dir(c.Places.Root.Path) + " is not on PATH: add it to PATH to run " + c.Places.Root.Name + " by name; the installer changes no shell start-up file"
-	}
 	return r, nil
 }
 
@@ -121,12 +123,14 @@ type file struct {
 	mode fs.FileMode
 }
 
-// changes are the files that are not yet as an install leaves them, in the
-// order it puts them in place.
-type changes []file
+// changes are what an install has to do.
+type changes struct {
+	files    []file // those not yet as an install leaves them, in the order it puts them in place
+	pathHint string // set by the last step
+}
 
 // look is everything an install reads and judges, before it writes anything.
-func look(c Config, rel release.Release) (changes, error) {
+func look(c Config, rel release.Release) (*changes, error) {
 	root, installer := c.Places.Root, c.Places.Installer
 	kind, err := stranger(root)
 	if err != nil {
@@ -135,14 +139,14 @@ func look(c Config, rel release.Release) (changes, error) {
 	if kind != "" {
 		return nil, notOurs(root.Path, kind)
 	}
-	var todo changes
+	todo := new(changes)
 	for _, f := range []file{
 		{installer.Path, rel.Files[installer.Name], 0o755},
 		{installer.Manifest, manifest(installer), 0o644},
 		{root.Path, rel.Files[root.Name], 0o755},
 	} {
 		if !f.inPlace() {
-			todo = append(todo, f)
+			todo.files = append(todo.files, f)
 		}
 	}
 	return todo, nil

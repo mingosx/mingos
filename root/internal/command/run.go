@@ -23,6 +23,9 @@ type Input struct {
 func Run(o cli.Output, in Input) int {
 	req, err := Parse(in.Args)
 	switch {
+	case len(in.Args) == 0 && o.Terminal: // a person who does not know the words yet; still no word was given
+		_ = o.Done(help(o.Identity, in.Base))
+		return cli.ExitUsage
 	case err != nil:
 		return o.Fail(cli.ExitUsage, err)
 	case req.Help:
@@ -97,7 +100,7 @@ func notClaimed(o cli.Output, reg *registry.Registry, dir, word string) int {
 	for _, c := range reg.Conflicts {
 		if c.Word == word {
 			return o.Fail(cli.ExitFailed, CodeWordConflict.Fail(map[string]any{"word": word, "components": c.Components},
-				"%q is claimed by %d components; it is not forwarded until one does", word, len(c.Components)))
+				"%q is claimed by the components %q; it is not forwarded until one does", word, c.Components))
 		}
 	}
 	details := map[string]any{"word": word, "components_dir": dirOut(dir, nil), "broken": reg.Broken}
