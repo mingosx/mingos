@@ -111,8 +111,9 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 			args := append([]string{"install"}, r.args(w)...)
 			before := w.strict()
 			e := w.run(filepath.Join(a.dir, installer), w.env(), args...).says(t, r.exit, installerProg)
-			if str(t, e, "type") != "error" || str(t, e, "code") != r.code || !strings.Contains(str(t, e, "hint"), installLine) {
-				t.Errorf("%s; want the error %s and README's install line %q", e, r.code, installLine)
+			again := r.code != "release_wont_start" // the same line would bring the same program
+			if str(t, e, "type") != "error" || str(t, e, "code") != r.code || strings.Contains(str(t, e, "hint"), installLine) != again {
+				t.Errorf("%s; want the error %s, and %q in its hint: %v", e, r.code, installLine, again)
 			}
 			w.same(before, w.strict(), "a refused install wrote")
 		})

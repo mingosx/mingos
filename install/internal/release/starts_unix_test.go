@@ -32,18 +32,36 @@ func root(t *testing.T, mode os.FileMode, end string) (rel release.Release, ran 
 
 var env = []string{"GIVEN=yes"}
 
-// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「退非 0、挂住 → 拒绝」; 怎么做「时限由调用方传，测试传短的」.
-// Oracle: release_wont_start, the hanging one long before it would end, and
-// its process, if it came to be, is gone.
+// A root the system does not let run must not be installed: the screen would
+// say it is, and the command then not start. Downloading it once more brings
+// the same one, so nobody is told to. Oracle: release_wont_start, naming the
+// program with what the system said of it; the hanging one long before it
+// would end, and its process, if it came to be, is gone.
 func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
-	for name, end := range map[string]string{"exits 7": "exit 7", "hangs": "exec /bin/sleep 60"} {
+	for name, r := range map[string]struct{ end, said string }{
+		"exits 7":        {"exit 7", "exit status 7"},
+		"hangs":          {"exec /bin/sleep 60", ""},
+		"is not let run": {"", "permission denied"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			rel, ran := root(t, 0o755, end)
+			rel, ran := root(t, 0o755, r.end)
+			path := filepath.Join(rel.Dir, "mingos_"+runtime.GOOS+"_"+runtime.GOARCH)
+			if r.end == "" { // one that only somebody else may execute
+				if err := os.Chmod(path, 0o601); err != nil {
+					t.Fatal(err)
+				}
+			}
 			began := time.Now()
 			err := rel.Starts(env, time.Second)
 			var e *cli.Error
 			if !errors.As(err, &e) || e.Code != "release_wont_start" {
-				t.Errorf("got %v; want release_wont_start", err)
+				t.Fatalf("got %v; want release_wont_start", err)
+			}
+			if !strings.Contains(e.Message, path) || !strings.Contains(e.Message, r.said) {
+				t.Errorf("%q; want %s named, with %q", e.Message, path, r.said)
+			}
+			if strings.Contains(e.Hint, cli.InstallLine) || strings.Contains(e.Hint, "again") {
+				t.Errorf("hint %q; the same line brings the same program", e.Hint)
 			}
 			if took := time.Since(began); took > 30*time.Second {
 				t.Errorf("took %s with a limit of one second", took)
