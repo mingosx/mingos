@@ -106,10 +106,11 @@ func ReadOptions(args []string, word Word) (Line, error) {
 	return line, err
 }
 
-// WrongLine is the error for a command line that the definition alone rejects;
-// command is the one whose --help tells what is right.
+// WrongLine is the error for a wrong command line, whether its definition
+// rejects it or the word itself. command is what is typed before --help to be
+// told what is right: for a word, "mingos <word>".
 func WrongLine(command, format string, args ...any) *Error {
-	e := CodeUsage.Fail(nil, format, args...)
+	e := codeUsage.Fail(nil, format, args...)
 	e.Hint = command + " " + e.Hint
 	return e
 }

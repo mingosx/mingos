@@ -35,7 +35,7 @@ func (o Output) Help(h Help) Help {
 	}
 	h.Usage = cmp.Or(h.Usage, strings.TrimPrefix(usage, " | "))
 	h.Description += ". People run it by hand too: when stdout is a terminal, the same result is words, how it ended last, and an error is on stderr. Anywhere else, one JSON object on stdout, stderr silent"
-	h.ErrorCodes = slices.Concat(h.ErrorCodes, []Code{CodeUsage, CodeInternal})
+	h.ErrorCodes = slices.Concat(h.ErrorCodes, []Code{codeUsage, codeInternal})
 	return h
 }
 

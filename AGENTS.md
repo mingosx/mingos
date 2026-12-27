@@ -21,12 +21,12 @@
 以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。
 
 1. `note/contract/contract.go`：程序名 `Name` 与每个词（`cli.Word`：名字、一句说明、它的选项）。照 `install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
-2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来，照 `install` 的 `places`。
+2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来。
 3. `note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里一个词一项，写它做什么；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
 	- 结果是一个内嵌 `cli.Identity` 的结构，机读是它的 JSON：回显做成了什么，结果不止一种的才有 `outcome`。
 	- 人读是它的 `Human()`：做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
 	- 列出来是空的：机读给空数组（Go 的 nil 切片会印成 `null`），对人说一句还没有。
-	- 做不成就返回错误：参数给得不对用 `cli.WrongLine`，家目录找不到用 `cli.BaseDirUnknown`，读写文件不成用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列。
+	- 做不成就返回错误：参数给得不对用 `cli.WrongLine("mingos note", "哪里不对")`，家目录找不到用 `cli.BaseDirUnknown`，读写文件不成用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列。
 4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。目录名就是程序名，发布里的文件名照它起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。一个词测三样：做成了什么、做不成怎么报、人看见的字；命令行写错不重测，`shared/cli` 测过了。
 6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`（列第 1 步的词）、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。漏了这一项，或跟别的组件抢同一个词，`install/internal/layout` 的测试红。
@@ -34,7 +34,7 @@
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。
 
-组件先不改名、不退役。新版不带的组件，更新与卸载都不碰它：老机器上它的程序与登记没人删，更新后旧词照样敲得到。改了组件名而词不变的更糟：老登记的文件名排在前面，敲这个词就一直起旧程序，再贴一次也救不回。今天的表放不下「只删不装」的名字；第一次有组件要改名或退役的那张单，先把它加上，再改名。
+组件先不改名、不退役。新版不带的组件，更新与卸载都不删它的程序与登记，更新后旧词照样敲得到。改了组件名而词不变的更糟：老登记的文件名排在前面，敲这个词就一直起旧程序，再贴一次也救不回。今天的表放不下「只删不装」的名字；第一次有组件要改名或退役的那张单，先把它加上，再改名。
 
 编出来，装进一个假家目录试（`darwin/arm64` 换成这台机器的系统）：
 

@@ -80,7 +80,7 @@ func ending(said, end string) string { return strings.TrimPrefix(said+"\n✓ "+e
 
 func runInstall(in Input, from string) (install.Result, error) {
 	if from == "" {
-		e := cli.CodeUsage.Fail(nil, "install needs a release directory: %s DIR", installcontract.From)
+		e := cli.WrongLine("mingos install", "install needs a release directory: %s DIR", installcontract.From)
 		e.Hint = "run " + cli.InstallLine // it downloads a release and names it
 		return install.Result{}, e
 	}

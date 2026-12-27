@@ -102,12 +102,12 @@ func (cs *Codes) Add(code, meaning, hint string) Code {
 	return c
 }
 
-// The codes any program may report: usage and internal every one does, the
-// others a program that lists them.
+// The codes any program may report: usage (WrongLine) and internal every one
+// does, the others a program that lists them.
 var (
-	CodeUsage = Code{"usage", "the command line is wrong (exit 2)",
+	codeUsage = Code{"usage", "the command line is wrong (exit 2)",
 		"--help lists the words and their options; an argument that starts with - goes after --"}
-	CodeInternal = Code{"internal", "a bug in the program (exit 4)",
+	codeInternal = Code{"internal", "a bug in the program (exit 4)",
 		"report it at https://github.com/mingosx/mingos/issues with the whole answer"}
 	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: the environment variable the message names is unset or not an absolute path; nothing was written",
 		"set the variable the message names to an absolute path, then run the same command"}
@@ -177,7 +177,7 @@ func (v versionOut) Human() string { return v.String() }
 func (o Output) Fail(exit int, err error) int {
 	e, is := errors.AsType[*Error](err)
 	if !is {
-		exit, e = ExitInternal, CodeInternal.Fail(nil, "%v", err)
+		exit, e = ExitInternal, codeInternal.Fail(nil, "%v", err)
 	}
 	if o.Terminal {
 		fmt.Fprintf(o.Stderr, "fatal: %s\nhint: %s\n    %s  %s\n✗ the %s did not finish\n",
@@ -225,7 +225,7 @@ func Main(program string, run func(Output) int) {
 func guarded(o Output, run func() int) (exit int) {
 	defer func() {
 		if v := recover(); v != nil {
-			exit = o.Fail(ExitInternal, CodeInternal.Fail(map[string]string{"stack": string(debug.Stack())}, "%s crashed: %v", o.Identity.Program, v))
+			exit = o.Fail(ExitInternal, codeInternal.Fail(map[string]string{"stack": string(debug.Stack())}, "%s crashed: %v", o.Identity.Program, v))
 		}
 	}()
 	return run()
