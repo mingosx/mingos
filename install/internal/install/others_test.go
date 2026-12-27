@@ -98,7 +98,7 @@ func TestWhatIsNotMingosAtTheCommandsPlaceStopsAnInstall(t *testing.T) {
 // the uninstall must not end as if the command were gone.
 func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.T) {
 	withAStranger(t, func(t *testing.T, c Config, dir string, start map[string]entry) {
-		kept := filepath.Join(c.own(), "note", "a note")
+		kept := filepath.Join(c.own(), "note", "notes.jsonl")
 		write(t, kept, "its owner's")
 		before := tree(t, dir)
 		outcome, err := words["uninstall"](c, releaseOf("B"))
@@ -159,7 +159,7 @@ func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	want := tree(t, dir)
 	put(t, c, releaseOf("A"))
 	beside := filepath.Dir(c.manifest())
-	theirs := []string{filepath.Join(beside, "later.json"), filepath.Join(c.own(), "settings.json")}
+	theirs := []string{filepath.Join(beside, "later.json"), filepath.Join(c.own(), "note", "notes.jsonl")}
 	for _, p := range theirs {
 		write(t, p, "someone else's")
 	}

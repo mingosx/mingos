@@ -273,7 +273,7 @@ func (w *winWorld) answers(rel release) {
 // in its own directory and one in the command's.
 func (w *winWorld) others() {
 	w.t.Helper()
-	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt"), filepath.Join(w.own(), "settings.json"), filepath.Join(filepath.Dir(w.root()), "notes.txt")} {
+	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt"), filepath.Join(w.own(), "note", "notes.jsonl"), filepath.Join(filepath.Dir(w.root()), "notes.txt")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			w.t.Fatal(err)
 		}

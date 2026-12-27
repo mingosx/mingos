@@ -27,7 +27,7 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 	dir := w.copyRelease(a)
 	installer, version := installerIn(dir), "mingos "+cli.Version+" ("+a.commit[:7]+")"
 	w.writeFile(filepath.Join(w.bin(), "agy"), []byte("#!/bin/sh\n"), 0o755)
-	early, notes := filepath.Join(w.aux, "early"), filepath.Join(w.home, ".mingos/note/2026.txt")
+	early, notes := filepath.Join(w.aux, "early"), filepath.Join(w.home, ".mingos/note/notes.jsonl")
 	w.writeFile(filepath.Join(early, "mingos"), []byte("#!/bin/sh\n"), 0o755)
 	w.writeFile(notes, []byte("a note\n"), 0o644)
 	w.writeFile(filepath.Join(w.home, ".mingos/bin/cut.json"), []byte("{"), 0o644)
