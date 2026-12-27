@@ -6,7 +6,6 @@ package command_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,10 +21,11 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// uninstallLine is README's line for this system, written out.
+// uninstallLine is the line for this system, written out: the release's own
+// script, which README names too once this version is public.
 var uninstallLine = map[bool]string{
-	false: "curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh",
-	true:  "irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex",
+	false: "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh",
+	true:  "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex",
 }[runtime.GOOS == "windows"]
 
 type home struct {
@@ -42,16 +42,6 @@ func newHome(t *testing.T) home {
 		t.Fatal(err)
 	}
 	return h
-}
-
-// entries are the names at the top of the home.
-func (h home) entries(t *testing.T) string {
-	t.Helper()
-	entries, err := os.ReadDir(filepath.Dir(filepath.Dir(filepath.Dir(h.places.Installer.Path))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fmt.Sprint(entries)
 }
 
 func (h home) write(t *testing.T, path, content string) {

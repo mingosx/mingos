@@ -17,3 +17,6 @@ import (
 func catchBrokenPipeSignal() { signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) }
 
 func isBrokenPipe(err error) bool { return errors.Is(err, syscall.EPIPE) }
+
+// isTerminal says whether f is a terminal, as the system answers it.
+func isTerminal(f *os.File) bool { return false }

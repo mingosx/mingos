@@ -7,11 +7,21 @@
 #                                  the checkout: a file of its own in there
 #                                  would mark the programs as built from a
 #                                  changed tree
+#   bash .github/build.sh --scripts <dir>
+#                                  writes only the four scripts of the
+#                                  release into <dir>, a directory that is
+#                                  not there yet
 #
 # The names, FORMAT and SHA256SUMS are the release format's, which the
 # installer reads (install/internal/release).
 set -euo pipefail
 export LC_ALL=C CGO_ENABLED=0
+
+if [ "${1:-}" = --scripts ]; then
+	mkdir "$2"
+	cp install.sh uninstall.sh install.ps1 uninstall.ps1 "$2"
+	exit
+fi
 
 version=$(sed -n 's/^const Version = "\([0-9.]*\)"$/\1/p' shared/cli/cli.go)
 if [ -z "$version" ]; then

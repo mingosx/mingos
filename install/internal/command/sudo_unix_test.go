@@ -5,6 +5,7 @@ package command_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -13,12 +14,10 @@ import (
 )
 
 // Intent 2026-12-27 贴一行就真装上 怎么做「加了 `sudo` 又保留家目录的」: 「是 root、有 `SUDO_USER`、家目录不归 root，三样都成
-// 立，装与卸在动手前就拒绝，叫他去掉 `sudo`」「容器里的 root 照装」. What root wrote into the home
-// would shut its owner out of both words from then on. Oracle: the three
-// conditions by hand, each missing once; the home is this test's own, or /,
-// which is root's. Refused is exit 3, with_sudo and a hint that says sudo, with
-// nothing written; let through, an install of a directory that is not there
-// comes as far as no_source.
+// 立，装与卸在动手前就拒绝，叫他去掉 `sudo`」「容器里的 root 照装」. Oracle: the three conditions by
+// hand, each missing once; the home is this test's own, or /, which is root's.
+// Refused is exit 3, with_sudo and a hint that says sudo, nothing written; let
+// through, an install of a directory that is not there comes to no_source.
 func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 	for _, r := range []struct {
 		name, sudoUser, home string // home "" for this test's own
@@ -34,7 +33,7 @@ func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			h := newHome(t)
-			before := h.entries(t)
+			own := h.env.Home
 			if r.home != "" {
 				h.env.Home = r.home
 			}
@@ -44,8 +43,8 @@ func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &f); err != nil || code != 3 || f.Code != r.want || r.want == "with_sudo" && !strings.Contains(f.Hint, "sudo") {
 				t.Errorf("exit %d, %s; want 3 and %s", code, out.Bytes(), r.want)
 			}
-			if after := h.entries(t); after != before {
-				t.Errorf("the home holds %q; want %q", after, before)
+			if entries, err := os.ReadDir(own); err != nil || len(entries) > 0 {
+				t.Errorf("the home holds %v (%v); want nothing written", entries, err)
 			}
 		})
 	}
