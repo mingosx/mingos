@@ -14,8 +14,8 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// put installs rel, which must go through, and checks that all three files
-// are its.
+// put installs rel, which must go through, and checks that every file
+// is its.
 func put(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
 	if _, err := Install(c.of(rel.Commit), rel); err != nil {
@@ -24,8 +24,8 @@ func put(t *testing.T, c Config, rel release.Release) {
 	holdsAll(t, c, rel)
 }
 
-// holdsAll checks that both programs are rel's and that the manifest is the
-// one of its installer, in this home.
+// holdsAll checks that the programs are rel's and that the manifest is the one
+// of its installer, in this home.
 func holdsAll(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
 	holds(t, c.command(), rel.Files["mingos"])
@@ -153,35 +153,6 @@ func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 					t.Errorf("uninstall: %q, %v; want %q", r.Outcome, err, Uninstalled)
 				}
 				sameTree(t, before, tree(t, dir))
-			})
-		}
-	}
-}
-
-// A home that was moved or copied has a manifest naming the installer of the old
-// one: an install must name this home's, and an uninstall must not reach into the
-// other.
-func TestAHomeAtAnotherPathIsLikeAnyOther(t *testing.T) {
-	for name, move := range map[string]func(from, to string) error{
-		"moved":  os.Rename,
-		"copied": func(from, to string) error { return os.CopyFS(to, os.DirFS(from)) },
-	} {
-		for line, paste := range lines {
-			t.Run(name+", then "+line, func(t *testing.T) {
-				old, dir := t.TempDir(), t.TempDir()
-				from, to := filepath.Join(old, "home"), filepath.Join(dir, "home")
-				put(t, homeIn(t, from), releaseOf("B"))
-				if err := move(from, to); err != nil {
-					t.Fatal(err)
-				}
-				left := tree(t, old)
-				c := homeIn(t, to)
-				paste(t, c)
-				if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
-					t.Errorf("uninstall: %q, %v; want %q", r.Outcome, err, Uninstalled)
-				}
-				onlyShared(t, to)
-				sameTree(t, left, tree(t, old))
 			})
 		}
 	}

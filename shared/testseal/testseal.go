@@ -41,9 +41,6 @@ func Seal() error {
 	for _, name := range homes {
 		env[name] = sealedHome
 	}
-	for _, name := range temps {
-		env[name] = os.TempDir()
-	}
 	os.Clearenv()
 	for name, v := range env {
 		if err := os.Setenv(name, v); err != nil {

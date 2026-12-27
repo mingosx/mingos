@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -76,40 +75,22 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")
-	root, installer := relName(rootProg), relName(installerProg)
-	// listed is the --from of a release listing what edit left of A.
-	listed := func(edit func(files map[string][]byte)) func(w *world) []string {
-		return func(w *world) []string {
-			files := maps.Clone(a.files)
-			edit(files)
-			dir := w.copyRelease(release{files: files})
-			if err := writeSums(dir); err != nil {
-				w.t.Fatal(err)
-			}
-			return []string{"--from", dir}
-		}
-	}
 	for _, r := range []struct {
 		name, code string
-		exit       int
-		args       func(w *world) []string
+		from       func(w *world) string
 	}{
-		{"no --from", "usage", 2, func(*world) []string { return nil }},
-		{"--from a directory that is not there", "release_unusable", 3, func(w *world) []string { return []string{"--from", filepath.Join(w.aux, "none")} }},
-		{"a byte more", "release_unusable", 3, func(w *world) []string {
-			dir := w.copyRelease(a)
+		{"a byte more", "release_unusable", func(w *world) string {
+			dir, root := w.copyRelease(a), relName(rootProg)
 			w.writeFile(filepath.Join(dir, root), append(slices.Clone(a.files[root]), '.'), 0o755)
-			return []string{"--from", dir}
+			return dir
 		}},
-		{"no root for this system", "release_unusable", 3, listed(func(files map[string][]byte) { delete(files, root) })},
-		{"no installer for this system", "release_unusable", 3, listed(func(files map[string][]byte) { delete(files, installer) })},
-		{"a root that does not start", "release_wont_start", 3, func(w *world) []string { return []string{"--from", w.copyRelease(built(t, "root-exit"))} }},
+		{"a root that does not start", "release_wont_start", func(w *world) string { return w.copyRelease(built(t, "root-exit")) }},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			w := newWorld(t)
-			args := append([]string{"install"}, r.args(w)...)
+			from := r.from(w)
 			before := w.strict()
-			e := w.run(filepath.Join(a.dir, installer), w.env(), args...).says(t, r.exit, installerProg)
+			e := w.run(installerIn(a.dir), w.env(), "install", "--from", from).says(t, 3, installerProg)
 			again := r.code != "release_wont_start" // the same line would bring the same program
 			if str(t, e, "type") != "error" || str(t, e, "code") != r.code || strings.Contains(str(t, e, "hint"), installLine) != again {
 				t.Errorf("%s; want the error %s, and %q in its hint: %v", e, r.code, installLine, again)

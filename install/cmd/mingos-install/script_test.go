@@ -102,9 +102,9 @@ func newPage(t *testing.T, files map[string][]byte, faults map[string]fault) *pa
 	return p
 }
 
-// whole is a release of this machine's two programs as the release page
-// holds it: both programs of all four systems, SHA256SUMS listing them all.
-// The other systems' are not programs; nobody here asks for them.
+// whole is a release for this machine as the release page holds it: the other
+// systems' files are there too, SHA256SUMS listing them all. Those are not
+// programs; nobody here asks for them.
 func whole(files map[string][]byte) map[string][]byte {
 	out := maps.Clone(files)
 	sums := strings.SplitAfter(strings.TrimSuffix(string(files[sumsName]), "\n"), "\n")

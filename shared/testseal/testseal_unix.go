@@ -7,6 +7,5 @@ const sealedHome = "/dev/null/mingos-sealed-home"
 
 var (
 	homes      = []string{"HOME"}
-	temps      = []string{"TMPDIR"}
-	systemKept []string
+	systemKept = []string{"TMPDIR"}
 )

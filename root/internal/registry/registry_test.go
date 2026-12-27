@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/mingosx/mingos/root/contract"
@@ -75,21 +76,6 @@ func (d *dir) load() *registry.Registry {
 	return r
 }
 
-// sameWords compares the fields the root uses, so an added field is not a
-// change of what is being checked.
-func sameWords(got, want []registry.Word) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		g, w := got[i], want[i]
-		if g.Name != w.Name || g.Description != w.Description || g.Component != w.Component || g.Program != w.Program {
-			return false
-		}
-	}
-	return true
-}
-
 // Every installed word must be there, and lead to its own program.
 func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 	d := newDir(t)
@@ -101,7 +87,7 @@ func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 		{Name: "y", Description: "y of alpha", Component: "alpha", Program: d.prog("compa")},
 		{Name: "z", Description: "z of beta", Component: "beta", Program: d.prog("compb")},
 	}
-	if !sameWords(r.Words, want) {
+	if !slices.Equal(r.Words, want) {
 		t.Errorf("Words = %+v\nwant %+v", r.Words, want)
 	}
 	if len(r.Broken) != 0 {

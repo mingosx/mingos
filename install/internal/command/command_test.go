@@ -19,13 +19,6 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// installLine is the line for this system, written out: the release's own
-// script.
-var installLine = map[bool]string{
-	false: "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh",
-	true:  "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex",
-}[runtime.GOOS == "windows"]
-
 type home struct{ env basedir.Env }
 
 func newHome(t *testing.T) home {
@@ -65,8 +58,12 @@ func (h home) fails(t *testing.T, args ...string) failure {
 // Whoever types `mingos install` to update must be told the line that does; and
 // a directory he names is the one he sees from where he is.
 func TestAnInstallNeedsAReleaseDirectory(t *testing.T) {
+	line := "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh"
+	if runtime.GOOS == "windows" {
+		line = "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex"
+	}
 	h := newHome(t)
-	if f := h.fails(t, "install"); f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, installLine) {
+	if f := h.fails(t, "install"); f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, line) {
 		t.Errorf("exit %d, %+v; want 2, usage and the install line in the hint", f.exit, f)
 	}
 	if f := h.fails(t, "install", "--from", "gone"); f.exit != 3 || f.Code != "release_unusable" || f.Details.Source != filepath.Join(h.env.Home, "gone") {

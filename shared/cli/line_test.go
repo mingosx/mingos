@@ -21,22 +21,20 @@ func TestACommandLineIsDoneAsWrittenOrNotAtAll(t *testing.T) {
 	do := func(line cli.Line) (cli.Result, error) {
 		return did{strings.TrimSpace(line.Word + " " + line.Argument + " " + line.Values["--in"])}, nil
 	}
-	actions := []cli.Action{
-		{Word: cli.Word{Name: "note", Argument: "TEXT", Options: []cli.Option{{Name: "--in", Value: "DIR"}}}, Do: do},
-		{Word: cli.Word{Name: "list"}, Do: do},
-	}
+	help := cli.Help{Words: []cli.Word{{Name: "note", Argument: "TEXT", Options: []cli.Option{{Name: "--in", Value: "DIR"}}}, {Name: "list"}}}
+	does := map[string]func(cli.Line) (cli.Result, error){"note": do, "list": do, "unlisted": do}
 	for args, want := range map[string]string{
 		"list": "list", "note hello": "note hello", "note hello --in d": "note hello d", "note --in d hello": "note hello d",
 		"note --in=d hello": "note hello d", "note --in --help hello": "note hello --help", "note -- --in": "note --in", "list --": "list",
 
-		"": "usage", "frob": "usage", "--frob": "usage", "note": "usage", "note hello there": "usage", "note hello --on d": "usage",
+		"": "usage", "frob": "usage", "unlisted": "usage", "--frob": "usage", "note": "usage", "note hello there": "usage", "note hello --on d": "usage",
 		"note hello --in": "usage", "note -- hello --in d": "usage", "list hello": "usage", "list --in d": "usage", "list -- --help": "usage",
 
 		"--help": "help", "-h": "help", "note --help": "help", "note --in d --help": "help", "--help list": "help", "list -h": "help",
 		"--version": "version", "list --version": "version", "--version note": "version",
 	} {
 		var out bytes.Buffer
-		code := cli.Output{Stdout: &out}.Run(strings.Fields(args), cli.Help{}, actions)
+		code := cli.Output{Stdout: &out}.Run(strings.Fields(args), help, does)
 		var said struct {
 			Did, Code, Hint, Usage string
 			Version                *string

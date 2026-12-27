@@ -12,12 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,7 +56,7 @@ func projectRoot() (string, error) { return filepath.Abs(filepath.Join("..", "..
 // release is a built release, read-only by convention: tests change copies.
 type release struct {
 	dir    string
-	commit string // the commit both programs were built from
+	commit string // the commit its programs were built from
 	files  map[string][]byte
 }
 
@@ -177,18 +175,6 @@ func readFiles(dir string) (map[string][]byte, error) {
 		files[e.Name()], err = data, errors.Join(err, rerr)
 	}
 	return files, err
-}
-
-// writeSums writes SHA256SUMS for every other file in dir, as shasum -a 256
-// does.
-func writeSums(dir string) error {
-	files, err := readFiles(dir)
-	delete(files, sumsName)
-	sums := ""
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		sums += sha(files[name]) + "  " + name + "\n"
-	}
-	return errors.Join(err, os.WriteFile(filepath.Join(dir, sumsName), []byte(sums), 0o644))
 }
 
 func sha(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }

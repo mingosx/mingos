@@ -1,5 +1,3 @@
-//go:build windows
-
 package main
 
 // install.ps1 and uninstall.ps1, run by the lines people paste, in Windows

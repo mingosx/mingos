@@ -6,8 +6,9 @@
 #             the proof; then the draft: that there is one says all of it was
 #             green. The end of the log shows its id, its list and the
 #             list's fingerprint; nothing is made public;
-#   publish — the draft he was shown, by its id and that fingerprint, made
-#             public, then the README's lines on five machines as they are.
+#   publish — the draft the repository's owner was shown, by its id and that
+#             fingerprint, made public, then the README's lines on five
+#             machines as they are.
 # Every job runs only when every job it needs succeeded (no status function
 # anywhere).
 name: release
@@ -17,16 +18,16 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: draft, or publish the draft he was shown
+        description: draft, or publish the draft the owner was shown
         required: true
         type: choice
         options: [draft, publish]
       draft_id:
-        description: publish only, the id of the draft he was shown
+        description: publish only, the id of the draft the owner was shown
         required: false
         type: string
       fingerprint:
-        description: publish only, the fingerprint of the list he was shown
+        description: publish only, the fingerprint of the list the owner was shown
         required: false
         type: string
 
