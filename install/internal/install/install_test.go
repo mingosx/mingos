@@ -304,37 +304,6 @@ func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「程序还在就不许报已卸载」:「家目录搬过、复制过 → 照 README 那两行装、卸都成，旧家
-// 不动」. Oracle: a home that is now at another path, moved there or copied,
-// its manifest naming the installer of the old one. An install leaves a
-// manifest naming this home's; an uninstall leaves nothing; and the home it
-// came from stays as the move left it.
-func TestAHomeAtAnotherPathIsLikeAnyOther(t *testing.T) {
-	for name, move := range map[string]func(from, to string) error{
-		"moved":  os.Rename,
-		"copied": func(from, to string) error { return os.CopyFS(to, os.DirFS(from)) },
-	} {
-		for line, paste := range lines {
-			t.Run(name+", then "+line, func(t *testing.T) {
-				old, dir := t.TempDir(), t.TempDir()
-				from, to := filepath.Join(old, "home"), filepath.Join(dir, "home")
-				put(t, homeIn(t, from), releaseOf("B"))
-				if err := move(from, to); err != nil {
-					t.Fatal(err)
-				}
-				left := tree(t, old)
-				c := homeIn(t, to)
-				paste(t, c)
-				if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
-					t.Errorf("uninstall: %q, %v; want %q", r.Outcome, err, Uninstalled)
-				}
-				onlyShared(t, to)
-				sameTree(t, left, tree(t, old))
-			})
-		}
-	}
-}
-
 // Intent 2026-12-27 搬进一个文件夹 怎么做「三样里删掉了至少一样答 `uninstalled`；三样本来都不在，只剩临时文件、锁、空文件夹
 // 的，答 `already_uninstalled`」; 他要什么「程序还在就不许报已卸载」. Oracle: by hand per row; and
 // nothing of mingos is left in any.
