@@ -21,7 +21,7 @@
 以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。
 
 1. `note/contract/contract.go`：只给两样，组件名 `Name`（`"note"`）与词的清单 `Words`（每个是 `cli.Word`：名字、一句说明、它的选项）。照 `install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
-2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来：`h.Places = map[string]string{"notes": path}`。
+2. `note/internal/command/command.go`：`--help` 说的话，词填 `Words: notecontract.Words`（漏了这一项，每个词都不认）。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来：`h.Places = map[string]string{"notes": path}`。
 3. `note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里按词名写它做什么（漏了的词，敲到时报 `internal`）；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
 	- 结果是一个内嵌 `cli.Identity` 的结构，机读是它的 JSON：回显做成了什么，结果不止一种的才有 `outcome`。
 	- 人读是它的 `Human()`：做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。

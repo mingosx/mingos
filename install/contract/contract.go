@@ -13,7 +13,8 @@ const Name = "install"
 // From is the option of install that names the release directory.
 const From = "--from"
 
-// Words are the component's words, each written here and nowhere else.
+// Words are the component's words, each described here alone; what it does is in
+// package command, by its name.
 var Words = []cli.Word{
 	{Name: "install", Description: "install mingos from a release directory, or update it to that release", Options: []cli.Option{
 		{Name: From, Value: "DIR", Description: "the release directory to install from, needed; relative to the working directory"},
