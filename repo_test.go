@@ -243,8 +243,9 @@ func TestTheMergeQueueRunsOnFourMachinesAndTheGateWaitsForThem(t *testing.T) {
 }
 
 // Whoever copies a line from one of the three texts must get the one that works,
-// not an older spelling or a second way: each holds the lines the programs give,
-// this system's here, and no address of a script but the four lines'.
+// not an older spelling: each holds the lines the programs give, this system's
+// here, names the latest release's files in the four lines alone, and main's
+// nowhere.
 func TestBothReadmesAndTheSkillGiveTheProgramsOwnLines(t *testing.T) {
 	for _, f := range []string{"README.md", "README.zh-CN.md", "plugins/luban/skills/mingos/SKILL.md"} {
 		data, err := os.ReadFile(f)
