@@ -124,7 +124,9 @@ exactly once:
 
 `mingos --version` prints the root's identity, one JSON object on one line
 on stdout, and exits 0; every other output of the root carries the same
-four fields.
+four fields. When stdout is a terminal, a person reads it: the root then
+answers in words instead, `mingos 0.1.0 (0123456)`. A program that reads the
+answer gives the root a pipe or a file, and always gets the object.
 
 ```json
 {"program": "mingos", "version": "0.1.0",
