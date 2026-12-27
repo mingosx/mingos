@@ -88,8 +88,8 @@ README、skill、版本号都不用动。
 ## 装卸脚本与插件
 
 - 装（也是更新）与卸载各一行命令，四处是同一行：程序自己说的（`shared/cli` 的 `InstallLine`、`UninstallLine`）、两份 README（`README.md`、`README.zh-CN.md`）、skill。仓库根有测试守着，每个系统守自己的两行。
-- 那几行取的是最新发布附件里的四份脚本：`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`。`build.sh` 把仓库根的原样拷进去，所以每一版的附件里都得有这四个名字。
-- 主干上那四份，只有旧 README 与旧 skill 还在取：不改名、不挪；合进主干，就等于对他们发布。
+- 那几行取的是最新发布附件里的四份脚本：`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`，所以每一版的附件里都得有这四个名字；`build.sh` 把仓库根的原样拷进去。
+- 主干上那四份，只有旧 README 与旧 skill 还在取：不改名、不挪；合进主干，就等于对他们发布，装的是已公开的那一版，而同一份又是下一版的附件。所以要改发布里有什么、清单怎么列时，先把装的脚本写成新旧两版都装得上，合进去，新版公开之后再删旧的那一支；反过来，照旧 README 贴的人当场装不上。
 - 装的脚本也被卸的脚本拿去用，所以它说给人的话，装与卸都要说得通。
 - 往用户 PATH 加的那一行（`install/internal/install/startup_unix.go` 的 `exportLine`）字面不许改：卸载按整行认它，以后每一版都要认得老机器上的。
 - 这个仓同时是 Claude Code 的插件市场 `mingosx`：清单在 `.claude-plugin/marketplace.json`，唯一的插件 `luban` 在 `plugins/luban/`。
