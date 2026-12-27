@@ -19,7 +19,7 @@ func (o Output) Run(args []string, help Help, actions []Action) int {
 	for _, a := range actions {
 		help.Words = append(help.Words, a.Word)
 	}
-	line, err := Parse(o.Identity.Program, help.Words, args)
+	line, err := parse(o.Identity.Program, help.Words, args)
 	o.Word = line.Word
 	switch {
 	case err != nil:

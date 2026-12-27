@@ -17,9 +17,9 @@ import (
 
 // Names of the environment variables read.
 const (
-	VarHome         = "HOME"
-	VarLocalAppData = "LOCALAPPDATA"
-	VarUserProfile  = "USERPROFILE"
+	varHome         = "HOME"
+	varLocalAppData = "LOCALAPPDATA"
+	varUserProfile  = "USERPROFILE"
 )
 
 // Env holds the values the entry read; an empty string means the variable
@@ -32,7 +32,7 @@ type Env struct {
 
 // Read is the Env that getenv, the entry's os.Getenv, gives.
 func Read(getenv func(string) string) Env {
-	return Env{Home: getenv(VarHome), LocalAppData: getenv(VarLocalAppData), UserProfile: getenv(VarUserProfile)}
+	return Env{Home: getenv(varHome), LocalAppData: getenv(varLocalAppData), UserProfile: getenv(varUserProfile)}
 }
 
 // Mingos returns mingos's own directory, which holds everything of mingos but
