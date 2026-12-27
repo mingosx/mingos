@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -60,8 +61,8 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 // Intent 2026-12-27 贴一行就真装上 [补]「卸载时命令是别人的、又有文件删不掉，两样一次说全，不让人修好一样再撞下一样」.
 // Oracle: another program in the command's place and the installer pinned:
 // one failure whose message, which is all a person sees, and whose details
-// both name the two paths; its hint has a word for each; and not
-// target_not_ours, which says that all the rest is gone.
+// both name the two paths, the first as not mingos; its hint has a word for
+// each; and not target_not_ours, which says that all the rest is gone.
 func TestAnUninstallSaysAtOnceAllThatIsLeft(t *testing.T) {
 	c := homeIn(t, t.TempDir())
 	put(t, c, releaseOf("A"))
@@ -79,8 +80,8 @@ func TestAnUninstallSaysAtOnceAllThatIsLeft(t *testing.T) {
 			t.Errorf("%q, details %s; want both to name %s", e.Message, details, path)
 		}
 	}
-	if !strings.Contains(e.Hint, "move") || !strings.Contains(e.Hint, "close") {
-		t.Errorf("hint %q; want what to do about the other program, and about the file in use", e.Hint)
+	if !strings.Contains(e.Message, c.Places.Root.Path+" is not mingos") || !regexp.MustCompile(`\bmove\b.*\bclose\b|\bclose\b.*\bmove\b`).MatchString(e.Hint) {
+		t.Errorf("%q, hint %q; want the other program told from mingos's files, and what to do about each", e.Message, e.Hint)
 	}
 }
 
