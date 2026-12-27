@@ -36,7 +36,12 @@ param([string]$MingosWord) & {
         }
         $words = @('install', '--from', $dir)
         if ($MingosWord) { $words = @($MingosWord) }
-        & "$dir\mingos-install_windows_amd64.exe" $words
+        try { & "$dir\mingos-install_windows_amd64.exe" $words } catch {
+            # PowerShell 5.1 comes here too when an installer that did start, and may have
+            # changed something, writes to a stderr that is redirected: that goes on as it is.
+            if ($_.FullyQualifiedErrorId -ne 'NativeCommandFailed') { throw }
+            throw "mingos was downloaded but does not run on this computer: $($_.Exception.InnerException.Message)`nNothing was changed. If the system blocked it, a security setting has to allow it first."
+        }
         if ($LASTEXITCODE -ne 0) { throw "the mingos installer exited $LASTEXITCODE" }
     } finally {
         # A Windows on ARM, which translates this program, lets go of it a tenth of a second or two after it ended.
