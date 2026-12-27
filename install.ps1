@@ -10,9 +10,8 @@ param([string]$MingosWord) & {
     # with one line replaced (.github/build.sh), so what it says must fit both.
     # Everything is in this one block, closed on the last line: a script cut
     # short runs nothing. What it sets ends with the block, and it fails with
-    # throw: exit would close the caller's window. A computer under a policy may
-    # hold it to PowerShell's constrained language, where a method of most .NET
-    # types cannot be called: it needs none.
+    # throw: exit would close the caller's window. It needs no method of a .NET
+    # type: PowerShell's constrained language, set by policy, refuses most.
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # Windows PowerShell 5.1 downloads many times slower while it draws the bar
     $page = 'https://github.com/mingosx/mingos/releases/latest/download/'

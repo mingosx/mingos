@@ -10,6 +10,7 @@ import (
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // UninstallResult is what an uninstall did.
@@ -18,8 +19,8 @@ type UninstallResult struct {
 	KeptDirs []string `json:"kept_dirs"` // mingos's own directories that are still there
 	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why, as a person reads it; "" when it is nowhere
 
-	left     []leftFile // files the system did not remove
-	stranger string     // the kind of what is in the command's place and not mingos; "" when nothing is
+	left    []leftFile // files the system did not remove
+	notOurs error      // what is in the command's place is not mingos
 }
 
 // leftFile is a file the system did not remove, and what it said.
@@ -33,8 +34,7 @@ type leftFile struct {
 // install added to the user's PATH. It needs no release directory. When
 // something else is in the command's place, it is left there, the rest goes,
 // and then the uninstall fails, saying where it is. So it does with every file
-// the system does not remove; it tells of both at once, so that nobody mends
-// the one only to be stopped by the other.
+// the system does not remove, and it tells of both at once.
 //
 // The installed installer cannot do this on a system that removes no
 // running program: it refuses before it touches anything.
@@ -45,21 +45,19 @@ func Uninstall(c Config) (UninstallResult, error) {
 	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, KeptDirs: []string{}}
 	err := locked(c, func(l *lock.Lock) error { return run(r.removal(c, l)) })
-	place := c.Places.Root.Path
 	switch {
 	case err != nil:
 		return r, err
-	case len(r.left) == 0 && r.stranger == "":
-		return r, nil
 	case len(r.left) == 0:
-		return r, notOurs(place, r.stranger)
+		return r, r.notOurs
 	}
 	details := map[string]any{"files": r.left}
 	e := program.CodeNotRemoved.Fail(details, "%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
-	if r.stranger != "" {
-		details["path"], details["kind"] = place, r.stranger
-		e.Message = notOurs(place, r.stranger).Message + "; " + e.Message
-		e.Hint = "move " + place + " away, or remove it if it is not needed; and of mingos's own files, " + e.Hint
+	var other *cli.Error
+	if errors.As(r.notOurs, &other) {
+		details["command"] = other.Details
+		e.Message = other.Message + "; " + e.Message
+		e.Hint = "move " + c.Places.Root.Path + " away, or remove it if it is not needed; and of mingos's own files, " + e.Hint
 	}
 	return r, e
 }
@@ -100,7 +98,7 @@ func (r *UninstallResult) removeCommand(root layout.Program) error {
 	case err != nil:
 		return err
 	case kind != "":
-		r.stranger = kind
+		r.notOurs = notOurs(root.Path, kind)
 	default:
 		r.removeInstalled(root.Path)
 	}

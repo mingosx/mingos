@@ -20,10 +20,8 @@ const poll = 50 * time.Millisecond
 // away was seen to give four.
 const refusals = 40
 
-// ErrBusy is returned when others kept the lock busy for the whole wait: a try
-// says it when another process holds the lock, and when the lock file it took
-// is no longer the one at its path, since the uninstall that held it before
-// removed it.
+// ErrBusy is returned when others kept the lock busy for the whole wait: one
+// held it, or an uninstall removed the lock file while it was being taken.
 var ErrBusy = errors.New("lock: held by another process for the whole wait")
 
 // Lock is a held lock.

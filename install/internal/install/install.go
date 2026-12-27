@@ -40,7 +40,6 @@ import (
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
-	"github.com/mingosx/mingos/shared/cli"
 )
 
 // LockWait bounds the wait for another install or uninstall to let go of
@@ -205,7 +204,7 @@ func stranger(p layout.Program) (kind string, err error) {
 	return "", nil
 }
 
-func notOurs(path, kind string) *cli.Error {
+func notOurs(path, kind string) error {
 	return program.CodeTargetNotOurs.Fail(map[string]string{"path": path, "kind": kind},
 		"%s is not mingos: a %s mingos does not know is in the command's place", path, kind)
 }
