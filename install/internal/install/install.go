@@ -151,9 +151,11 @@ func (f file) inPlace() bool {
 
 // manifest is what registers p's words with the root.
 func manifest(p layout.Program) []byte {
-	data, err := json.Marshal(contract.Manifest{
-		MinReaderVersion: contract.FormatVersion, Program: p.Path, Words: p.Words,
-	})
+	m := contract.Manifest{MinReaderVersion: contract.FormatVersion, Program: p.Path}
+	for _, w := range p.Words {
+		m.Words = append(m.Words, contract.Word{Name: w.Name, Description: w.Description})
+	}
+	data, err := json.Marshal(m)
 	if err != nil {
 		panic("install: " + err.Error()) // only a path that is not UTF-8 comes here
 	}

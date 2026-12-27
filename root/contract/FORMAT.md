@@ -41,8 +41,9 @@ its problem and, in `detail`, what exactly is wrong:
   too: readers differ in which copy they keep.
 
 Whether a program is there and starts is known only when its word is typed
-(`component_start_failed`). That no two components claim one word is not looked
-at here: a test of the installer's table sees to it (`install/internal/layout`).
+(`component_start_failed`). Whether two manifests claim one word is not looked
+at: no two of one release do (a test in `install/internal/layout`), but one that
+an older release left may.
 
 ## What the root hands a component
 

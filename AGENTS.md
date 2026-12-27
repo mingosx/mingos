@@ -25,7 +25,7 @@
 3. `note/internal/command/run.go`：`Run` 交给 `o.Run` 一张表，一个词一项，写它做什么；读命令行、帮助、版本、报错、退出码都在 `o.Run` 里。结果是一个内嵌 `cli.Identity` 的结构：机读是它的 JSON，人读是它的 `Human()`。`Human()` 里，做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
 4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。目录名就是程序名，发布里的文件名照它起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。
-6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`（`claims(…)`，里面列第 1 步的词）、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。
+6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`（列第 1 步的词）、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。
 7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`（带 `//go:build ignore` 的不算），两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。

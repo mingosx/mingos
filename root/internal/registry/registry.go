@@ -43,8 +43,8 @@ func Empty() *Registry { return &Registry{Words: []Word{}, Broken: []Broken{}} }
 // that cannot be read is an error, and the registry then empty. Each manifest
 // is judged on its own: one that cannot be read or used is set aside, the
 // others count. The programs the manifests point at are not looked at, nor
-// whether two claim one word: the installer writes every manifest from one
-// table, whose test sees to that (install/internal/layout).
+// whether two claim one word: no two of one release do (the test of
+// install/internal/layout), but a manifest an older release left may.
 func Load(dir string) (*Registry, error) {
 	r := Empty()
 	entries, err := os.ReadDir(dir)

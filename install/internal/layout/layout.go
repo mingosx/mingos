@@ -45,10 +45,10 @@ func (p Places) Command() Program { return p.Programs[len(p.Programs)-1] }
 
 // Program is one of the programs mingos is made of.
 type Program struct {
-	Name     string          `json:"name"`               // the "program" of its identity and the start of its file name in a release
-	Path     string          `json:"path"`               // where it goes, absolute
-	Words    []contract.Word `json:"-"`                  // the words it claims; none: it has no manifest
-	Manifest string          `json:"manifest,omitempty"` // where its manifest goes, absolute; "" when it has none
+	Name     string     `json:"name"`               // the "program" of its identity and the start of its file name in a release
+	Path     string     `json:"path"`               // where it goes, absolute
+	Words    []cli.Word `json:"-"`                  // the words it claims; none: it has no manifest
+	Manifest string     `json:"manifest,omitempty"` // where its manifest goes, absolute; "" when it has none
 
 	// Package is the import path of its main package, for a program that goes
 	// where others' programs lie too, as the root alone does: only one built of
@@ -65,15 +65,6 @@ func (p Program) Files() []string {
 	return []string{p.Path, p.Manifest}
 }
 
-// claims are words as a manifest has them.
-func claims(words ...cli.Word) []contract.Word {
-	var claimed []contract.Word
-	for _, w := range words {
-		claimed = append(claimed, contract.Word{Name: w.Name, Description: w.Description})
-	}
-	return claimed
-}
-
 // Resolve builds the places on the directories of env.
 func Resolve(env basedir.Env) (Places, error) {
 	programs, err := basedir.Programs(env)
@@ -87,7 +78,7 @@ func Resolve(env basedir.Env) (Places, error) {
 	own := filepath.Dir(bin)
 	components := []Program{
 		{Name: installcontract.Name, Path: filepath.Join(bin, installcontract.Name+Exe),
-			Words:    claims(installcontract.Install, installcontract.Uninstall),
+			Words:    []cli.Word{installcontract.Install, installcontract.Uninstall},
 			Manifest: filepath.Join(bin, "install.json")},
 	}
 	command := Program{Name: contract.Name, Path: filepath.Join(programs, commandFile), Package: contract.Package}
