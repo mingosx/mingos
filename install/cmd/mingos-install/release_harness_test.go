@@ -1,9 +1,11 @@
 package main
 
-// The releases every system's tests install, built once from a copy of this
-// module committed into a throw-away git repository: the installer takes only
-// programs that carry the commit of a clean tree. The Unix tests' homes are in
-// harness_test.go, the Windows ones' in script_windows_test.go.
+// The releases every system's tests install, each built once by what builds the
+// ones for the public, .github/build.sh, for this system alone: a program it
+// leaves out is one no test here can install. They are made of a copy of this
+// module committed into a throw-away git repository, so that each has a commit
+// of its own. The Unix tests' homes are in harness_test.go, the Windows ones' in
+// script_windows_test.go.
 
 import (
 	"crypto/sha256"
@@ -101,7 +103,7 @@ func build(name, path, more string) (release, error) {
 		return release{}, err
 	}
 	src, out := filepath.Join(top, name, "src"), filepath.Join(top, name, "release")
-	if err := errors.Join(copySources(root, src), os.MkdirAll(out, 0o755)); err != nil {
+	if err := copySources(root, src); err != nil {
 		return release{}, err
 	}
 	if path != "" {
@@ -118,8 +120,7 @@ func build(name, path, more string) (release, error) {
 	for _, args := range [][]string{
 		{"git", "init", "-q"}, {"git", "add", "-A"},
 		{"git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", name},
-		{"go", "build", "-buildvcs=true", "-o", filepath.Join(out, relName(rootProg)), "./root/cmd/mingos"},
-		{"go", "build", "-buildvcs=true", "-o", filepath.Join(out, relName(installerProg)), "./install/cmd/mingos-install"},
+		{"bash", filepath.ToSlash(filepath.Join(root, ".github", "build.sh")), filepath.ToSlash(out), runtime.GOOS + "/" + runtime.GOARCH},
 		{"git", "rev-parse", "HEAD"},
 	} {
 		cmd := exec.Command(args[0], args[1:]...)
@@ -133,9 +134,6 @@ func build(name, path, more string) (release, error) {
 			return release{}, fmt.Errorf("%q: %v\n%s", args, err, said)
 		}
 		commit = strings.TrimSpace(string(said))
-	}
-	if err := writeSums(out); err != nil {
-		return release{}, err
 	}
 	files, err := readFiles(out)
 	return release{dir: out, commit: commit, files: files}, err

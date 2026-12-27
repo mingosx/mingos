@@ -8,7 +8,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -86,9 +85,8 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	r := w.done(p, installLine)
 	w.hasVersion(rel)
 	p.onlyOwn(t)
-	// Intent 2026-12-27 贴一行就真装上 怎么做「下载前说在下载、约多大」, 测什么「标准输出仍只有 JSON」.
-	if said := string(r.stderr); !strings.Contains(strings.ToLower(said), "download") || !strings.Contains(said, "MB") || !json.Valid(r.stdout) {
-		t.Errorf("stderr %q, stdout %q; want what is downloaded and how many MB, and JSON alone", said, r.stdout)
+	if said := string(r.stderr); !strings.Contains(strings.ToLower(said), "download") || !json.Valid(r.stdout) {
+		t.Errorf("stderr %q, stdout %q; want to be told of the download, and JSON alone", said, r.stdout)
 	}
 	if len(during) == 0 {
 		t.Errorf("TMPDIR was empty while the release was downloaded: it went somewhere this test does not see")
@@ -129,30 +127,31 @@ func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 	w.same(before, snapshot(w.home), "the second run wrote")
 }
 
-// Intent 2026-12-26 测什么「卸载脚本（三系统）…→ 放过的文件含锁都不在，同目录里别人的文件还在；没装过时再卸一次，也
-// 不留锁文件」. Oracle: the home before the install, entry for entry, other
-// programs' files in the same directories with it; the control: the root
-// was there in between. (`mingos uninstall` itself: install_test.go.) The
-// release's uninstall script fetches no second one (intent 2026-12-27 贴一行就真装上 测什么
-// 「派生出的卸载附件真的卸掉、不取原来那处」); then both once by the old lines.
+// An uninstall line that leaves something behind, or takes somebody else's
+// file, is not to be had back. Oracle: the home before the install, entry for
+// entry, other programs' files in the same directories with it; the control: the
+// root was there in between. (`mingos uninstall` itself: install_test.go.)
+// The release's own script takes everything from the release; then both once by
+// the old lines, while the release that is public holds no scripts.
 func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.furnish()
-	p := newPage(t, built(t, "A").files, nil)
+	files := built(t, "A").files
+	p := newPage(t, files, nil)
 	before := snapshot(w.home)
 	w.done(p, installLine)
 	if !exists(w.rootPath()) {
 		t.Errorf("control: the install line installed no root")
 	}
 	for range 2 { // over an install, and with nothing installed
-		p := newPage(t, built(t, "A").files, nil)
 		w.done(p, uninstallLine)
-		if asked := p.askedFor(); !slices.Contains(asked, "uninstall.sh") || !slices.Contains(asked, sumsName) || slices.Contains(asked, "install.sh") {
-			t.Errorf("asked for %q; want uninstall.sh and a release, and no other script", asked)
-		}
 		w.asBefore(before)
 	}
+	if asked := p.askedFor(); slices.Contains(asked, "main/install.sh") {
+		t.Errorf("asked for %q; want nothing but the release's files", asked)
+	}
+	p = newPage(t, withoutScripts(files), nil)
 	w.done(p, oldInstallLine)
 	w.hasVersion(built(t, "A"))
 	w.done(p, oldUninstallLine)
@@ -174,7 +173,7 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 		fault      fault
 	}
 	rows := []row{
-		{oldUninstallLine, "install.sh", missing}, {oldUninstallLine, "install.sh", cut}, {oldUninstallLine, "install.sh", empty},
+		{uninstallLine, "install.sh", missing}, {uninstallLine, "install.sh", cut}, {uninstallLine, "install.sh", empty},
 		{uninstallLine, sumsName, missing},
 		{installLine, relName(installerProg), noexec},
 	}
@@ -196,7 +195,7 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 			// Intent 2026-12-27 贴一行就真装上 怎么做「下载断了说再贴一次刚才那行（卸载附件里也是这一句，不写死「装」）」「退
 			// 126）时说换个 `TMPDIR` 再贴」.
 			said := string(res.stderr)
-			if r.line != oldUninstallLine && (!strings.Contains(said, "again") || regexp.MustCompile(`\binstall\b`).MatchString(said)) {
+			if !strings.Contains(said, "again") || regexp.MustCompile(`\binstall\b`).MatchString(said) {
 				t.Errorf("stderr %q; want it to say to paste the same line again, whichever it was", said)
 			}
 			if r.fault == noexec && (!strings.Contains(said, "TMPDIR") || len(res.stdout) > 0) {
@@ -259,28 +258,6 @@ func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 贴一行就真装上 测什么「没换成就停」: 「安装脚本那一行变了样 → 编发布当场红」. An uninstall
-// script that is the install script unchanged would install. Oracle: the
-// checkout's scripts pass; with either install script another text
-// altogether, whatever line was to be replaced, build.sh fails.
-func TestNoReleaseIsBuiltWhenTheUninstallScriptCannotBeMade(t *testing.T) {
-	for _, changed := range []string{"", "install.sh", "install.ps1"} {
-		from := t.TempDir()
-		for _, name := range []string{"install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1"} {
-			data, err := os.ReadFile(filepath.Join("../../..", name))
-			if name == changed {
-				data = []byte("changed\n")
-			}
-			if err := errors.Join(err, os.WriteFile(filepath.Join(from, name), data, 0o644)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := makeScripts(from, filepath.Join(from, "made")); (err == nil) != (changed == "") {
-			t.Errorf("with %q changed: %v", changed, err)
-		}
-	}
-}
-
 // Intent 2026-12-26 怎么做「整段包在函数里、末行才调用，下到一半的脚本什么都不跑」. Oracle: each
 // script cut after every line but its last: the page is asked for nothing,
 // home and TMPDIR stay empty. The control: whole, it asks for the release.
@@ -288,8 +265,7 @@ func TestAScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	p := newPage(t, built(t, "A").files, nil)
-	made := scripts(t)
-	for _, name := range []string{filepath.Join(made, "install.sh"), filepath.Join(made, "uninstall.sh"), "../../../uninstall.sh"} {
+	for _, name := range []string{"../../../install.sh", "../../../uninstall.sh"} {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Error(err)

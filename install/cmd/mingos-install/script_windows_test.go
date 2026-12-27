@@ -328,15 +328,12 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 			}
 			empty = w.tree()
 			uninstall = oldUninstallLine
+			pb = newPage(t, withoutScripts(b.files), nil) // as 0.2.0 is
 			w.done(pb, oldInstallLine, "on an empty home, the old line")
 			w.answers(b)
 			w.end()
 		}
-		pu := newPage(t, b.files, nil)
-		w.done(pu, uninstall, when)
-		if asked := pu.askedFor(); !slices.Contains(asked, "uninstall.ps1") || slices.Contains(asked, "install.ps1") != (uninstall == oldUninstallLine) {
-			w.t.Errorf("asked for %q; want uninstall.ps1, and no other script unless by the old line", asked)
-		}
+		w.done(pb, uninstall, when)
 		w.same(empty)
 		w.end()
 	}
@@ -397,9 +394,9 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 		{installLine, installer, cut, b.files},
 		{installLine, root, "has a byte changed", withFile(b.files, root, flipLast(b.files[root]))},
 		{installLine, installer, "has a byte changed", withFile(b.files, installer, flipLast(b.files[installer]))},
-		{oldUninstallLine, "install.ps1", missing, b.files},
-		{oldUninstallLine, "install.ps1", cut, b.files},
-		{oldUninstallLine, "install.ps1", empty, b.files},
+		{uninstallLine, "install.ps1", missing, b.files},
+		{uninstallLine, "install.ps1", cut, b.files},
+		{uninstallLine, "install.ps1", empty, b.files},
 		{uninstallLine, installer, missing, b.files},
 	} {
 		if !t.Run(scriptOf(r.line)+", "+r.file+" "+string(r.fault), func(t *testing.T) {
@@ -696,9 +693,8 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 // control: read the same way and whole, it asks for the release.
 func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
-	made := scripts(t)
 	for _, name := range []string{"install.ps1", "uninstall.ps1"} {
-		data, err := os.ReadFile(filepath.Join(made, name))
+		data, err := os.ReadFile(filepath.Join("../../..", name))
 		if err != nil {
 			t.Error(err)
 			continue

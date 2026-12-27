@@ -131,7 +131,7 @@ func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote
 		}
 	}
 	noBrokenManifest(t, c)
-	if root, _ := os.ReadFile(c.Places.Root.Path); bytes.Equal(root, releaseOf(j.release).Files["mingos"]) {
+	if root, _ := os.ReadFile(c.command()); bytes.Equal(root, releaseOf(j.release).Files["mingos"]) {
 		holdsAll(t, c, releaseOf(j.release))
 	}
 	if _, err := os.Lstat(c.Places.Lock); err != nil {
@@ -195,7 +195,7 @@ func oneChange(t *testing.T, was, is map[string]entry) (wrote string) {
 // noBrokenManifest reads the components directory as the root does.
 func noBrokenManifest(t *testing.T, c Config) {
 	t.Helper()
-	dir := filepath.Dir(c.Places.Installer.Manifest)
+	dir := filepath.Dir(c.manifest())
 	entries, _ := os.ReadDir(dir) // none yet: no manifest either
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".json") {

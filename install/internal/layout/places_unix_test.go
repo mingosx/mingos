@@ -18,10 +18,14 @@ func TestThePlacesAreFixedBelowHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	at := map[string]layout.Program{}
+	for _, program := range p.Programs {
+		at[program.Name] = program
+	}
 	for _, x := range [][2]string{
-		{p.Root.Path, "/home/u/.local/bin/mingos"},
-		{p.Installer.Path, "/home/u/.mingos/bin/mingos-install"},
-		{p.Installer.Manifest, "/home/u/.mingos/bin/install.json"},
+		{at["mingos"].Path, "/home/u/.local/bin/mingos"},
+		{at["mingos-install"].Path, "/home/u/.mingos/bin/mingos-install"},
+		{at["mingos-install"].Manifest, "/home/u/.mingos/bin/install.json"},
 		{p.Lock, "/home/u/.mingos/bin/install.lock"},
 	} {
 		if x[0] != x[1] {

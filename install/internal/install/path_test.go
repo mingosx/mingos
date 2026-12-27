@@ -14,7 +14,7 @@ import (
 // working directory, which never counts (开发标准 2.5).
 func TestWhichMingosPathFinds(t *testing.T) {
 	c := homeIn(t, t.TempDir())
-	bin, name := filepath.Split(c.Places.Root.Path)
+	bin, name := filepath.Split(c.command())
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}

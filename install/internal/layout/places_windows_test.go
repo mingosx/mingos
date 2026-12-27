@@ -20,10 +20,14 @@ func TestThePlacesAreFixedBelowUserProfileAndLocalAppData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	at := map[string]layout.Program{}
+	for _, program := range p.Programs {
+		at[program.Name] = program
+	}
 	for _, x := range [][2]string{
-		{p.Root.Path, `C:\Users\u\AppData\Local\Programs\mingos\mingos.exe`},
-		{p.Installer.Path, `C:\Users\u\.mingos\bin\mingos-install.exe`},
-		{p.Installer.Manifest, `C:\Users\u\.mingos\bin\install.json`},
+		{at["mingos"].Path, `C:\Users\u\AppData\Local\Programs\mingos\mingos.exe`},
+		{at["mingos-install"].Path, `C:\Users\u\.mingos\bin\mingos-install.exe`},
+		{at["mingos-install"].Manifest, `C:\Users\u\.mingos\bin\install.json`},
 		{p.Lock, `C:\Users\u\.mingos\bin\install.lock`},
 	} {
 		if x[0] != x[1] {

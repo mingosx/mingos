@@ -47,7 +47,7 @@ func (c Config) userPath() (kind, value string) {
 // onPath is how many times the command's directory is on the user's Path.
 func (c Config) onPath(*testing.T) int {
 	_, value := c.userPath()
-	return strings.Count(";"+value+";", ";"+filepath.Dir(c.Places.Root.Path)+";")
+	return strings.Count(";"+value+";", ";"+filepath.Dir(c.command())+";")
 }
 
 // Intent 2026-12-27 贴一行就真装上 测什么「按原类型写回」: 「Path 没有、普通、带 `%变量%`、末尾分号 → 只多一项，其余原文与
@@ -71,7 +71,7 @@ func TestTheUsersPathGetsOneEntryAndKeepsTheRest(t *testing.T) {
 				if _, err := Install(c.of("A"), releaseOf("A")); err != nil {
 					t.Fatal(err)
 				}
-				if kind, value := c.userPath(); value != r.rest+filepath.Dir(c.Places.Root.Path) || r.kind != "" && kind != r.kind {
+				if kind, value := c.userPath(); value != r.rest+filepath.Dir(c.command()) || r.kind != "" && kind != r.kind {
 					t.Errorf("installed, Path is %s %q; want %s, %q and the command's directory", kind, value, r.kind, r.rest)
 				}
 			}

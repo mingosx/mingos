@@ -13,8 +13,8 @@ import (
 // installed and the owner may run it.
 func TestAProgramThatLostItsExecuteBitIsPutRight(t *testing.T) {
 	for name, place := range map[string]func(Config) string{
-		"the command":   func(c Config) string { return c.Places.Root.Path },
-		"the installer": func(c Config) string { return c.Places.Installer.Path },
+		"the command":   func(c Config) string { return c.command() },
+		"the installer": func(c Config) string { return c.installer() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := homeIn(t, t.TempDir())

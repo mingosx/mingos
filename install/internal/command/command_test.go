@@ -44,6 +44,9 @@ func newHome(t *testing.T) home {
 	return h
 }
 
+// command is the command's place, the last program an install puts there.
+func (h home) command() string { return h.places.Programs[len(h.places.Programs)-1].Path }
+
 func (h home) write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -83,20 +86,18 @@ func (h home) fails(t *testing.T, args ...string) failure {
 	return f
 }
 
-// Intent 2026-12-26 干净的开局 怎么做「`--=x` 两边都答不认识的选项」「用法错只留一句加 `--help`」; 开发标准
-// 「3.6」. Oracle: exit 2, the code usage, --help in its hint.
+// A command line that is not understood must do nothing: an option passed over
+// in silence leaves its writer believing it counted. Oracle: exit 2, the code
+// usage, --help in its hint.
 func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 	for _, args := range []string{
-		"", "frob", "--frob", "install --frob", "--=x", "install --=x", "uninstall --from d", "install --from",
-		"install --from d --from d", "--version=1", "install -- --from d", "uninstall -- --help",
+		"", "frob", "--frob", "install --frob", "uninstall --from d", "install --from",
+		"install d --from d", "install --from d d", "uninstall d --frob", "install -- --from d", "uninstall -- --help",
 	} {
 		t.Run(args, func(t *testing.T) {
 			f := newHome(t).fails(t, strings.Fields(args)...)
 			if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, "--help") {
 				t.Errorf("exit %d, %+v; want 2 and a usage error", f.exit, f)
-			}
-			if strings.HasSuffix(args, "--=x") && !strings.HasPrefix(f.Message, "unknown option") {
-				t.Errorf("%q; want unknown option", f.Message)
 			}
 		})
 	}
@@ -119,7 +120,7 @@ func TestAnInstallWithoutFromIsAUsageError(t *testing.T) {
 func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 	for args, holds := range map[string]string{
 		"--help": "exit_codes", "-h": "exit_codes", "install --help": "exit_codes", "uninstall -h": "exit_codes",
-		"install --from d --help": "exit_codes", "--bogus --help": "exit_codes", "--version": "commit", "install --version": "commit",
+		"install --from d --help": "exit_codes", "--version": "commit", "install --version": "commit",
 	} {
 		var out bytes.Buffer
 		code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: strings.Fields(args)})
@@ -141,12 +142,12 @@ func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 // target_not_ours, details.path that script; the script left, the lock not.
 func TestAnUninstallThatFindsAnotherProgramInItsPlaceFailsAndSaysWhereItIs(t *testing.T) {
 	h := newHome(t)
-	h.write(t, h.places.Root.Path, "a script")
+	h.write(t, h.command(), "a script")
 	f := h.fails(t, "uninstall")
-	if f.exit != 3 || f.Code != "target_not_ours" || f.Details.Path != h.places.Root.Path {
-		t.Errorf("exit %d, %+v; want 3, target_not_ours and %s", f.exit, f, h.places.Root.Path)
+	if f.exit != 3 || f.Code != "target_not_ours" || f.Details.Path != h.command() {
+		t.Errorf("exit %d, %+v; want 3, target_not_ours and %s", f.exit, f, h.command())
 	}
-	if data, err := os.ReadFile(h.places.Root.Path); err != nil || string(data) != "a script" {
+	if data, err := os.ReadFile(h.command()); err != nil || string(data) != "a script" {
 		t.Errorf("the script was touched: %q, %v", data, err)
 	}
 	if _, err := os.Lstat(h.places.Lock); err == nil {

@@ -34,15 +34,15 @@ func put(t *testing.T, c Config, rel release.Release) {
 // one of its installer, in this home.
 func holdsAll(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
-	holds(t, c.Places.Root.Path, rel.Files["mingos"])
-	holds(t, c.Places.Installer.Path, rel.Files["mingos-install"])
-	data, err := os.ReadFile(c.Places.Installer.Manifest)
+	holds(t, c.command(), rel.Files["mingos"])
+	holds(t, c.installer(), rel.Files["mingos-install"])
+	data, err := os.ReadFile(c.manifest())
 	if err != nil {
 		t.Fatal(err)
 	}
 	m, bad := contract.Decode(data)
-	if bad != nil || m.Program != c.Places.Installer.Path || len(m.Words) != 1 || m.Words[0].Description != wordOf(rel.Commit) {
-		t.Fatalf("the manifest %s (%v); want %s and the word of %s", data, bad, c.Places.Installer.Path, rel.Commit)
+	if bad != nil || m.Program != c.installer() || len(m.Words) != 1 || m.Words[0].Description != wordOf(rel.Commit) {
+		t.Fatalf("the manifest %s (%v); want %s and the word of %s", data, bad, c.installer(), rel.Commit)
 	}
 }
 
@@ -205,7 +205,7 @@ func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
 	a := releaseOf("A")
 	put(t, c, a)
 	aside := t.TempDir()
-	old := map[string][]byte{c.Places.Root.Path: a.Files["mingos"], c.Places.Installer.Path: a.Files["mingos-install"]}
+	old := map[string][]byte{c.command(): a.Files["mingos"], c.installer(): a.Files["mingos-install"]}
 	for path := range old {
 		if err := os.Link(path, filepath.Join(aside, filepath.Base(path))); err != nil {
 			t.Fatal(err)
@@ -279,11 +279,11 @@ func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 		"everything but the command gone": func(c Config) error {
 			return os.RemoveAll(c.own())
 		},
-		"the installer cut short": func(c Config) error { return half(c.Places.Installer.Path) },
-		"the manifest cut short":  func(c Config) error { return half(c.Places.Installer.Manifest) },
-		"the installer gone":      func(c Config) error { return os.Remove(c.Places.Installer.Path) },
-		"the manifest gone":       func(c Config) error { return os.Remove(c.Places.Installer.Manifest) },
-		"the command gone":        func(c Config) error { return os.Remove(c.Places.Root.Path) },
+		"the installer cut short": func(c Config) error { return half(c.installer()) },
+		"the manifest cut short":  func(c Config) error { return half(c.manifest()) },
+		"the installer gone":      func(c Config) error { return os.Remove(c.installer()) },
+		"the manifest gone":       func(c Config) error { return os.Remove(c.manifest()) },
+		"the command gone":        func(c Config) error { return os.Remove(c.command()) },
 	} {
 		for line, paste := range lines {
 			t.Run(name+", then "+line, func(t *testing.T) {
@@ -344,9 +344,9 @@ func TestAnUninstallSaysWhetherAnythingWasInstalled(t *testing.T) {
 		left func(Config) []string // of an install, before the uninstall
 		want Outcome
 	}{
-		{"the command alone", func(c Config) []string { return []string{c.Places.Root.Path} }, Uninstalled},
-		{"the installer alone", func(c Config) []string { return []string{c.Places.Installer.Path} }, Uninstalled},
-		{"the manifest alone", func(c Config) []string { return []string{c.Places.Installer.Manifest} }, Uninstalled},
+		{"the command alone", func(c Config) []string { return []string{c.command()} }, Uninstalled},
+		{"the installer alone", func(c Config) []string { return []string{c.installer()} }, Uninstalled},
+		{"the manifest alone", func(c Config) []string { return []string{c.manifest()} }, Uninstalled},
 		{"a stopped run's files, the lock and empty directories", func(Config) []string { return nil }, AlreadyUninstalled},
 	} {
 		t.Run(r.name, func(t *testing.T) {

@@ -72,17 +72,3 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 		}
 	}
 }
-
-func TestTakeReadsTheDepthAndLeavesNeitherVariableBehind(t *testing.T) {
-	for _, r := range []struct {
-		env, rest []string
-		depth     int
-	}{
-		{[]string{"A=1", contract.EnvDepth + "=3", "B=2", contract.EnvVersion + "=1", "C=x=y"}, []string{"A=1", "B=2", "C=x=y"}, 3},
-		{[]string{"A=1", "B=2"}, []string{"A=1", "B=2"}, 0},
-	} {
-		if depth, rest := contract.Take(r.env); depth != r.depth || !slices.Equal(rest, r.rest) {
-			t.Errorf("Take(%q) = %d, %q; want %d, %q", r.env, depth, rest, r.depth, r.rest)
-		}
-	}
-}

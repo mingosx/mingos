@@ -25,9 +25,9 @@ import (
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	for name, word := range words {
 		for stuck, place := range map[string]func(Config) string{
-			"the root":      func(c Config) string { return c.Places.Root.Path },
-			"the installer": func(c Config) string { return c.Places.Installer.Path },
-			"the manifest":  func(c Config) string { return c.Places.Installer.Manifest },
+			"the root":      func(c Config) string { return c.command() },
+			"the installer": func(c Config) string { return c.installer() },
+			"the manifest":  func(c Config) string { return c.manifest() },
 		} {
 			for line, paste := range lines {
 				t.Run(name+" stuck at "+stuck+", then "+line, func(t *testing.T) {
@@ -54,6 +54,20 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Whoever uninstalls at a terminal sees the message alone: a file it leaves out
+// is one he never learns of. Oracle: two files pinned, both in it.
+func TestAnUninstallNamesEveryFileThatStays(t *testing.T) {
+	c := homeIn(t, t.TempDir())
+	put(t, c, releaseOf("A"))
+	pin(t, c.installer())
+	pin(t, c.manifest())
+	_, err := Uninstall(c)
+	var e *cli.Error
+	if !errors.As(err, &e) || e.Code != "not_removed" || !strings.Contains(e.Message, c.installer()) || !strings.Contains(e.Message, c.manifest()) {
+		t.Errorf("got %v; want not_removed, naming %s and %s", err, c.installer(), c.manifest())
 	}
 }
 

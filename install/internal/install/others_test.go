@@ -56,11 +56,11 @@ func withAStranger(t *testing.T, test func(t *testing.T, c Config, dir string, s
 				start := tree(t, dir)
 				if installed {
 					put(t, c, releaseOf("A"))
-					if err := os.Remove(c.Places.Root.Path); err != nil {
+					if err := os.Remove(c.command()); err != nil {
 						t.Fatal(err)
 					}
 				}
-				puts(t, c.Places.Root.Path)
+				puts(t, c.command())
 				test(t, c, dir, start)
 			})
 		}
@@ -78,8 +78,8 @@ func refusesTheCommand(t *testing.T, c Config, outcome Outcome, err error) {
 	}
 	details, _ := json.Marshal(e.Details) // as the caller gets them
 	var named struct{ Path string }
-	if _ = json.Unmarshal(details, &named); named.Path != c.Places.Root.Path {
-		t.Errorf("details %s; want them to name %s", details, c.Places.Root.Path)
+	if _ = json.Unmarshal(details, &named); named.Path != c.command() {
+		t.Errorf("details %s; want them to name %s", details, c.command())
 	}
 }
 
@@ -103,7 +103,7 @@ func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.
 		before := tree(t, dir)
 		outcome, err := words["uninstall"](c, releaseOf("B"))
 		refusesTheCommand(t, c, outcome, err)
-		for p := c.Places.Root.Path; p != dir; p = filepath.Dir(p) {
+		for p := c.command(); p != dir; p = filepath.Dir(p) {
 			start[p] = before[p]
 		}
 		if p := filepath.Join(dir, startUpFile); runtime.GOOS != "windows" { // the directory is not empty: its line stays
@@ -123,7 +123,7 @@ func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
 			c := homeIn(t, dir)
 			before := tree(t, dir)
 			put(t, c, releaseOf("B"))
-			write(t, c.Places.Root.Path, string(goProgram(rootPackage, "B"))+"changed")
+			write(t, c.command(), string(goProgram(rootPackage, "B"))+"changed")
 			paste(t, c)
 			if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
 				t.Errorf("uninstall: %q, %v; want %q", r.Outcome, err, Uninstalled)
@@ -142,7 +142,7 @@ func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	c := homeIn(t, dir)
 	want := tree(t, dir)
 	put(t, c, releaseOf("A"))
-	beside := filepath.Dir(c.Places.Installer.Manifest)
+	beside := filepath.Dir(c.manifest())
 	theirs := []string{filepath.Join(beside, "later.json"), filepath.Join(c.own(), "settings.json")}
 	for _, p := range theirs {
 		write(t, p, "someone else's")

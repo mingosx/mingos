@@ -188,10 +188,8 @@ func TestAComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
 	}
 }
 
-// Intent 测什么「认领了却起不来」「两张清单抢同一个词」「清单坏了只隔离那一张」: a word that cannot be
-// forwarded. Oracle: the exit code and the error's code written out by hand —
-// 2 only when every manifest was read and none claims the word — and no
-// component started.
+// A word that cannot be forwarded must say why, and start nothing. Oracle: the
+// exit code and the error's code written out by hand; no component started.
 func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 	for _, r := range []struct {
 		name, code string
@@ -200,7 +198,7 @@ func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 		env        string
 	}{
 		{"claimed by none", "word_not_found", 2, func(w world) { w.claim("one", w.component, "other") }, ""},
-		{"claimed by none, a manifest broken", "word_not_found", 3, func(w world) {
+		{"claimed by none, a manifest broken", "word_not_found", 2, func(w world) {
 			w.claim("one", w.component, "other")
 			w.write(filepath.Join(w.components(), "cut.json"), `{"min_reader_version": 1, "prog`, 0o644)
 		}, ""},
@@ -230,9 +228,10 @@ func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 	}
 }
 
-// Intent 测什么「转圈的，到第 8 层拦下」. Oracle: a component that starts the root
-// again with its own word notes seven starts; the eighth is refused.
-func TestALoopBackToTheRootEndsAtTheEighthForward(t *testing.T) {
+// A component whose program leads back to the root must not start itself for
+// ever. Oracle: one that starts the root again with its own word, whatever it
+// was handed, notes nineteen starts; the twentieth is refused.
+func TestALoopBackToTheRootEndsAtTheTwentiethForward(t *testing.T) {
 	w := newWorld(t)
 	w.write(w.component, "#!/bin/sh\necho start >>\"$LOG\"\nexec '"+mingos()+"' \"$@\"\n", 0o755)
 	w.claim("one", w.component, "again")
@@ -240,8 +239,8 @@ func TestALoopBackToTheRootEndsAtTheEighthForward(t *testing.T) {
 	if out := w.run(cmd); cmd.ProcessState.ExitCode() != 3 || !strings.Contains(out, `"dispatch_depth_exceeded"`) {
 		t.Errorf("exit %d, %s; want 3 and dispatch_depth_exceeded", cmd.ProcessState.ExitCode(), out)
 	}
-	if n := strings.Count(w.started(), "start"); n != 7 {
-		t.Errorf("the component started %d times; want 7", n)
+	if n := strings.Count(w.started(), "start"); n != 19 {
+		t.Errorf("the component started %d times; want 19", n)
 	}
 }
 

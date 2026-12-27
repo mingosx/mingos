@@ -66,21 +66,32 @@ func onlyShared(t *testing.T, dir string) {
 	}
 }
 
+// program is the one so named in the table of the programs.
+func (c Config) program(name string) *layout.Program {
+	i := slices.IndexFunc(c.Places.Programs, func(p layout.Program) bool { return p.Name == name })
+	return &c.Places.Programs[i]
+}
+
+func (c Config) command() string   { return c.program("mingos").Path }
+func (c Config) installer() string { return c.program("mingos-install").Path }
+func (c Config) manifest() string  { return c.program("mingos-install").Manifest }
+
 // own is the directory that holds everything of mingos but the command.
-func (c Config) own() string { return filepath.Dir(filepath.Dir(c.Places.Installer.Path)) }
+func (c Config) own() string { return filepath.Dir(filepath.Dir(c.installer())) }
 
 // startUpFile is the start-up file of the homes here, on Unix.
 const startUpFile = ".zshrc"
 
 // files are the three files an install puts in place.
 func (c Config) files() []string {
-	return []string{c.Places.Root.Path, c.Places.Installer.Path, c.Places.Installer.Manifest}
+	return []string{c.command(), c.installer(), c.manifest()}
 }
 
 // of is c for the installer of the release commit: the words it registers
 // are its own.
 func (c Config) of(commit string) Config {
-	c.Places.Installer.Words = []contract.Word{{Name: "install", Description: wordOf(commit)}}
+	c.Places.Programs = slices.Clone(c.Places.Programs)
+	c.program("mingos-install").Words = []contract.Word{{Name: "install", Description: wordOf(commit)}}
 	return c
 }
 

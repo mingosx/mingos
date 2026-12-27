@@ -74,7 +74,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 		hint                 string // the file named, after paste when the line is to be pasted
 		more                 func(c *Config)
 	}
-	other := func(c *Config) { write(t, filepath.Join(filepath.Dir(c.Places.Root.Path), "agy"), "#!/bin/sh\n") }
+	other := func(c *Config) { write(t, filepath.Join(filepath.Dir(c.command()), "agy"), "#!/bin/sh\n") }
 	rows := []row{
 		{"no file but bash's", "zsh", files{".bashrc": "a\n", ".profile": "b\n"}, files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": L}, files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": ""}, ".zshrc", nil},
 		{"ZDOTDIR the home itself", "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, nil, ".zshrc", func(c *Config) { c.ZDotDir = c.Home }},
@@ -85,7 +85,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 		{"a link to a file of mode 0600", "zsh", files{".zshrc": "-> dot/zshrc", "dot/zshrc": "600 a\n"},
 			files{".zshrc": "-> dot/zshrc", "dot/zshrc": "600 a\n" + L}, nil, ".zshrc", nil},
 		{"another program's command beside it", "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, files{".zshrc": "a\n" + L}, ".zshrc", other},
-		{"on PATH already, spelled another way", "zsh", files{".zshrc": "a\n"}, nil, nil, "", func(c *Config) { c.PathList = "/bin:" + filepath.Dir(c.Places.Root.Path) + "/" }},
+		{"on PATH already, spelled another way", "zsh", files{".zshrc": "a\n"}, nil, nil, "", func(c *Config) { c.PathList = "/bin:" + filepath.Dir(c.command()) + "/" }},
 		{"read-only", "zsh", files{".zshrc": "444 a\n"}, nil, nil, paste + ".zshrc", nil},
 		{"a link into a directory that is not there", "zsh", files{".zshrc": "-> gone/zshrc"}, nil, nil, paste + ".zshrc", nil},
 		{"a shell mingos does not know", "fish", files{".zshrc": "a\n"}, nil, nil, paste, nil},

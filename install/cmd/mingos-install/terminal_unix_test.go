@@ -13,12 +13,13 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Intent 2026-12-27 贴一行就真装上 他要什么「`mingos` 对坐在终端前的人说人话，看帮助、看版本、敲错了都是」; 测什么「终端 → 人话、最
-// 后一行是结局，敲错词也是」. Oracle: both programs with the system's own pseudo-terminal
-// (script) as standard output alone, in one home with another program's
-// command: by hand per call, the exit code, how the last line begins and what
-// else is there; never JSON, never a colour; the bare root says what --help
-// says. Into a pipe: every other test here.
+// A person at a terminal must be told how it ended, and what to do. Oracle: both
+// programs with the system's own pseudo-terminal (script) as standard output
+// alone, in one home with another program's command and a component's data in
+// it, another mingos first on the PATH of the second install: by hand per call,
+// the exit code, how the last line begins and what else is there; never JSON,
+// never a colour; the bare root says what --help says. Into a pipe: every other
+// test here.
 func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")
@@ -26,6 +27,9 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 	dir := w.copyRelease(a)
 	installer, version := installerIn(dir), "mingos "+cli.Version+" ("+a.commit[:7]+")"
 	w.writeFile(filepath.Join(w.bin(), "agy"), []byte("#!/bin/sh\n"), 0o755)
+	early, notes := filepath.Join(w.aux, "early"), filepath.Join(w.home, ".mingos/notes/2026.txt")
+	w.writeFile(filepath.Join(early, "mingos"), []byte("#!/bin/sh\n"), 0o755)
+	w.writeFile(notes, []byte("a note\n"), 0o644)
 	errs, start := filepath.Join(w.aux, "stderr"), filepath.Join(w.aux, "start")
 	w.writeFile(start, []byte("#!/bin/sh\nSHELL=$AS exec \"$@\" </dev/null 2>'"+errs+"'\n"), 0o755)
 	said := map[string]string{}
@@ -37,21 +41,22 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		holds         []string
 	}{
 		{"install for fish", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{`export PATH="$PATH:$HOME/.local/bin" # mingos`}},
-		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version"}},
+		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version", "warning: ", filepath.Join(early, "mingos")}},
 		{"version", w.rootPath(), []string{"--version"}, 0, version, nil},
 		{"help", w.rootPath(), []string{"--help"}, 0, "", []string{installLine}},
-		{"the installer's help", installer, []string{"uninstall", "--help"}, 0, "", []string{"install", "uninstall"}},
+		{"the installer's help", installer, []string{"uninstall", "--help"}, 0, "", []string{"mingos install ", "mingos uninstall"}},
 		{"bare", w.rootPath(), nil, 2, "", nil},
 		{"a wrong word", w.rootPath(), []string{"frob"}, 2, "✗ ", []string{"fatal: ", "frob", "hint: ", "word_not_found"}},
 		{"a wrong word to the installer", installer, []string{"frob"}, 2, "✗ ", []string{"fatal: ", "frob", "hint: ", "usage"}},
-		{"uninstall", installer, []string{"uninstall"}, 0, "✓ ", []string{".zshrc"}},
+		{"uninstall", installer, []string{"uninstall"}, 0, "✓ ", []string{".zshrc", filepath.Join(w.home, ".mingos") + "\n"}},
 	} {
 		argv := append([]string{"-q", "/dev/null", start, r.program}, r.args...)
 		if runtime.GOOS == "linux" {
 			argv = []string{"-qec", "'" + strings.Join(argv[2:], "' '") + "'", "/dev/null"}
 		}
 		shell := map[bool]string{true: "/usr/bin/fish", false: "/bin/zsh"}[r.name == "install for fish"]
-		res := w.run("/usr/bin/script", w.withPath("/usr/bin:/bin", "SHELL=/bin/sh", "AS="+shell, "TERM=xterm"), argv...) // Linux's starts SHELL
+		path := map[bool]string{true: early + ":/usr/bin:/bin", false: "/usr/bin:/bin"}[r.name == "install"]
+		res := w.run("/usr/bin/script", w.withPath(path, "SHELL=/bin/sh", "AS="+shell, "TERM=xterm"), argv...) // Linux's starts SHELL
 		stderr, _ := os.ReadFile(errs)
 		out := strings.TrimSpace(strings.NewReplacer("\r", "", "^D\b\b", "").Replace(string(stderr) + string(res.stdout))) // script's own echo of the end of its input
 		said[r.name] = out
