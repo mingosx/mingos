@@ -2,7 +2,6 @@ package lock_test
 
 import (
 	"bufio"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -73,39 +72,8 @@ func TestTheNextToAskGetsTheLockOfAKilledHolder(t *testing.T) {
 	next.Release()
 }
 
-// Intent 2026-12-26 怎么做「等锁的一方重试时重新建目录，不然卸载删掉目录会让正在等的安装失败」.
-// Oracle: while the second waits, half its time gone, the holder lets go and
-// the lock file goes with its directory, as an uninstall leaves them; the
-// second still takes the lock, and it is one: a third finds it held.
-func TestAWaiterTakesTheLockThoughItsDirectoryWasRemoved(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mingos", "install.lock")
-	synctest.Test(t, func(t *testing.T) {
-		held, err := lock.Acquire(path, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan struct{})
-		defer func() { <-done }() // whatever the second does
-		go func() {
-			defer close(done)
-			time.Sleep(30*time.Second + time.Millisecond) // not at a moment the second asks at
-			if err := errors.Join(held.Remove(), os.Remove(filepath.Dir(path))); err != nil {
-				t.Error(err)
-			}
-		}()
-		second, err := lock.Acquire(path, time.Minute)
-		if err != nil {
-			t.Fatalf("the waiter: %v", err)
-		}
-		defer second.Release()
-		if _, err := lock.Acquire(path, 0); err != lock.ErrBusy {
-			t.Errorf("a third got %v; want ErrBusy", err)
-		}
-	})
-}
-
-// Intent 2026-12-27 搬进一个文件夹 测什么「两个会话同时装不混搭」:「等锁时家里被卸空 → 照样装成」, at the moments the test
-// above does not reach: the directories go while they are being made, and
+// Intent 2026-12-27 搬进一个文件夹 测什么「两个会话同时装不混搭」:「等锁时家里被卸空 → 照样装成」, at any moment (one
+// made on purpose: internal/install): the directories go while they are being made, and
 // while the lock file is being made in them. What a system says then is its
 // own: macOS has invalid argument for it, and a directory found and gone
 // again is one that exists. Oracle: four who each take the lock and, as an

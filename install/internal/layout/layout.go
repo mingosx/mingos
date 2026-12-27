@@ -39,9 +39,9 @@ const rootPackage = "github.com/mingosx/mingos/root/cmd/mingos"
 // describes them.
 var (
 	Install = contract.Word{Name: "install",
-		Description: "put the root on PATH and this installer beside it from a release directory, or replace both with that release's build; the same build again changes nothing"}
+		Description: "install mingos from a release directory, or update it to that release"}
 	Uninstall = contract.Word{Name: "uninstall",
-		Description: "remove the root, this installer, its manifest and those of mingos's own directories that are empty and that the system lets go, and nothing else"}
+		Description: "remove mingos, and nothing else"}
 )
 
 // Places are the absolute paths of everything the installer reads and

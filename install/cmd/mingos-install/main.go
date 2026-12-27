@@ -2,7 +2,7 @@
 // registers the words install and uninstall, and takes them away again.
 //
 // This file only reads the outside world — arguments, environment, the
-// working directory — once, and hands it down.
+// working directory, the user — once, and hands it down.
 package main
 
 import (
@@ -29,6 +29,11 @@ func main() {
 			},
 			Cwd:      cwd,
 			PathList: os.Getenv("PATH"),
+			Shell:    os.Getenv("SHELL"),
+			ZDotDir:  os.Getenv("ZDOTDIR"),
+			PathKey:  "Environment",
+			Euid:     os.Geteuid(),
+			SudoUser: os.Getenv("SUDO_USER"),
 			Child:    env,
 			Self:     self,
 		})

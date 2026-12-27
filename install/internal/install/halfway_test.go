@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -54,6 +55,33 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// Intent 2026-12-27 贴一行就真装上 [补]「卸载时命令是别人的、又有文件删不掉，两样一次说全，不让人修好一样再撞下一样」.
+// Oracle: another program in the command's place and the installer pinned:
+// one failure whose message, which is all a person sees, and whose details
+// both name the two paths, the first as not mingos; its hint has a word for
+// each; and not target_not_ours, which says that all the rest is gone.
+func TestAnUninstallSaysAtOnceAllThatIsLeft(t *testing.T) {
+	c := homeIn(t, t.TempDir())
+	put(t, c, releaseOf("A"))
+	write(t, c.Places.Root.Path, "a script")
+	pin(t, c.Places.Installer.Path)
+	_, err := Uninstall(c)
+	var e *cli.Error
+	if !errors.As(err, &e) || e.Code == "target_not_ours" {
+		t.Fatalf("got %v; want a failure that says both", err)
+	}
+	details, _ := json.Marshal(e.Details) // as the caller gets them
+	for _, path := range []string{c.Places.Root.Path, c.Places.Installer.Path} {
+		quoted, _ := json.Marshal(path)
+		if !strings.Contains(e.Message, path) || !strings.Contains(string(details), string(quoted)) {
+			t.Errorf("%q, details %s; want both to name %s", e.Message, details, path)
+		}
+	}
+	if !strings.Contains(e.Message, c.Places.Root.Path+" is not mingos") || !regexp.MustCompile(`\bmove\b.*\bclose\b|\bclose\b.*\bmove\b`).MatchString(e.Hint) {
+		t.Errorf("%q, hint %q; want the other program told from mingos's files, and what to do about each", e.Message, e.Hint)
 	}
 }
 

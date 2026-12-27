@@ -24,6 +24,15 @@ type HelpDoc struct {
 	*registry.Registry
 }
 
+// Human is the help at a terminal, a bare mingos too.
+func (h HelpDoc) Human() string {
+	var words [][2]string
+	for _, w := range h.Words {
+		words = append(words, [2]string{w.Name, w.Description})
+	}
+	return cli.HumanHelp(Name+" is a working environment for AI coding tools.", h.Usage, words)
+}
+
 type formatOut struct {
 	Name    string `json:"name"`
 	Version int    `json:"version"`
@@ -48,7 +57,7 @@ func help(id cli.Identity, base basedir.Env) HelpDoc {
 	h := HelpDoc{
 		Identity:        id,
 		Usage:           Name + " [--help | --version] | " + Name + " [--] <word> [arguments...]",
-		Description:     "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; it keeps no state and reaches no network",
+		Description:     "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; it keeps no state and reaches no network. " + cli.ByHand,
 		Options:         Options,
 		ExitCodes:       cli.Exits,
 		ErrorCodes:      append(Codes, cli.Internal),

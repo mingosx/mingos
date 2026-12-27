@@ -32,10 +32,12 @@ import (
 	"github.com/mingosx/mingos/install/internal/lock"
 )
 
-// README's lines for Windows (intent 2026-12-26 他要什么), written out.
+// The lines for Windows, written out, and the old ones (script_unix_test.go).
 const (
-	installLine   = "irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex"
-	uninstallLine = "irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex"
+	installLine      = "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex"
+	uninstallLine    = "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex"
+	oldInstallLine   = "irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex"
+	oldUninstallLine = "irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex"
 )
 
 // winWorld is one test's own user: %USERPROFILE%, %LOCALAPPDATA% and
@@ -45,6 +47,7 @@ type winWorld struct {
 	home, local, tmp string
 	cwd              string
 	script, out      string // the script started last, and what it printed
+	stdout           string // its standard output alone
 	said             int    // how much is wrong
 	told             bool   // a subtest failed and has said so
 }
@@ -174,9 +177,9 @@ func (w *winWorld) run(out *string, bin string, args ...string) (code int) {
 	w.t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir, cmd.Env = w.cwd, w.env()
-	var b bytes.Buffer
-	defer func() { *out = b.String() }()
-	cmd.Stdout, cmd.Stderr = &b, &b
+	var o, e bytes.Buffer
+	defer func() { w.stdout, *out = o.String(), o.String()+e.String() }()
+	cmd.Stdout, cmd.Stderr = &o, &e
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		w.t.Fatalf("start %s: %v", filepath.Base(bin), err)
@@ -213,6 +216,9 @@ func (w *winWorld) done(p *page, line, when string) {
 	code := w.powershell(scriptOf(line)+", "+when, p.local(line)+"; 'WINDOW STILL OPEN'")
 	if code != 0 || !strings.Contains(w.out, "WINDOW STILL OPEN") {
 		w.bad("it exited %d; want 0 and the window still open", code)
+	}
+	if strings.Contains(strings.ToLower(w.stdout), "download") || !strings.Contains(strings.ToLower(w.out), "download") {
+		w.bad("it does not say on stderr alone that it downloads")
 	}
 	if len(during) == 0 {
 		w.bad("%%TEMP%% was empty while the release was downloaded: it went somewhere this test does not see")
@@ -349,21 +355,46 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	w.answers(b)
 	w.end()
 	for _, when := range []string{"over an install, others' files beside it", "over an install", "with nothing installed"} {
+		uninstall := uninstallLine
 		if when == "over an install" { // nobody else's file in the two directories: they go too
 			if err := errors.Join(os.RemoveAll(w.own()), os.RemoveAll(filepath.Dir(w.root()))); err != nil {
 				t.Fatal(err)
 			}
 			empty = w.tree()
-			w.done(pb, installLine, "on an empty home, the second time")
+			uninstall = oldUninstallLine
+			w.done(pb, oldInstallLine, "on an empty home, the old line")
 			w.answers(b)
 			w.end()
 		}
-		w.done(pb, uninstallLine, when)
-		if !slices.Contains(pb.askedFor(), "uninstall.ps1") {
-			w.bad("control: uninstall.ps1 was never asked for")
+		pu := newPage(t, b.files, nil)
+		w.done(pu, uninstall, when)
+		if asked := pu.askedFor(); !slices.Contains(asked, "uninstall.ps1") || slices.Contains(asked, "install.ps1") != (uninstall == oldUninstallLine) {
+			w.bad("asked for %q; want uninstall.ps1, and no other script unless by the old line", asked)
 		}
 		w.same(empty)
 		w.end()
+	}
+}
+
+// Intent 2026-12-27 贴一行就真装上 他要什么「装完新开窗口就能敲」; 测什么「Windows 用注册表里的 Path 起新进程」. The one test
+// that looks at the real Path of the user, and so the one that is not
+// parallel: the others add to it and take away from it as well, each its own
+// directory. Oracle: a process started with the environment Windows gives a
+// new one, which it makes of the registry (env), finds mingos by name, by its
+// commit; after the uninstall it does not.
+func TestANewWindowFindsTheInstalledCommandOnWindows(t *testing.T) {
+	a := built(t, "A")
+	w := newWinWorld(t)
+	for _, step := range []struct {
+		args []string
+		runs bool
+	}{{[]string{"install", "--from", a.dir}, true}, {[]string{"uninstall"}, false}} {
+		if code := w.run(&w.out, filepath.Join(a.dir, relName(installerProg)), step.args...); code != 0 {
+			w.bad("%s exited %d; want 0", step.args[0], code)
+		}
+		if code := w.run(&w.out, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mingos", "--version"); (code == 0 && strings.Contains(w.out, a.commit)) != step.runs {
+			w.bad("after the %s, mingos in a new window exited %d; want it found: %v", step.args[0], code, step.runs)
+		}
 	}
 }
 
@@ -400,16 +431,18 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 		{installLine, installer, cut, b.files},
 		{installLine, root, "has a byte changed", withFile(b.files, root, flipLast(b.files[root]))},
 		{installLine, installer, "has a byte changed", withFile(b.files, installer, flipLast(b.files[installer]))},
-		{uninstallLine, "uninstall.ps1", missing, b.files},
-		{uninstallLine, "install.ps1", missing, b.files},
-		{uninstallLine, "install.ps1", cut, b.files},
-		{uninstallLine, "install.ps1", empty, b.files},
+		{oldUninstallLine, "install.ps1", missing, b.files},
+		{oldUninstallLine, "install.ps1", cut, b.files},
+		{oldUninstallLine, "install.ps1", empty, b.files},
 		{uninstallLine, installer, missing, b.files},
 	} {
 		if !t.Run(scriptOf(r.line)+", "+r.file+" "+string(r.fault), func(t *testing.T) {
 			w := w.with(t)
 			p := newPage(t, r.files, map[string]fault{r.file: r.fault})
 			w.throws(p, r.line)
+			if r.fault == missing && !strings.HasSuffix(r.file, ".ps1") && !strings.Contains(w.out, "again") {
+				w.bad("it does not say to paste the same line again")
+			}
 			if !slices.Contains(p.askedFor(), r.file) {
 				w.bad("control: %s was never asked for (%q)", r.file, p.askedFor())
 			}
@@ -427,8 +460,8 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	}
 	w.throws(newPage(t, a.files, nil), uninstallLine)
 	w.nothingLeft()
-	if got, err := os.ReadFile(w.root()); err != nil || !bytes.Equal(got, other) {
-		w.bad("the program in the root's place holds %q (%v); want it untouched", got, err)
+	if got, err := os.ReadFile(w.root()); err != nil || !bytes.Equal(got, other) || strings.Contains(w.out, "again") { // no download broke
+		w.bad("the program in the root's place holds %q (%v); want it untouched, and nobody told to paste the line again", got, err)
 	}
 	if _, err := os.Stat(w.installer()); err == nil {
 		w.bad("%s is left, though it is the installer's", w.installer())
@@ -451,31 +484,6 @@ func (w *winWorld) throws(p *page, line string) {
 	if strings.Contains(w.out, "WENT THROUGH") {
 		w.bad("the line went through; want it to throw")
 	}
-}
-
-// Intent 2026-12-26 干净的开局 怎么做「Windows 换程序是两次改名」, 不许弄坏的「正在跑的旧程序不被原地改写」. Oracle:
-// `mingos install --from` through the installed root, so that both programs
-// it replaces are running: exit 0, release B's commit; and an uninstall takes
-// the old files moved aside with the rest.
-func TestTheInstalledProgramsAreReplacedWhileTheyRunOnWindows(t *testing.T) {
-	t.Parallel()
-	a, b := built(t, "A"), built(t, "B")
-	w := newWinWorld(t)
-	empty := w.tree()
-	must := func(program string, args ...string) {
-		t.Helper()
-		w.script = filepath.Base(program) + " " + strings.Join(args, " ")
-		if code := w.run(&w.out, program, args...); code != 0 {
-			w.bad("exited %d; want 0", code)
-			w.end()
-		}
-	}
-	must(filepath.Join(a.dir, relName(installerProg)), "install", "--from", a.dir)
-	must(w.root(), "install", "--from", b.dir)
-	w.answers(b)
-	must(filepath.Join(b.dir, relName(installerProg)), "uninstall")
-	w.same(empty)
-	w.end()
 }
 
 // Intent 2026-12-27 搬进一个文件夹 [补]「Windows 上有 `mingos <词>` 一直开着时，更新一次、两次、再多次都要成；挪开的旧文件还被占
@@ -722,10 +730,11 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 // control: read the same way and whole, it asks for the release.
 func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
+	made := scripts(t)
 	for _, name := range []string{"install.ps1", "uninstall.ps1"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", name))
+		data, err := os.ReadFile(filepath.Join(made, name))
 		if err != nil {
-			t.Errorf("the repository root holds no %s: %v", name, err)
+			t.Error(err)
 			continue
 		}
 		w := newWinWorld(t)

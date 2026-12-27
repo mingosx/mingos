@@ -21,10 +21,11 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// uninstallLine is README's line for this system, written out.
+// uninstallLine is the line for this system, written out: the release's own
+// script, which README names too once this version is public.
 var uninstallLine = map[bool]string{
-	false: "curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh",
-	true:  "irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex",
+	false: "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh",
+	true:  "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex",
 }[runtime.GOOS == "windows"]
 
 type home struct {

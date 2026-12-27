@@ -30,6 +30,15 @@ type HelpDoc struct {
 	FirstInstall string         `json:"first_install"`          // the line that installs or updates mingos on this system
 }
 
+// Human is the help at a terminal.
+func (h HelpDoc) Human() string {
+	var words [][2]string
+	for _, w := range h.Words {
+		words = append(words, [2]string{w.Name, w.Description})
+	}
+	return cli.HumanHelp(program.Name+" installs, updates and uninstalls mingos.", h.Usage, words)
+}
+
 type formatOut struct {
 	Name        string `json:"name"`
 	Version     int    `json:"version"`
@@ -45,11 +54,11 @@ func help(id cli.Identity, base basedir.Env) HelpDoc {
 	h := HelpDoc{
 		Identity:    id,
 		Usage:       program.Name + " [--help | --version] | " + program.Name + " install --from DIR | " + program.Name + " uninstall",
-		Description: "the installer, a component of mingos: puts the root mingos where PATH finds it and itself beside it off PATH, registers install and uninstall with the root (mingos install, mingos uninstall), and takes them away again; in the root's place it touches nothing that is not mingos, in mingos's own directories only the files it names itself, and it changes no shell start-up file",
+		Description: "the installer, a component of mingos: puts the root mingos where PATH finds it and itself beside it off PATH, registers install and uninstall with the root (mingos install, mingos uninstall), and takes them away again; in the root's place it touches nothing that is not mingos, in mingos's own directories only the files it names itself, and beside them one line at the end of the shell's start-up file (on Windows one entry of the user's Path), only when PATH lacks the root's directory; an uninstall takes that out again, on macOS and Linux only once the directory is empty",
 		Relation:    "--help, -h, install --help and uninstall --help all print this document",
 		Words:       Words,
 		Options:     Options,
-		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), installed_commit, on_path, path_hint, shadowed_by, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept_dirs (mingos's own directories that are still there, which is no failure: something is in them, they are links, or the system did not remove them). An error: type error, code, message, hint, details",
+		Output:      cli.ByHand + ". Every output carries program, version, commit and modified. install: outcome (installed | already_installed), installed_commit, on_path, path_hint, shadowed_by, places. uninstall: outcome (uninstalled | already_uninstalled), path_hint, kept_dirs (mingos's own directories that are still there, which is no failure: something is in them, they are links, or the system did not remove them). An error: type error, code, message, hint, details",
 		ExitCodes:   cli.Exits,
 		ErrorCodes:  append(program.Codes, cli.Internal),
 		Formats: []formatOut{
@@ -58,7 +67,7 @@ func help(id cli.Identity, base basedir.Env) HelpDoc {
 		},
 		Release:      "a release directory holds " + release.FormatName + ", each program (places lists them) as <name>_<goos>_<goarch> (.exe on Windows), built with -buildvcs=true from one clean commit, and " + release.SumsName + " in the format of shasum -a 256",
 		Limits:       limitsOut{LockWait: install.LockWait.String(), VersionLimit: versionLimit.String()},
-		FirstInstall: program.InstallLine,
+		FirstInstall: cli.InstallLine,
 	}
 	p, err := layout.Resolve(base)
 	if err != nil {

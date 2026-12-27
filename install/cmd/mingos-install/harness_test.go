@@ -130,8 +130,8 @@ func (w *world) feed(stdin io.Reader, bin string, env []string, args ...string) 
 	var out, errs bytes.Buffer
 	cmd := exec.Command(bin, args...)
 	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = w.cwd, env, stdin, &out, &errs
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 5 * time.Second // for what it leaves behind, which may hold its output
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // an interactive shell in the background of a terminal would stop
+	cmd.WaitDelay = 5 * time.Second                      // for what it leaves behind, which may hold its output
 	if err := cmd.Start(); err != nil {
 		w.t.Fatal(err)
 	}

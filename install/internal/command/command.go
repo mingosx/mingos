@@ -2,9 +2,9 @@
 // options), the parsing of a command line, the self-description --help
 // prints, and carrying out a word.
 //
-// Every output is machine-readable — exactly one JSON object on stdout,
-// nothing on stderr unless stdout takes none — and carries the installer's
-// identity.
+// People run it by hand too. Every output carries the installer's identity and
+// is one JSON object on stdout, nothing on stderr unless stdout takes none; at
+// a terminal it is the same in words (Human; package cli for the errors).
 package command
 
 import (
@@ -72,7 +72,7 @@ func Parse(args []string) (Request, error) {
 		return Request{}, wrong("no word given: %s <%s> [options]", program.Name, strings.Join(wordNames(), " | "))
 	case p.r.Word == layout.Install.Name && !p.fromSet:
 		e := wrong("%s needs a release directory: %s DIR", p.r.Word, optFrom)
-		e.Hint = "run " + program.InstallLine // it downloads a release and names it
+		e.Hint = "run " + cli.InstallLine // it downloads a release and names it
 		return Request{}, e
 	}
 	return p.r, nil

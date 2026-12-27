@@ -12,24 +12,28 @@ import (
 
 // steps are what an install writes, in order: what a stopped run left is
 // cleared away, the directories are made, every file is written beside its
-// place, and only then does the first one take its place.
-func (todo changes) steps(c Config) []func() error {
-	var steps []func() error
-	for _, path := range []string{c.Places.Installer.Path, c.Places.Installer.Manifest, c.Places.Root.Path} {
-		for _, p := range leftovers(path) {
-			steps = append(steps, func() error { return tryRemove(p) })
+// place, and only then does the first one take its place. Last, with no file
+// to change too, the user's PATH: a run stopped just before it left everything
+// else in place.
+func (todo *changes) steps(c Config) []func() error {
+	steps := clearPathLeftovers(c)
+	if len(todo.files) > 0 { // else it is the same release again, which writes nothing in mingos's places
+		for _, path := range []string{c.Places.Installer.Path, c.Places.Installer.Manifest, c.Places.Root.Path} {
+			for _, p := range leftovers(path) {
+				steps = append(steps, func() error { return tryRemove(p) })
+			}
 		}
 	}
-	for _, f := range todo {
+	for _, f := range todo.files {
 		steps = append(steps, making(filepath.Dir(f.path)))
 	}
-	for _, f := range todo {
+	for _, f := range todo.files {
 		steps = append(steps, writing(f))
 	}
-	for _, f := range todo {
+	for _, f := range todo.files {
 		steps = append(steps, replacing(f.path)...)
 	}
-	return steps
+	return append(steps, func() error { todo.pathHint = addToPath(c); return nil })
 }
 
 // run takes the steps in order and stops at the first that fails.

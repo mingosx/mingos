@@ -381,7 +381,7 @@ func TestAnUninstallSaysWhetherAnythingWasInstalled(t *testing.T) {
 // else.
 func TestAnUninstallLeavesTheDirectoriesEveryProgramShares(t *testing.T) {
 	dir := t.TempDir()
-	c := configOf(t, dir)
+	c := startUp(t, dir, configOf(t, dir))
 	put(t, c, releaseOf("A"))
 	if _, err := Uninstall(c); err != nil {
 		t.Fatal(err)

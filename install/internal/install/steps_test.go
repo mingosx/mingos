@@ -72,16 +72,19 @@ var lines = map[string]func(*testing.T, Config){
 // rest of its release, and none of the three files without the lock; the line
 // pasted next puts its release in place; and an uninstall leaves the home as
 // it was before the job. After its last step the job is done: its word says
-// so.
+// so. The line that puts the command on the user's PATH is one of the steps
+// (intent 2026-12-27 贴一行就真装上 测什么「已装好也照样走到它」): after an install it
+// is there once, however far the job before had come, and after an uninstall
+// not at all.
 func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 	for name, job := range jobs {
-		for line, paste := range lines {
+		for line := range lines {
 			t.Run(name+", then "+line, func(t *testing.T) {
 				t.Parallel()
 				for n, all := 0, 0; n <= all; n++ {
 					var wrote bool
-					if all, wrote = job.stopped(t, n, false, paste); wrote {
-						job.stopped(t, n, true, paste)
+					if all, wrote = job.stopped(t, n, false, line); wrote {
+						job.stopped(t, n, true, line)
 					}
 				}
 			})
@@ -90,9 +93,9 @@ func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 }
 
 // stopped stops the job after n steps, what the last one wrote cut short
-// when cut, and has paste rescue it. It returns how many steps the job has,
+// when cut, and has the line pasted next rescue it. It returns how many steps the job has,
 // and whether the last one taken wrote a file.
-func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Config)) (all int, wrote bool) {
+func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote bool) {
 	defer func() {
 		if t.Failed() {
 			t.Fatalf("stopped after step %d of %d, what it wrote cut short: %v", n, all, cut)
@@ -143,12 +146,18 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 			t.Errorf("every step taken, %s says %q, %v; want %q", j.word, got, err, j.done)
 		}
 	}
-	paste(t, c)
+	lines[line](t, c)
+	if n := c.onPath(t); n != 1 && line != "an uninstall" {
+		t.Errorf("after the install the command's directory is %d times on the user's PATH; want once", n)
+	}
 	if _, err := Uninstall(c); err != nil {
 		t.Fatal(err)
 	}
 	sameTree(t, before, tree(t, dir))
-	return all, file != ""
+	if n := c.onPath(t); n != 0 {
+		t.Errorf("after the uninstall the command's directory is still %d times on the user's PATH", n)
+	}
+	return all, file != "" && filepath.Base(file) != startUpFile // an install adds its line in one short write, which nothing cuts
 }
 
 // oneChange fails the test when a step that led from was to is changed more
@@ -166,6 +175,11 @@ func oneChange(t *testing.T, was, is map[string]entry) (wrote string) {
 	for p, e := range is {
 		if old, there := was[p]; !e.info.IsDir() && (!there || !old.same(e)) {
 			changed = append(changed, p)
+		}
+	}
+	for _, p := range changed { // an install that writes it all anew is seen in startup_unix_test.go
+		if old := was[p]; filepath.Base(p) == startUpFile && old.info != nil && os.SameFile(old.info, is[p].info) && !strings.HasPrefix(is[p].content, old.content) {
+			t.Errorf("%s was written over where it lies: a stop half way loses what its owner wrote", p)
 		}
 	}
 	renamed := len(gone) == 1 && len(changed) == 1 && os.SameFile(was[gone[0]].info, is[changed[0]].info)

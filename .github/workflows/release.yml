@@ -2,12 +2,12 @@
 # account, on main (AGENTS.md, 发版). Two stages of one run each:
 #   draft   — the files built and scanned; every test on the two macOS
 #             versions the merge queue leaves out; the README's lines on all
-#             six machines, from the run's own files over the public release;
+#             seven machines, from the run's own files over the public release;
 #             the proof; then the draft: that there is one says all of it was
 #             green. The end of the log shows its id, its list and the
 #             list's fingerprint; nothing is made public;
 #   publish — the draft he was shown, by its id and that fingerprint, made
-#             public, then the README's lines on four machines as they are.
+#             public, then the README's lines on five machines as they are.
 # Every job runs only when every job it needs succeeded (no status function
 # anywhere).
 name: release
@@ -94,7 +94,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+        # windows-11-arm is the desktop Windows, which runs the x64 programs.
         # Two machines more, macOS 26 and 27, which the merge queue leaves out
         # (ci.yml): every test runs on them here, before the lines.
         include:
@@ -203,7 +204,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:

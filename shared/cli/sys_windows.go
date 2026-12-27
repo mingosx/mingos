@@ -4,7 +4,15 @@ package cli
 
 import (
 	"errors"
+	"os"
 	"syscall"
+)
+
+// README's lines for this system: what installs or updates mingos, and what
+// uninstalls it, whatever state the installed one is in.
+const (
+	InstallLine   = "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex"
+	UninstallLine = "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex"
 )
 
 func catchBrokenPipeSignal() {}
@@ -14,4 +22,11 @@ const errorNoData = syscall.Errno(232)
 
 func isBrokenPipe(err error) bool {
 	return errors.Is(err, syscall.ERROR_BROKEN_PIPE) || errors.Is(err, errorNoData)
+}
+
+// isTerminal says whether f is a terminal, as the system answers it: nothing
+// else has a console mode.
+func isTerminal(f *os.File) bool {
+	var mode uint32
+	return syscall.GetConsoleMode(syscall.Handle(f.Fd()), &mode) == nil
 }

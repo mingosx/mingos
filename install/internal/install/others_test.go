@@ -106,6 +106,9 @@ func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.
 		for p := c.Places.Root.Path; p != dir; p = filepath.Dir(p) {
 			start[p] = before[p]
 		}
+		if p := filepath.Join(dir, startUpFile); runtime.GOOS != "windows" { // the directory is not empty: its line stays
+			start[p] = before[p]
+		}
 		sameTree(t, start, tree(t, dir))
 	})
 }

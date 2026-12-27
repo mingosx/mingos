@@ -1,17 +1,18 @@
 # shellcheck shell=bash
 # The release workflow's smoke test on one hosted machine (release.yml):
 # README's install line for this machine's system, run as written in a fresh
-# home; the installed root answers --version with the commit; then README's
-# uninstall line, and nothing of mingos is left there.
+# home; the installed root answers --version with the commit, by its full path
+# and by its name in a new window; then README's uninstall line, and nothing of
+# mingos is left there, nor in a start-up file or the user's Path.
 #
 #   bash .github/smoke.sh page <dir>
 #                        the draft stage: the public release first, by the
 #                        line as it is (0.2.0 is uninstalled again: it kept
 #                        its files elsewhere, and what comes after does not
-#                        know them); then, over it, the lines and this
-#                        checkout's scripts, their two addresses replaced by
-#                        a local server's; it serves the scripts and the
-#                        release in <dir>, the run's own files
+#                        know them); then, over it, the lines with their
+#                        address replaced by a local server's, which serves
+#                        the release in <dir>, the run's own files, its
+#                        scripts among them
 #   bash .github/smoke.sh latest
 #                        the publish stage: the lines as they are
 #
@@ -33,22 +34,23 @@ else
 	install=install.sh uninstall=uninstall.sh root=$home/.local/bin/mingos
 fi
 
-# local_page serves the scripts and the release in directory $1 on this
-# machine, and sets served, the address the lines get in place of main.
+# local_page serves the release in directory $1 on this machine, its scripts
+# with that address in place of latest, and sets served, the address the lines
+# get in place of main.
 local_page() {
 	local www=$RUNNER_TEMP/smoke-www page=http://127.0.0.1:8711 py=python3 name
 	if [ "$RUNNER_OS" = Windows ]; then
 		py=python
 	fi
-	mkdir -p "$www/main"
+	mkdir -p "$www"
 	cp -R "$1" "$www/release"
 	for name in install.sh uninstall.sh install.ps1 uninstall.ps1; do
-		sed -e "s|$main|$page/main/|g" -e "s|$latest|$page/release/|g" "$name" >"$www/main/$name"
+		sed "s|$latest|$page/release/|g" "$1/$name" >"$www/release/$name"
 	done
 	"$py" -m http.server 8711 --bind 127.0.0.1 --directory "$www" >"$RUNNER_TEMP/smoke-server.log" 2>&1 &
 	trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 	curl -fsS --retry 50 --retry-delay 1 --retry-connrefused -o /dev/null "$page/release/SHA256SUMS"
-	served=$page/main/
+	served=$page/release/
 }
 
 # run runs README's line for script $1, as a person on this system pastes it.
@@ -59,8 +61,18 @@ run() {
 	echo "$line"
 	case "$RUNNER_OS" in
 	Windows) USERPROFILE=$(cygpath -w "$home") LOCALAPPDATA=$(cygpath -w "$home") powershell.exe -NoProfile -NonInteractive -Command "$line" ;;
-	macOS) HOME=$home zsh -f -c "$line" ;;
-	*) HOME=$home bash --noprofile --norc -c "$line" ;;
+	macOS) HOME=$home SHELL=/bin/zsh zsh -f -c "$line" ;;
+	*) HOME=$home SHELL=/bin/bash bash --noprofile --norc -c "$line" ;;
+	esac
+}
+
+# window runs mingos --version by name as a new window of this system would,
+# with nothing of this one's environment but the home.
+window() {
+	case "$RUNNER_OS" in
+	Windows) powershell.exe -NoProfile -NonInteractive -Command '$env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User"); mingos --version' ;;
+	macOS) env -i HOME="$home" TERM=dumb /bin/zsh -lic 'mingos --version' ;;
+	*) env -i HOME="$home" TERM=dumb PATH=/usr/bin:/bin /bin/bash -ic 'mingos --version' ;;
 	esac
 }
 
@@ -75,6 +87,10 @@ page)
 	# To be deleted once a later version is the public one.
 	if [[ $public == *'"version":"0.2.0"'* ]]; then
 		run "$uninstall"
+		if [ -e "$root" ]; then
+			echo "::error::the public release's uninstall line did nothing (its script did not come?); run this again"
+			exit 1
+		fi
 	fi
 	local_page "$2"
 	;;
@@ -92,6 +108,11 @@ if [[ $version != *"\"commit\":\"$COMMIT\""* ]]; then
 	echo "::error::the installed root is not of $COMMIT"
 	exit 1
 fi
+named=$(window) || true
+if [[ $named != *"\"commit\":\"$COMMIT\""* ]]; then
+	echo "::error::a new window does not find mingos by name: $named"
+	exit 1
+fi
 # What looks for leftovers below looks in the right home only if this is there.
 if [ ! -f "$home/.mingos/bin/install.json" ]; then
 	echo "::error::the install line put no .mingos/bin/install.json into $home"
@@ -101,6 +122,15 @@ run "$uninstall"
 left=$(cd "$home" && find . -name '*mingos*')
 if [ -n "$left" ]; then
 	echo "::error::the uninstall line left $left"
+	exit 1
+fi
+if [ "$RUNNER_OS" = Windows ]; then
+	left=$(powershell.exe -NoProfile -NonInteractive -Command '[Environment]::GetEnvironmentVariable("Path", "User")' | grep -i mingos || true)
+else
+	left=$(grep -rn mingos "$home" || true)
+fi
+if [ -n "$left" ]; then
+	echo "::error::the uninstall line left on the PATH: $left"
 	exit 1
 fi
 echo "README's lines passed"

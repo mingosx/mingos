@@ -1,13 +1,14 @@
 // Package cli is the shell every mingos program runs in: what the program
-// says about itself, its exit codes and error codes, the one JSON object it
-// writes, its options by name, and a top level that turns a crash into an
-// error like any other.
+// says about itself, its exit codes and error codes, the one result it writes
+// (a JSON object, or words when a person reads it at a terminal), its options
+// by name, and a top level that turns a crash into an error like any other.
 //
 // The words, the error codes, the help and the parsing of a command line are
 // each program's own.
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,15 @@ type Identity struct {
 	Version  string `json:"version"`
 	Commit   string `json:"commit"`   // the commit it was built from; "" when the build recorded none
 	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
+}
+
+// Human is the identity in words: the version, and enough of the commit to
+// tell the build by.
+func (id Identity) Human() string {
+	if id.Commit == "" {
+		return id.Program + " " + id.Version
+	}
+	return id.Program + " " + id.Version + " (" + id.Commit[:min(7, len(id.Commit))] + ")"
 }
 
 // NewIdentity is the identity of program, built as build says: go build
@@ -112,16 +122,27 @@ func (c Code) Fail(details any, format string, args ...any) *Error {
 	return &Error{Type: "error", Code: c.Code, Message: fmt.Sprintf(format, args...), Hint: c.Hint, Details: details}
 }
 
-// Output is where a program writes the one JSON object of a call, and the
-// identity the object carries.
+// ByHand is what the description of every command says of its output.
+const ByHand = "People run this by hand too: when stdout is a terminal, the same result is words, how it ended last, and an error is on stderr. Anywhere else, one JSON object on stdout, stderr silent"
+
+// Output is where a program writes the one result of a call, and the
+// identity it carries.
 type Output struct {
 	Identity Identity
 	Stdout   io.Writer
-	Stderr   io.Writer // only for what stdout did not take
+	Stderr   io.Writer // for what stdout did not take, and for a person's errors
+	Terminal bool      // stdout is a terminal: a person reads it
+	Word     string    // the word being carried out, once it is known
 }
 
 // Done writes result, which carries the identity, and returns the exit code.
-func (o Output) Done(result any) int { return o.write(ExitOK, result) }
+// Human is the same result in words, without a newline at the end.
+func (o Output) Done(result interface{ Human() string }) int {
+	if o.Terminal {
+		return o.write(ExitOK, []byte(result.Human()))
+	}
+	return o.writeJSON(ExitOK, result)
+}
 
 // Fail writes err, an *Error, with the identity, and returns exit.
 func (o Output) Fail(exit int, err error) int {
@@ -129,22 +150,33 @@ func (o Output) Fail(exit int, err error) int {
 	if !errors.As(err, &e) {
 		panic(fmt.Sprintf("an error without a code: %v", err))
 	}
-	return o.write(exit, struct {
+	if o.Terminal {
+		fmt.Fprintf(o.Stderr, "fatal: %s\nhint: %s\n    %s  %s\n✗ the %s did not finish\n",
+			e.Message, e.Hint, o.Identity.Human(), e.Code, cmp.Or(o.Word, "command"))
+		return exit
+	}
+	return o.writeJSON(exit, struct {
 		*Error
 		Identity
 	}{e, o.Identity})
 }
 
-// write writes v on one line and returns exit. A reader gone away changes
-// nothing: the call ended as it did. Any other failed write is a failure —
-// what happened never reached the caller — told on stderr, the one channel
-// left. This is not encoding/json/v2, which refuses text that is not UTF-8:
-// an error repeats what the caller typed, whatever it is.
-func (o Output) write(exit int, v any) int {
+// writeJSON writes v on one line and returns exit. This is not encoding/json/v2,
+// which refuses text that is not UTF-8: an error repeats what the caller
+// typed, whatever it is.
+func (o Output) writeJSON(exit int, v any) int {
 	data, err := json.Marshal(v)
 	if err != nil {
 		panic(fmt.Sprintf("cli: unencodable output %T: %v", v, err))
 	}
+	return o.write(exit, data)
+}
+
+// write writes data and a newline to stdout and returns exit. A reader gone
+// away changes nothing: the call ended as it did. Any other failed write is a
+// failure — what happened never reached the caller — told on stderr, the one
+// channel left.
+func (o Output) write(exit int, data []byte) int {
 	if _, err := o.Stdout.Write(append(data, '\n')); err != nil && !isBrokenPipe(err) {
 		fmt.Fprintf(o.Stderr, "%s: writing the result to stdout failed: %v\n", o.Identity.Program, err)
 		return ExitFailed
@@ -159,7 +191,7 @@ func (o Output) write(exit int, v any) int {
 func Main(program string, run func(Output) int) {
 	catchBrokenPipeSignal()
 	build, _ := debug.ReadBuildInfo()
-	o := Output{NewIdentity(program, build), os.Stdout, os.Stderr}
+	o := Output{Identity: NewIdentity(program, build), Stdout: os.Stdout, Stderr: os.Stderr, Terminal: isTerminal(os.Stdout)}
 	os.Exit(guarded(o, func() int { return run(o) }))
 }
 
@@ -170,6 +202,16 @@ func guarded(o Output, run func() int) (exit int) {
 		}
 	}()
 	return run()
+}
+
+// HumanHelp is a program's help at a terminal: what it is, its words as pairs
+// of a name and what it does, and the line that installs or updates mingos.
+func HumanHelp(about, usage string, words [][2]string) string {
+	s := about + "\n\nusage: " + usage + "\n\n"
+	for _, w := range words {
+		s += fmt.Sprintf("  %-10s %s\n", w[0], w[1])
+	}
+	return s + "\ninstall or update: " + InstallLine
 }
 
 // Option is one option of a program's command line.
