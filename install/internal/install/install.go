@@ -40,6 +40,7 @@ import (
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // Config is what the entry read and the command decided, handed down.
@@ -175,7 +176,7 @@ func stranger(p layout.Program) (kind string, err error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", nil
 	case err != nil:
-		return "", program.IOFailed("looking at", p.Path, err)
+		return "", cli.IOFailed("looking at", p.Path, err)
 	case info.Mode()&fs.ModeSymlink != 0:
 		return "symlink", nil
 	case info.IsDir():
@@ -185,7 +186,7 @@ func stranger(p layout.Program) (kind string, err error) {
 	}
 	data, err := os.ReadFile(p.Path)
 	if err != nil {
-		return "", program.IOFailed("reading", p.Path, err)
+		return "", cli.IOFailed("reading", p.Path, err)
 	}
 	if build, err := buildinfo.Read(bytes.NewReader(data)); err != nil || build.Path != p.Package {
 		return "file", nil

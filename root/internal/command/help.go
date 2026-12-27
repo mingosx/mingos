@@ -7,27 +7,15 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// HelpDoc is the root's only self-description, what the components directory
-// holds right now included. It reads the manifests through the same registry
+// helpOut is the root's self-description, what the components directory holds
+// right now included. It reads the manifests through the same registry
 // forwarding uses and starts no component.
-type HelpDoc struct {
-	cli.Identity
-	Usage         string      `json:"usage"`
-	Description   string      `json:"description"`
-	Options       cli.Options `json:"options"`
-	ExitCodes     []cli.Exit  `json:"exit_codes"`
-	ErrorCodes    []cli.Code  `json:"error_codes"`
-	ComponentsDir dirDoc      `json:"components_dir"`
-	*registry.Registry
-}
-
-// Human is the help at a terminal, a bare mingos too.
-func (h HelpDoc) Human() string {
-	var words [][2]string
-	for _, w := range h.Words {
-		words = append(words, [2]string{w.Name, w.Description})
-	}
-	return cli.HumanHelp(contract.Name+" is a working environment for AI coding tools.", h.Usage, words)
+type helpOut struct {
+	cli.Help
+	Words         []registry.Word     `json:"words"` // Help's, each with the component that claims it
+	Broken        []registry.Broken   `json:"broken"`
+	Conflicts     []registry.Conflict `json:"conflicts"`
+	ComponentsDir dirDoc              `json:"components_dir"`
 }
 
 // dirDoc is the components directory; Error is set when it could not be
@@ -45,20 +33,24 @@ func dirOut(path string, err error) dirDoc {
 	return doc
 }
 
-func help(id cli.Identity, base basedir.Env) HelpDoc {
-	h := HelpDoc{
-		Identity:    id,
-		Usage:       contract.Name + " [--help | --version] | " + contract.Name + " [--] <word> [arguments...]",
-		Description: "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; it keeps no state and reaches no network. " + cli.ByHand,
-		Options:     Options,
-		ExitCodes:   cli.Exits,
-		ErrorCodes:  append(Codes, cli.Internal),
-		Registry:    registry.Empty(),
-	}
+func help(o cli.Output, base basedir.Env) helpOut {
+	reg := registry.Empty()
 	dir, err := contract.ComponentsDir(base)
 	if err == nil {
-		h.Registry, err = registry.Load(dir)
+		reg, err = registry.Load(dir)
 	}
-	h.ComponentsDir = dirOut(dir, err)
-	return h
+	var words []cli.Word
+	for _, w := range reg.Words {
+		words = append(words, cli.Word{Name: w.Name, Description: w.Description})
+	}
+	return helpOut{
+		Help: o.Help(cli.Help{
+			About:       "mingos is a working environment for AI coding tools.",
+			Usage:       "mingos [--help | --version] | mingos <word> [arguments...]",
+			Description: "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; --help and --version before a word are the word's; it keeps no state and reaches no network",
+			Words:       words,
+			ErrorCodes:  Codes,
+		}),
+		Words: reg.Words, Broken: reg.Broken, Conflicts: reg.Conflicts, ComponentsDir: dirOut(dir, err),
+	}
 }

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // steps are what an install writes, in order: what a stopped run left is
@@ -65,7 +65,7 @@ func tryRemove(path string) error {
 func making(dir string) func() error {
 	return func() error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return program.IOFailed("making the directory", dir, err)
+			return cli.IOFailed("making the directory", dir, err)
 		}
 		return nil
 	}
@@ -78,7 +78,7 @@ func writing(f file) func() error {
 	return func() error {
 		tmp := layout.TempName(f.path)
 		if err := writeNew(tmp, f.data, f.mode); err != nil {
-			return program.IOFailed("writing", tmp, err)
+			return cli.IOFailed("writing", tmp, err)
 		}
 		return nil
 	}
@@ -100,7 +100,7 @@ func writeNew(path string, data []byte, mode fs.FileMode) error {
 func renaming(target string) func() error {
 	return func() error {
 		if err := os.Rename(layout.TempName(target), target); err != nil {
-			return program.IOFailed("renaming into place", target, err)
+			return cli.IOFailed("renaming into place", target, err)
 		}
 		return nil
 	}

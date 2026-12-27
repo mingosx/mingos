@@ -1,19 +1,13 @@
-// Package program is the installer's error codes.
+// Package program is the installer's own error codes, beside those package cli
+// has for every program.
 package program
 
-import (
-	"github.com/mingosx/mingos/shared/basedir"
-	"github.com/mingosx/mingos/shared/cli"
-)
+import "github.com/mingosx/mingos/shared/cli"
 
-// Codes are the installer's error codes, beside cli.Internal.
+// Codes are all of them.
 var Codes cli.Codes
 
 var (
-	CodeUsage = Codes.Add("usage", "the command line is wrong (exit 2)",
-		"--help lists the words and their options")
-	CodeBaseDirUnknown = Codes.Add("base_dir_unknown", "a base directory cannot be found: "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" or "+basedir.VarLocalAppData+") is unset or not an absolute path; nothing was written",
-		"set "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" and "+basedir.VarLocalAppData+") to an absolute path, then run the same command")
 	CodeWithSudo = Codes.Add("with_sudo", "started through sudo with the user's own home (details: home): what it writes there would be root's, and no install or uninstall without sudo could change it again; nothing was written",
 		"leave out sudo: run the same command")
 	CodeReleaseUnusable = Codes.Add("release_unusable", "the directory --from names (details: source) holds no whole release for this system; nothing was written",
@@ -28,11 +22,4 @@ var (
 		"run "+cli.UninstallLine)
 	CodeNotRemoved = Codes.Add("not_removed", "an uninstall could not remove the files details.files names, each with its path and what the system said (error); it removed all the rest of mingos. On Windows, .mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are older mingos programs, which an update moved aside: one that stays is mostly a mingos still open",
 		"if one of them is in use, first close the program that uses it; else fix what its error says; then run "+cli.UninstallLine)
-	CodeIOFailed = Codes.Add("io_failed", "reading or writing the file system failed (details: path, error); an install or uninstall that fails half way stops there and takes nothing back: the next run finishes it",
-		"fix what the system said about that path, then run the same command")
 )
-
-// IOFailed is the error for a file system operation op on path.
-func IOFailed(op, path string, err error) *cli.Error {
-	return CodeIOFailed.Fail(map[string]string{"op": op, "path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
-}

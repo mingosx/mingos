@@ -24,7 +24,7 @@ type Input struct {
 	Base     basedir.Env // the variables the base directories are built on
 	Cwd      string      // the working directory; "" when it could not be read
 	PathList string      // PATH
-	Child    []string    // the environment, the root's two variables taken out, for the trial run of a release's root
+	Child    []string    // the environment, for the trial run of a release's root
 	Self     string      // this program's absolute path; "" when it could not be read
 	Shell    string      // SHELL
 	ZDotDir  string      // ZDOTDIR
@@ -35,23 +35,27 @@ type Input struct {
 
 // Run carries out one call and returns its exit code.
 func Run(o cli.Output, in Input) int {
-	req, err := Parse(in.Args)
-	o.Word = req.Word
+	line, err := cli.Parse(o.Identity.Program, words, in.Args)
+	o.Word = line.Word
 	switch {
 	case err != nil:
 		return o.Fail(cli.ExitUsage, err)
-	case req.Help:
-		return o.Done(help(o.Identity, in.Base))
-	case req.Version:
+	case line.Help:
+		return o.Done(help(o, in.Base))
+	case line.Version:
 		return o.Done(o.Identity)
-	case req.Word == installcontract.Uninstall.Name:
+	case line.Word == installcontract.Uninstall.Name:
 		r, err := runUninstall(in)
 		if err != nil {
 			return o.Fail(cli.ExitFailed, err)
 		}
 		return o.Done(uninstallOut{o.Identity, r})
+	case line.Values[optFrom] == "":
+		e := cli.CodeUsage.Fail(nil, "%s needs a release directory: %s DIR", line.Word, optFrom)
+		e.Hint = "run " + cli.InstallLine // it downloads a release and names it
+		return o.Fail(cli.ExitUsage, e)
 	}
-	r, err := runInstall(in, req.From)
+	r, err := runInstall(in, line.Values[optFrom])
 	if err != nil {
 		return o.Fail(cli.ExitFailed, err)
 	}
@@ -64,7 +68,7 @@ type installOut struct {
 }
 
 // Human ends with what is installed now. Its version is known when it is of
-// this installer's own release, as with README's line.
+// this installer's own release, as with the install line.
 func (r installOut) Human() string {
 	id := cli.Identity{Program: contract.Name, Version: r.Version, Commit: r.InstalledCommit}
 	if r.InstalledCommit != r.Commit {
@@ -116,7 +120,7 @@ func runUninstall(in Input) (install.UninstallResult, error) {
 func config(in Input) (install.Config, error) {
 	places, err := layout.Resolve(in.Base)
 	if err != nil {
-		return install.Config{}, program.CodeBaseDirUnknown.Fail(map[string]string{"error": err.Error()}, "no base directory: %v", err)
+		return install.Config{}, cli.CodeBaseDirUnknown.Fail(map[string]string{"error": err.Error()}, "no base directory: %v", err)
 	}
 	if home := in.Base.Home; in.Euid == 0 && in.SudoUser != "" && install.OwnedByOther(home) {
 		return install.Config{}, program.CodeWithSudo.Fail(map[string]string{"home": home}, "sudo runs this as root, in the home of another user: %s", home)

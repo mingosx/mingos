@@ -8,8 +8,9 @@ import (
 	"syscall"
 )
 
-// README's lines for this system: what installs or updates mingos, and what
-// uninstalls it, whatever state the installed one is in.
+// The lines of the latest release's own scripts for this system: what installs
+// or updates mingos, and what uninstalls it, whatever state the installed one is
+// in.
 const (
 	InstallLine   = "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex"
 	UninstallLine = "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex"

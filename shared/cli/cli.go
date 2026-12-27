@@ -1,10 +1,11 @@
 // Package cli is the shell every mingos program runs in: what the program
-// says about itself, its exit codes and error codes, the one result it writes
-// (a JSON object, or words when a person reads it at a terminal), its options
-// by name, and a top level that turns a crash into an error like any other.
+// says about itself, --help included, the parsing of its command line, its exit
+// codes and error codes, the one result it writes (a JSON object, or words when
+// a person reads it at a terminal), and a top level that turns a crash into an
+// error like any other.
 //
-// The words, the error codes, the help and the parsing of a command line are
-// each program's own.
+// A program gives its words with their options and descriptions, and its own
+// error codes.
 package cli
 
 import (
@@ -15,8 +16,8 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
-	"strconv"
-	"strings"
+
+	"github.com/mingosx/mingos/shared/basedir"
 )
 
 // Version is the version every mingos program carries.
@@ -75,8 +76,8 @@ type Exit struct {
 	Meaning string `json:"meaning"`
 }
 
-// Exits are the exit codes, as every self-description lists them.
-var Exits = []Exit{
+// exits are the exit codes, as every self-description lists them.
+var exits = []Exit{
 	{ExitOK, "done, or it already was; help or version printed"},
 	{ExitUsage, "the command line is wrong"},
 	{ExitFailed, "not done (the error object's code says why), or the result could not be written to stdout (stderr says why)"},
@@ -100,9 +101,23 @@ func (cs *Codes) Add(code, meaning, hint string) Code {
 	return c
 }
 
-// Internal is the code of a crash, every program's.
-var Internal = Code{"internal", "a bug in the program (exit 4)",
-	"report it at https://github.com/mingosx/mingos/issues with the message"}
+// The codes more than one program reports: usage and internal every one, the
+// others a program that lists them.
+var (
+	CodeUsage = Code{"usage", "the command line is wrong (exit 2)",
+		"--help lists the words and their options"}
+	CodeInternal = Code{"internal", "a bug in the program (exit 4)",
+		"report it at https://github.com/mingosx/mingos/issues with the message"}
+	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " or " + basedir.VarLocalAppData + ") is unset or not an absolute path; nothing was written",
+		"set " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " and " + basedir.VarLocalAppData + ") to an absolute path, then run the same command"}
+	CodeIOFailed = Code{"io_failed", "reading or writing the file system failed (details: path, error); what was done before it stays, and the next run finishes it",
+		"fix what the system said about that path, then run the same command"}
+)
+
+// IOFailed is the error for a file system operation op on path.
+func IOFailed(op, path string, err error) *Error {
+	return CodeIOFailed.Fail(map[string]string{"op": op, "path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
+}
 
 // Error is the error object: a code, one line of explanation, the next step,
 // and in Details what a program can use of the case, nil when there is none.
@@ -120,9 +135,6 @@ func (e *Error) Error() string { return e.Code + ": " + e.Message }
 func (c Code) Fail(details any, format string, args ...any) *Error {
 	return &Error{Type: "error", Code: c.Code, Message: fmt.Sprintf(format, args...), Hint: c.Hint, Details: details}
 }
-
-// ByHand is what the description of every command says of its output.
-const ByHand = "People run this by hand too: when stdout is a terminal, the same result is words, how it ended last, and an error is on stderr. Anywhere else, one JSON object on stdout, stderr silent"
 
 // Output is where a program writes the one result of a call, and the
 // identity it carries.
@@ -148,7 +160,7 @@ func (o Output) Done(result interface{ Human() string }) int {
 func (o Output) Fail(exit int, err error) int {
 	e, is := errors.AsType[*Error](err)
 	if !is {
-		exit, e = ExitInternal, Internal.Fail(nil, "%v", err)
+		exit, e = ExitInternal, CodeInternal.Fail(nil, "%v", err)
 	}
 	if o.Terminal {
 		fmt.Fprintf(o.Stderr, "fatal: %s\nhint: %s\n    %s  %s\n✗ the %s did not finish\n",
@@ -198,69 +210,8 @@ func Main(program string, run func(Output) int) {
 func guarded(o Output, run func() int) (exit int) {
 	defer func() {
 		if v := recover(); v != nil {
-			exit = o.Fail(ExitInternal, Internal.Fail(nil, "%s crashed: %v", o.Identity.Program, v))
+			exit = o.Fail(ExitInternal, CodeInternal.Fail(nil, "%s crashed: %v", o.Identity.Program, v))
 		}
 	}()
 	return run()
-}
-
-// HumanHelp is a program's help at a terminal: what it is, its words as pairs
-// of a name and what it does, and the line that installs or updates mingos.
-func HumanHelp(about, usage string, words [][2]string) string {
-	s := about + "\n\nusage: " + usage + "\n\n"
-	for _, w := range words {
-		s += fmt.Sprintf("  %-10s %s\n", w[0], w[1])
-	}
-	return s + "\ninstall or update: " + InstallLine
-}
-
-// Option is one option of a program's command line.
-type Option struct {
-	Name        string   `json:"name"`
-	Short       string   `json:"short,omitempty"`
-	Value       string   `json:"value,omitempty"` // the value's name; "" for a switch, which takes no value
-	Words       []string `json:"words,omitempty"` // the words it follows; none: it belongs to no word
-	Description string   `json:"description"`
-}
-
-// The options every program has.
-const (
-	OptHelp    = "--help" // and -h
-	OptVersion = "--version"
-	OptEnd     = "--" // what follows is no option
-)
-
-// Options are the options of a program.
-type Options []Option
-
-// Find is the option spelled name, nil when there is none. OptEnd is not
-// found: it stands alone, and in --=x it is no option's name.
-func (opts Options) Find(name string) *Option {
-	for i := range opts {
-		if o := &opts[i]; name != OptEnd && (o.Name == name || o.Short != "" && o.Short == name) {
-			return o
-		}
-	}
-	return nil
-}
-
-// Names lists every spelling of every option.
-func (opts Options) Names() []string {
-	var names []string
-	for _, o := range opts {
-		if o.Short != "" {
-			names = append(names, o.Short)
-		}
-		names = append(names, o.Name)
-	}
-	return names
-}
-
-// LooksLikeOption: starts with "-", but not a lone "-" and not a number.
-func LooksLikeOption(a string) bool {
-	if !strings.HasPrefix(a, "-") || a == "-" {
-		return false
-	}
-	_, err := strconv.ParseFloat(a, 64)
-	return err != nil
 }

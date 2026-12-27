@@ -10,8 +10,9 @@ import (
 	"unsafe"
 )
 
-// README's lines for this system: what installs or updates mingos, and what
-// uninstalls it, whatever state the installed one is in.
+// The lines of the latest release's own scripts for this system: what installs
+// or updates mingos, and what uninstalls it, whatever state the installed one is
+// in.
 const (
 	InstallLine   = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh"
 	UninstallLine = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh"

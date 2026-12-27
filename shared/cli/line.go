@@ -1,0 +1,99 @@
+package cli
+
+import (
+	"flag"
+	"io"
+	"slices"
+	"strings"
+)
+
+// Word is one word of a program, with the options it takes.
+type Word struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Options     []Option `json:"options,omitempty"`
+}
+
+// Option is one option.
+type Option struct {
+	Name        string `json:"name"`            // as it is typed: --from
+	Value       string `json:"value,omitempty"` // what its value is called; a word's option always takes one
+	Description string `json:"description"`
+}
+
+// options are those of every program, before or after the word.
+var options = []Option{
+	{Name: "--help", Description: "print this description and exit 0; -h is the same"},
+	{Name: "--version", Description: "print the identity (program, version, commit, modified) and exit 0"},
+}
+
+// Line is a command line read.
+type Line struct {
+	Word          string
+	Help, Version bool
+	Values        map[string]string // of the word's options, by name, those given
+	Rest          []string          // from the first argument on that is no option
+}
+
+// Parse reads args, what follows the program's name: one of words with its
+// options, --help and --version before or after it. What no word takes is an
+// error, never passed over; the word is in the Line then too, once it is known.
+func Parse(program string, words []Word, args []string) (Line, error) {
+	line, err := ReadOptions(args, nil)
+	switch {
+	case err != nil:
+		return line, WrongLine(program, "%v", err)
+	case len(line.Rest) == 0 && (line.Help || line.Version):
+		return line, nil
+	}
+	var names []string
+	for _, w := range words {
+		names = append(names, w.Name)
+	}
+	if len(line.Rest) == 0 {
+		return line, WrongLine(program, "no word given; the words are %s", strings.Join(names, ", "))
+	}
+	word := line.Rest[0]
+	i := slices.Index(names, word)
+	if i < 0 {
+		return line, WrongLine(program, "unknown word %q; the words are %s", word, strings.Join(names, ", "))
+	}
+	after, err := ReadOptions(line.Rest[1:], words[i].Options)
+	after.Word, after.Help, after.Version = word, after.Help || line.Help, after.Version || line.Version
+	switch {
+	case err != nil:
+		return after, WrongLine("mingos "+word, "%s: %v", word, err)
+	case len(after.Rest) > 0:
+		return after, WrongLine("mingos "+word, "%s takes no argument: %q", word, after.Rest[0])
+	}
+	return after, nil
+}
+
+// ReadOptions reads the options args begin with, up to -- or the first
+// argument that is none: every program's own, and more, each with a value. The
+// root calls it by itself, since what follows a word is the component's to read.
+func ReadOptions(args []string, more []Option) (Line, error) {
+	line := Line{Values: map[string]string{}}
+	fs := flag.NewFlagSet("", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // it would write what is wrong to stderr itself
+	fs.BoolVar(&line.Help, "help", false, "")
+	fs.BoolVar(&line.Help, "h", false, "")
+	fs.BoolVar(&line.Version, "version", false, "")
+	for _, o := range more {
+		fs.Func(strings.TrimPrefix(o.Name, "--"), "", func(value string) error {
+			line.Values[o.Name] = value
+			return nil
+		})
+	}
+	err := fs.Parse(args)
+	line.Rest = fs.Args()
+	return line, err
+}
+
+// WrongLine is the error for a command line that the definition alone rejects;
+// command is the one whose --help tells what is right.
+func WrongLine(command, format string, args ...any) *Error {
+	e := CodeUsage.Fail(nil, format, args...)
+	e.Hint = command + " " + e.Hint
+	return e
+}

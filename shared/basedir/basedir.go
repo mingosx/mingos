@@ -3,8 +3,8 @@
 // runs by name, shared with every other tool (Programs). They are fixed below
 // the user's own directories: HOME on Unix (macOS and Linux), USERPROFILE and
 // LOCALAPPDATA on Windows, where HOME is not looked at (Git Bash sets one of
-// its own). It reads no environment itself: the entry of each program reads
-// the variables named below once and passes them in.
+// its own). It reads no environment by itself: the entry of each program has it
+// read once (Read) and passes the values in.
 //
 // Each program builds its own paths on these; the system path fragments and
 // the name of mingos's directory live here and nowhere else.
@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 )
 
-// Names of the environment variables the entry reads and passes in.
+// Names of the environment variables read.
 const (
 	VarHome         = "HOME"
 	VarLocalAppData = "LOCALAPPDATA"
@@ -29,6 +29,11 @@ type Env struct {
 	Home         string
 	LocalAppData string
 	UserProfile  string
+}
+
+// Read is the Env that getenv, the entry's os.Getenv, gives.
+func Read(getenv func(string) string) Env {
+	return Env{Home: getenv(VarHome), LocalAppData: getenv(VarLocalAppData), UserProfile: getenv(VarUserProfile)}
 }
 
 // Errors Mingos and Programs report, matched with errors.Is.

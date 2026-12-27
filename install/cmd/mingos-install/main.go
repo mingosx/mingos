@@ -10,23 +10,17 @@ import (
 
 	installcontract "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/command"
-	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
 func main() {
 	cli.Main(installcontract.Name, func(o cli.Output) int {
-		_, env := contract.Take(os.Environ())
 		cwd, _ := os.Getwd()       // "": a relative --from is then looked for as it is
 		self, _ := os.Executable() // "": then this is taken for no installed program
 		return command.Run(o, command.Input{
-			Args: os.Args[1:],
-			Base: basedir.Env{
-				Home:         os.Getenv(basedir.VarHome),
-				LocalAppData: os.Getenv(basedir.VarLocalAppData),
-				UserProfile:  os.Getenv(basedir.VarUserProfile),
-			},
+			Args:     os.Args[1:],
+			Base:     basedir.Read(os.Getenv),
 			Cwd:      cwd,
 			PathList: os.Getenv("PATH"),
 			Shell:    os.Getenv("SHELL"),
@@ -34,7 +28,7 @@ func main() {
 			PathKey:  "Environment",
 			Euid:     os.Geteuid(),
 			SudoUser: os.Getenv("SUDO_USER"),
-			Child:    env,
+			Child:    os.Environ(),
 			Self:     self,
 		})
 	})

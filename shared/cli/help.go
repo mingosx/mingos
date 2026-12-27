@@ -1,0 +1,37 @@
+package cli
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Help is what every program's --help says, after any word of it too. A
+// program with more to say embeds it.
+type Help struct {
+	Identity
+	About       string   `json:"-"` // what it is in one line, for a person
+	Usage       string   `json:"usage"`
+	Description string   `json:"description"`
+	Words       []Word   `json:"words"`
+	Options     []Option `json:"options"`
+	ExitCodes   []Exit   `json:"exit_codes"`
+	ErrorCodes  []Code   `json:"error_codes"`
+	InstallLine string   `json:"install_or_update"`
+}
+
+// Help is h with what is the same for every program.
+func (o Output) Help(h Help) Help {
+	h.Identity, h.Options, h.ExitCodes, h.InstallLine = o.Identity, options, exits, InstallLine
+	h.Description += ". People run it by hand too: when stdout is a terminal, the same result is words, how it ended last, and an error is on stderr. Anywhere else, one JSON object on stdout, stderr silent"
+	h.ErrorCodes = slices.Concat(h.ErrorCodes, []Code{CodeUsage, CodeInternal})
+	return h
+}
+
+// Human is the help at a terminal.
+func (h Help) Human() string {
+	s := h.About + "\n\nusage: " + h.Usage + "\n\n"
+	for _, w := range h.Words {
+		s += fmt.Sprintf("  %-10s %s\n", w.Name, w.Description)
+	}
+	return s + "\ninstall or update: " + h.InstallLine
+}

@@ -21,23 +21,33 @@ type Input struct {
 // forwarded word does not come back on macOS and Linux: the root has
 // become the component.
 func Run(o cli.Output, in Input) int {
-	req, err := Parse(in.Args)
+	line, err := cli.ReadOptions(in.Args, nil)
 	switch {
 	case len(in.Args) == 0 && o.Terminal: // a person who does not know the words yet; still no word was given
-		_ = o.Done(help(o.Identity, in.Base))
+		_ = o.Done(help(o, in.Base))
 		return cli.ExitUsage
 	case err != nil:
-		return o.Fail(cli.ExitUsage, err)
-	case req.Help:
-		return o.Done(help(o.Identity, in.Base))
-	case req.Version:
+		return o.Fail(cli.ExitUsage, cli.WrongLine(contract.Name, "%v", err))
+	case len(line.Rest) > 0:
+		return forward(o, in, line)
+	case line.Help:
+		return o.Done(help(o, in.Base))
+	case line.Version:
 		return o.Done(o.Identity)
 	}
-	return forward(o, in, req)
+	return o.Fail(cli.ExitUsage, cli.WrongLine(contract.Name, "no word given: %s <word> [arguments...]", contract.Name))
 }
 
-// forward finds the component that claims the word and starts it.
-func forward(o cli.Output, in Input, req Request) int {
+// forward finds the component that claims the word and starts it. --help and
+// --version before the word are the word's.
+func forward(o cli.Output, in Input, line cli.Line) int {
+	name, args := line.Rest[0], line.Rest[1:]
+	if line.Version {
+		args = append([]string{"--version"}, args...)
+	}
+	if line.Help {
+		args = append([]string{"--help"}, args...)
+	}
 	dir, err := contract.ComponentsDir(in.Base)
 	if err != nil {
 		return o.Fail(cli.ExitFailed, CodeComponentsDirUnreadable.Fail(map[string]any{"components_dir": dirOut(dir, err)},
@@ -48,9 +58,9 @@ func forward(o cli.Output, in Input, req Request) int {
 		return o.Fail(cli.ExitFailed, CodeComponentsDirUnreadable.Fail(map[string]any{"components_dir": dirOut(dir, err)},
 			"the components directory cannot be read: %v", err))
 	}
-	word, found := lookupWord(reg, req.Word)
+	word, found := lookupWord(reg, name)
 	if !found {
-		return notClaimed(o, reg, dir, req.Word)
+		return notClaimed(o, reg, dir, name)
 	}
 	env, err := componentEnv(in.Env)
 	if err != nil {
@@ -58,7 +68,7 @@ func forward(o cli.Output, in Input, req Request) int {
 			map[string]any{"word": word.Name, "component": word.Component, "program": word.Program, "limit": depthLimit},
 			"forwarding %q would be hop %d of at most %d: a component's program leads back to the root", word.Name, depthLimit, depthLimit-1))
 	}
-	code, err := start(word.Program, append([]string{word.Program, word.Name}, req.Args...), env)
+	code, err := start(word.Program, append([]string{word.Program, word.Name}, args...), env)
 	if err != nil {
 		return o.Fail(cli.ExitFailed, CodeComponentStartFailed.Fail(
 			map[string]any{"word": word.Name, "component": word.Component, "program": word.Program, "error": err.Error()},
