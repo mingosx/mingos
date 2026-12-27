@@ -36,31 +36,16 @@ type Input struct {
 
 // Run carries out one call and returns its exit code.
 func Run(o cli.Output, in Input) int {
-	line, err := cli.Parse(o.Identity.Program, words, in.Args)
-	o.Word = line.Word
-	switch {
-	case err != nil:
-		return o.Fail(cli.ExitUsage, err)
-	case line.Help:
-		return o.Done(help(o, in.Base))
-	case line.Version:
-		return o.Version()
-	case line.Word == installcontract.Uninstall.Name:
-		r, err := runUninstall(in)
-		if err != nil {
-			return o.Fail(cli.ExitFailed, err)
-		}
-		return o.Done(uninstallOut{o.Identity, r})
-	case line.Values[optFrom] == "":
-		e := cli.CodeUsage.Fail(nil, "%s needs a release directory: %s DIR", line.Word, optFrom)
-		e.Hint = "run " + cli.InstallLine // it downloads a release and names it
-		return o.Fail(cli.ExitUsage, e)
-	}
-	r, err := runInstall(in, line.Values[optFrom])
-	if err != nil {
-		return o.Fail(cli.ExitFailed, err)
-	}
-	return o.Done(installOut{o.Identity, r})
+	return o.Run(in.Args, help(in.Base), []cli.Action{
+		{Word: installcontract.Install, Do: func(line cli.Line) (cli.Result, error) {
+			r, err := runInstall(in, line.Values[installcontract.From])
+			return installOut{o.Identity, r}, err
+		}},
+		{Word: installcontract.Uninstall, Do: func(cli.Line) (cli.Result, error) {
+			r, err := runUninstall(in)
+			return uninstallOut{o.Identity, r}, err
+		}},
+	})
 }
 
 type installOut struct {
@@ -94,6 +79,11 @@ func (r uninstallOut) Human() string { return ending(r.Stays(), "mingos is unins
 func ending(said, end string) string { return strings.TrimPrefix(said+"\n✓ "+end, "\n") }
 
 func runInstall(in Input, from string) (install.Result, error) {
+	if from == "" {
+		e := cli.CodeUsage.Fail(nil, "install needs a release directory: %s DIR", installcontract.From)
+		e.Hint = "run " + cli.InstallLine // it downloads a release and names it
+		return install.Result{}, e
+	}
 	c, err := config(in)
 	if err != nil {
 		return install.Result{}, err
@@ -125,7 +115,7 @@ func runUninstall(in Input) (install.UninstallResult, error) {
 func config(in Input) (install.Config, error) {
 	places, err := layout.Resolve(in.Base)
 	if err != nil {
-		return install.Config{}, cli.CodeBaseDirUnknown.Fail(map[string]string{"error": err.Error()}, "no base directory: %v", err)
+		return install.Config{}, cli.BaseDirUnknown(err)
 	}
 	if home := places.Home; in.Euid == 0 && in.SudoUser != "" && install.OwnedByOther(home) {
 		return install.Config{}, codes.WithSudo.Fail(map[string]string{"home": home}, "sudo runs this as root, in the home of another user: %s", home)

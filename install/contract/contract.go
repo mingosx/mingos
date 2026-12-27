@@ -6,17 +6,22 @@
 // It is imported as installcontract, the root's as contract.
 package contract
 
-import "github.com/mingosx/mingos/root/contract"
+import "github.com/mingosx/mingos/shared/cli"
 
 // Name is the installer's program name: the "program" of every output and
 // the start of its file name in a release directory.
 const Name = "mingos-install"
 
-// The installer's words, as its manifest claims them and its command
-// describes them.
+// From is the option of Install that names the release directory.
+const From = "--from"
+
+// The installer's words.
 var (
-	Install = contract.Word{Name: "install",
-		Description: "install mingos from a release directory, or update it to that release"}
-	Uninstall = contract.Word{Name: "uninstall",
+	Install = cli.Word{Name: "install",
+		Description: "install mingos from a release directory, or update it to that release",
+		Options: []cli.Option{
+			{Name: From, Value: "DIR", Description: "the release directory to install from, needed; relative to the working directory"},
+		}}
+	Uninstall = cli.Word{Name: "uninstall",
 		Description: "remove mingos; the data its components keep for you stays"}
 )

@@ -12,6 +12,7 @@ import (
 	installcontract "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // TempName is the one temporary file the installer writes next to target
@@ -64,6 +65,15 @@ func (p Program) Files() []string {
 	return []string{p.Path, p.Manifest}
 }
 
+// claims are words as a manifest has them.
+func claims(words ...cli.Word) []contract.Word {
+	var claimed []contract.Word
+	for _, w := range words {
+		claimed = append(claimed, contract.Word{Name: w.Name, Description: w.Description})
+	}
+	return claimed
+}
+
 // Resolve builds the places on the directories of env.
 func Resolve(env basedir.Env) (Places, error) {
 	programs, err := basedir.Programs(env)
@@ -77,7 +87,7 @@ func Resolve(env basedir.Env) (Places, error) {
 	own := filepath.Dir(bin)
 	components := []Program{
 		{Name: installcontract.Name, Path: filepath.Join(bin, installcontract.Name+Exe),
-			Words:    []contract.Word{installcontract.Install, installcontract.Uninstall},
+			Words:    claims(installcontract.Install, installcontract.Uninstall),
 			Manifest: filepath.Join(bin, "install.json")},
 	}
 	command := Program{Name: contract.Name, Path: filepath.Join(programs, commandFile), Package: contract.Package}

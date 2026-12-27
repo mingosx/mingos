@@ -17,8 +17,6 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
-
-	"github.com/mingosx/mingos/shared/basedir"
 )
 
 // Version is the version every mingos program carries.
@@ -111,13 +109,19 @@ var (
 		"--help lists the words and their options; an argument that starts with - goes after --"}
 	CodeInternal = Code{"internal", "a bug in the program (exit 4)",
 		"report it at https://github.com/mingosx/mingos/issues with the whole answer"}
-	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " or " + basedir.VarLocalAppData + ") is unset or not an absolute path; nothing was written",
-		"set " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " and " + basedir.VarLocalAppData + ") to an absolute path, then run the same command"}
-	CodeIOFailed = Code{"io_failed", "reading or writing the file system failed (details: path, error)",
-		"fix what the system said about that path, then run the same command"}
+	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: the environment variable the message names is unset or not an absolute path; nothing was written",
+		"set the variable the message names to an absolute path, then run the same command"}
+	CodeIOFailed = Code{"io_failed", "reading or writing the file system failed, or what a file holds cannot be understood (details: path, error)",
+		"fix what the message says about that path, then run the same command"}
 )
 
-// IOFailed is the error for a file system operation op on path.
+// BaseDirUnknown is the error for what package basedir, or a path built on it,
+// failed with.
+func BaseDirUnknown(err error) *Error {
+	return CodeBaseDirUnknown.Fail(map[string]string{"error": err.Error()}, "no base directory: %v", err)
+}
+
+// IOFailed is the error for op, "reading" say, that failed on the file at path.
 func IOFailed(op, path string, err error) *Error {
 	return CodeIOFailed.Fail(map[string]string{"path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
 }
@@ -149,9 +153,12 @@ type Output struct {
 	Word     string    // the word being carried out, once it is known
 }
 
-// Done writes result, which carries the identity, and returns the exit code.
-// Human is the same result in words, without a newline at the end.
-func (o Output) Done(result interface{ Human() string }) int {
+// Result is what came of a call: its JSON, which carries the identity, and
+// Human, the same in words, without a newline at the end.
+type Result interface{ Human() string }
+
+// Done writes result and returns the exit code.
+func (o Output) Done(result Result) int {
 	if o.Terminal {
 		return o.write(ExitOK, []byte(result.Human()+"\n"))
 	}

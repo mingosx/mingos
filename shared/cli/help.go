@@ -16,6 +16,7 @@ type Help struct {
 	Usage       string   `json:"usage"` // made of the words; the root, which has none of its own, gives one
 	Description string   `json:"description"`
 	Words       []Word   `json:"words"`
+	Places      any      `json:"places,omitempty"` // where the program keeps files, in a shape of its own; nil when it tells of none
 	Options     []Option `json:"options"`
 	ExitCodes   []Exit   `json:"exit_codes"`
 	ErrorCodes  []Code   `json:"error_codes"`

@@ -20,12 +20,12 @@
 
 以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。
 
-1. `note/contract/contract.go`：程序名 `Name` 与每个词（`contract.Word`：名字、一句说明）。照 `install/contract`。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
-2. `note/internal/command/command.go`：`words` 表，每个词带它的选项，以及 `--help` 说的话。照 `install/internal/command`。词要收一个参数，就在它的定义里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。
-3. `note/internal/command/run.go`：`Run` 先用 `cli.Parse` 读命令行，再做每个词的事。结果是一个内嵌 `cli.Identity` 的结构：机读是它的 JSON，人读是它的 `Human()`。`Human()` 里，做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
+1. `note/contract/contract.go`：程序名 `Name` 与每个词（`cli.Word`：名字、一句说明、它的选项）。照 `install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
+2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。
+3. `note/internal/command/run.go`：`Run` 交给 `o.Run` 一张表，一个词一项，写它做什么；读命令行、帮助、版本、报错、退出码都在 `o.Run` 里。结果是一个内嵌 `cli.Identity` 的结构：机读是它的 JSON，人读是它的 `Human()`。`Human()` 里，做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
 4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。目录名就是程序名，发布里的文件名照它起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。
-6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。
+6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`（`claims(…)`，里面列第 1 步的词）、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。
 7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`（带 `//go:build ignore` 的不算），两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。
