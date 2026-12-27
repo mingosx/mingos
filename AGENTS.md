@@ -81,7 +81,7 @@
 ## 已知依赖与缺口
 
 - Go 在 Apple 芯片上给编出的程序做临时签名：同一份源码重编签名身份不变，源码一改（每次升级）身份就变（Go 1.27.4，2026-12-08 实测）。系统授权按路径认还是按签名认没验过；根不碰受系统保护的目录，轮到会碰的组件之前验。
-- Windows 上，根起子进程、原样带回退出码，由托管的 Windows 那台经已装的根跑过（`install/cmd/mingos-install/script_windows_test.go`）；自己忽略 Ctrl-C 让子进程处理那一段没在真 Windows 上跑过；根被杀时不带走子进程。Windows 托管机器是服务器版，不是客户的桌面版。
+- Windows 上，根起子进程、原样带回退出码，由托管的 Windows 那台经已装的根跑过（`install/cmd/mingos-install/script_windows_test.go`）；按 Ctrl-C 时根登记接收、不处理，等子进程自己收尾，改这一行时在托管 Windows 上当场验过（旧写法红、新写法绿），没有常驻测试；根被杀时不带走子进程。Windows 托管机器是服务器版，不是客户的桌面版。
 - 发布格式定义在 `install/internal/release`，由 `.github/build.sh` 写、安装程序读：`FORMAT`、`<程序>_<goos>_<goarch>` 的裸程序、`SHA256SUMS`。两个程序都要用 `-buildvcs=true` 从提交干净的检出编，安装程序只认这样编出的发布目录；它先读 `FORMAT`（最低读者版本，现为 1），比自己认得的新就拒（`release_too_new`），缺了或读不成一个数就算损坏。安装只有一个入口：`<发布目录>/mingos-install_<goos>_<goarch> install --from <发布目录>`，安装程序自己不联网、不记来源；用户跑的那一行由四份脚本把最新发布下到临时目录、起这个入口、再删掉临时目录。要在本机编一份：`bash .github/build.sh <检出之外还不在的目录>`。
 - 来源证明挡不住有这个仓库写权限的账号：`gh attestation verify --repo mingosx/mingos --signer-workflow mingosx/mingos/.github/workflows/release.yml <文件>` 证明文件由这个仓库的发版工作流编出，不证明那条工作流没被改过；有写权限就推得了一个改过这条工作流的分支、从那里起它，不必是管理员。交到客户机之前补上不归这个仓库权限管的信任根。
 - 主干上锁：直推、强推、删主干都被规则拒，代码只经 PR 进主干。规则挡得住手滑、挡不住拿着管理员令牌的 AI：不绕规则、不用 `--admin` 是 AI 必须守的规矩。工作目录里的本地提交不经门。
