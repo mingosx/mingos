@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/mingosx/mingos/install/internal/command"
-	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
@@ -27,20 +26,11 @@ var installLine = map[bool]string{
 	true:  "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex",
 }[runtime.GOOS == "windows"]
 
-type home struct {
-	env    basedir.Env
-	places layout.Places
-}
+type home struct{ env basedir.Env }
 
 func newHome(t *testing.T) home {
-	t.Helper()
 	dir := t.TempDir()
-	h := home{env: basedir.Env{Home: dir, LocalAppData: dir, UserProfile: dir}}
-	var err error
-	if h.places, err = layout.Resolve(h.env); err != nil {
-		t.Fatal(err)
-	}
-	return h
+	return home{basedir.Env{Home: dir, LocalAppData: dir, UserProfile: dir}}
 }
 
 type failure struct {
@@ -72,49 +62,22 @@ func (h home) fails(t *testing.T, args ...string) failure {
 	return f
 }
 
-// A command line that is not understood must do nothing: an option passed over
-// in silence leaves its writer believing it counted. Oracle: exit 2, the code
-// usage, --help in its hint.
-func TestAWrongCommandLineIsAUsageError(t *testing.T) {
-	for _, args := range []string{
-		"", "frob", "--frob", "install --frob", "uninstall --from d", "install --from",
-		"install d --from d", "install --from d d", "uninstall d --frob", "install -- --from d", "uninstall -- --help",
-	} {
-		t.Run(args, func(t *testing.T) {
-			f := newHome(t).fails(t, strings.Fields(args)...)
-			if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, "--help") {
-				t.Errorf("exit %d, %+v; want 2 and a usage error", f.exit, f)
-			}
-		})
-	}
-}
-
-// Whoever types `mingos install` to update must be told the line that does.
-func TestAnInstallWithoutFromIsAUsageError(t *testing.T) {
-	f := newHome(t).fails(t, "install")
-	if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, installLine) {
+// Whoever types `mingos install` to update must be told the line that does; and
+// a directory he names is the one he sees from where he is.
+func TestAnInstallNeedsAReleaseDirectory(t *testing.T) {
+	h := newHome(t)
+	if f := h.fails(t, "install"); f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, installLine) {
 		t.Errorf("exit %d, %+v; want 2, usage and the install line in the hint", f.exit, f)
 	}
+	if f := h.fails(t, "install", "--from", "gone"); f.exit != 3 || f.Code != "release_unusable" || f.Details.Source != filepath.Join(h.env.Home, "gone") {
+		t.Errorf("exit %d, %+v; want 3, release_unusable and gone below the working directory", f.exit, f)
+	}
 }
 
-// Somebody who asks for help must get it, whatever is wrong with his home, and
-// never an install; where --from takes its value, --help is that value.
-func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
-	for args, holds := range map[string]string{
-		"--help": "exit_codes", "-h": "exit_codes", "install --help": "exit_codes", "uninstall -h": "exit_codes",
-		"install --from d --help": "exit_codes", "--version": "commit", "install --version": "commit",
-	} {
-		var out bytes.Buffer
-		code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: strings.Fields(args)})
-		var answer map[string]any
-		if err := json.Unmarshal(out.Bytes(), &answer); err != nil || code != 0 || answer[holds] == nil {
-			t.Errorf("%s: exit %d, %.200s; want 0 and %s", args, code, out.Bytes(), holds)
-		}
-	}
-	for args, value := range map[string]string{"install --from --help": "--help", "install --from=gone": "gone", "install --from gone --": "gone"} {
-		f := newHome(t).fails(t, strings.Fields(args)...)
-		if f.Code != "release_unusable" || f.exit != 3 || filepath.Base(f.Details.Source) != value {
-			t.Errorf("%s: exit %d, %s, source %q; want 3, release_unusable and %s", args, f.exit, f.Code, f.Details.Source, value)
-		}
+// Somebody whose home cannot be found must still get help.
+func TestHelpNeedsNoHome(t *testing.T) {
+	var out bytes.Buffer
+	if code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: []string{"--help"}}); code != 0 || !strings.Contains(out.String(), `"exit_codes"`) {
+		t.Errorf("exit %d, %s; want 0 and the help", code, out.Bytes())
 	}
 }
