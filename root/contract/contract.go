@@ -97,15 +97,10 @@ func (m Manifest) check() *Error {
 	case runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(m.Program), ".exe"): // all that a child process takes as it is
 		return unparsable("program %q does not end in .exe", m.Program)
 	}
-	seen := map[string]bool{}
 	for _, w := range m.Words {
-		switch {
-		case !ValidName(w.Name):
+		if !ValidName(w.Name) {
 			return unparsable("word %q is not a lower-case letter followed by lower-case letters and digits", w.Name)
-		case seen[w.Name]:
-			return unparsable("word %q is listed twice", w.Name)
 		}
-		seen[w.Name] = true
 	}
 	return nil
 }

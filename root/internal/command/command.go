@@ -20,13 +20,9 @@ var Codes cli.Codes
 
 var (
 	CodeWordNotFound = Codes.Add("word_not_found", "no manifest claims the word (exit 2)",
-		helpCommand+" lists the words; install the component that should claim the word, or reinstall one whose manifest is set aside")
-	CodeWordConflict = Codes.Add("word_conflict", "two or more components claim the word, which is not forwarded (exit 3)",
-		"uninstall or reinstall one of those components, so that one manifest claims the word")
+		helpCommand+" lists the words there are; if this one should be among them, run "+cli.InstallLine)
 	CodeComponentStartFailed = Codes.Add("component_start_failed", "the claimed program cannot be started: missing, not executable or not a program; its manifest is not judged broken (exit 3)",
-		"reinstall that component: its manifest points at a program that cannot be started")
+		"run "+cli.InstallLine)
 	CodeComponentsDirUnreadable = Codes.Add("components_dir_unreadable", "the components directory cannot be found or read; nothing is forwarded (exit 3)",
 		"make the components directory readable, or set "+basedir.VarHome+" ("+basedir.VarUserProfile+" on Windows) to an absolute path")
-	CodeDispatchDepthExceeded = Codes.Add("dispatch_depth_exceeded", "forwarding would reach the depth limit: a component's program leads back to the root (exit 3)",
-		"a component's program calls mingos again in a loop: check the manifests' programs with "+helpCommand)
 )

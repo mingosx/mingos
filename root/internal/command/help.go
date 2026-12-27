@@ -1,6 +1,8 @@
 package command
 
 import (
+	"path/filepath"
+
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/root/internal/registry"
 	"github.com/mingosx/mingos/shared/basedir"
@@ -12,10 +14,22 @@ import (
 // forwarding uses and starts no component.
 type helpOut struct {
 	cli.Help
-	Words         []registry.Word     `json:"words"` // Help's, each with the component that claims it
-	Broken        []registry.Broken   `json:"broken"`
-	Conflicts     []registry.Conflict `json:"conflicts"`
-	ComponentsDir dirDoc              `json:"components_dir"`
+	Words         []registry.Word   `json:"words"` // Help's, each with the component that claims it
+	Broken        []registry.Broken `json:"broken"`
+	ComponentsDir dirDoc            `json:"components_dir"`
+}
+
+// Human is the help at a terminal, and after it why words are missing there.
+func (h helpOut) Human() string {
+	s := h.Help.Human()
+	if h.ComponentsDir.Error != "" {
+		s += "\n\nthe words cannot be listed: " + h.ComponentsDir.Error + "\nhint: " + CodeComponentsDirUnreadable.Hint
+	}
+	for _, b := range h.Broken {
+		s += "\n\nthe words of " + filepath.Join(h.ComponentsDir.Path, b.File) + " are missing here: " + b.Detail +
+			"\nhint: run the install line above; if this is still said then, remove that file"
+	}
+	return s
 }
 
 // dirDoc is the components directory; Error is set when it could not be
@@ -51,6 +65,6 @@ func help(o cli.Output, base basedir.Env) helpOut {
 			Words:       words,
 			ErrorCodes:  Codes,
 		}),
-		Words: reg.Words, Broken: reg.Broken, Conflicts: reg.Conflicts, ComponentsDir: dirOut(dir, err),
+		Words: reg.Words, Broken: reg.Broken, ComponentsDir: dirOut(dir, err),
 	}
 }

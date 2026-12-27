@@ -31,8 +31,8 @@ here is ignored.
 ## What sets a manifest aside
 
 One bad manifest takes no other component away. It is not used, and
-`mingos --help` lists it under `broken` with its problem and, in `detail`,
-what exactly is wrong:
+`mingos --help` says so, at a terminal too; its JSON lists it under `broken` with
+its problem and, in `detail`, what exactly is wrong:
 
 - `unreadable`: the file cannot be read at all.
 - `too_new`: `min_reader_version` is above what this root knows. Of the other
@@ -40,9 +40,9 @@ what exactly is wrong:
 - `unparsable`: anything else that is not as above. A key held twice counts
   too: readers differ in which copy they keep.
 
-A word that two manifests claim is refused (`word_conflict`); their other words
-work. Whether a program is there and starts is known only when its word is
-typed (`component_start_failed`).
+Whether a program is there and starts is known only when its word is typed
+(`component_start_failed`). That no two components claim one word is not looked
+at here: a test of the installer's table sees to it (`install/internal/layout`).
 
 ## What the root hands a component
 
@@ -51,9 +51,6 @@ typed (`component_start_failed`).
 - The caller's environment, streams and working directory. On macOS and Linux
   the root becomes the component; on Windows it waits for it and exits with its
   exit code.
-- `MINGOS_DISPATCH_DEPTH`, how many words were forwarded in a row, by which the
-  root ends a component that leads back to itself. It is the root's own: a
-  component neither reads nor changes it.
 
 ## What a component does
 

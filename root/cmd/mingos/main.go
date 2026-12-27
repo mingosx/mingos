@@ -20,7 +20,6 @@ func main() {
 			Args: os.Args[1:],
 			Base: basedir.Read(os.Getenv),
 			Env:  os.Environ(),
-			Hops: os.Getenv(command.EnvHops),
 		})
 	})
 }
