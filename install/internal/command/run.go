@@ -1,6 +1,7 @@
 package command
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -56,7 +57,7 @@ type installOut struct {
 func (r installOut) Human() string {
 	installed := cli.Identity{Program: contract.Name, Version: r.Version, Commit: r.InstalledCommit}.String()
 	if r.InstalledCommit != r.Commit {
-		installed = contract.Name + " of another release (" + r.InstalledCommit + ")"
+		installed = fmt.Sprintf("%s of another release (%.7s)", contract.Name, r.InstalledCommit)
 	}
 	said := r.PathHint
 	if r.ShadowedBy != "" {
