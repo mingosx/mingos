@@ -32,16 +32,17 @@ func root(t *testing.T, mode os.FileMode, end string) (rel release.Release, ran 
 
 var env = []string{"GIVEN=yes"}
 
-// A root the system does not let run must not be installed: the screen would
-// say it is, and the command then not start. Downloading it once more brings
-// the same one, so nobody is told to. Oracle: release_wont_start, naming the
-// program with what the system said of it; the hanging one long before it
-// would end, and its process, if it came to be, is gone.
+// A root that does not run must not be installed: the screen would say it is,
+// and the command then not start. Whoever sees it needs the cause as it was
+// said, and to know that nothing was installed; to paste the line again brings
+// the same program. Oracle: that, and the hanging one refused long before it
+// would end, its process, if it came to be, gone.
 func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 	for name, r := range map[string]struct{ end, said string }{
-		"exits 7":        {"exit 7", "exit status 7"},
-		"hangs":          {"exec /bin/sleep 60", ""},
-		"is not let run": {"", "permission denied"},
+		"exits 7":           {"exit 7", "exit status 7"},
+		"says why, exits 7": {"echo out of its mind >&2; exit 7", "out of its mind"},
+		"hangs":             {"exec /bin/sleep 60", ""},
+		"is not let run":    {"", "permission denied"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rel, ran := root(t, 0o755, r.end)
@@ -57,8 +58,8 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 			if !errors.As(err, &e) || e.Code != "release_wont_start" {
 				t.Fatalf("got %v; want release_wont_start", err)
 			}
-			if !strings.Contains(e.Message, path) || !strings.Contains(e.Message, r.said) {
-				t.Errorf("%q; want %s named, with %q", e.Message, path, r.said)
+			if !strings.Contains(e.Message, r.said) || !strings.Contains(e.Hint, "nothing was installed") {
+				t.Errorf("%q, hint %q; want %q and that nothing was installed", e.Message, e.Hint, r.said)
 			}
 			if strings.Contains(e.Hint, cli.InstallLine) || strings.Contains(e.Hint, "again") {
 				t.Errorf("hint %q; the same line brings the same program", e.Hint)
