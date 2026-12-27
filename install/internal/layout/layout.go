@@ -50,8 +50,9 @@ type Program struct {
 	Manifest string          `json:"manifest,omitempty"` // where its manifest goes, absolute; "" when it has none
 
 	// Package is the import path of its main package, for a program that goes
-	// where others' programs lie too: only one built of it is taken for this
-	// one. "": it goes into mingos's own directory, where its name says enough.
+	// where others' programs lie too, as the root alone does: only one built of
+	// it is taken for this one. "": it goes into mingos's own directory, where
+	// its name says enough.
 	Package string `json:"-"`
 }
 

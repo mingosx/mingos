@@ -8,7 +8,8 @@ import (
 )
 
 // Help is what every program's --help says, after any word of it too. A
-// program with more to say embeds it.
+// program with more to say embeds it. It says mingos <word>, never the
+// program's own name: a component is not on PATH.
 type Help struct {
 	Identity
 	About       string   `json:"-"`     // what it is in one line, for a person

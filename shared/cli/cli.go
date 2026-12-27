@@ -24,7 +24,8 @@ import (
 const Version = "0.3.0"
 
 // Identity is what every output of a program says about the program itself;
-// --version prints it alone.
+// --version prints it alone. By Program the root's output is told apart from a
+// component's. Whoever reads it ignores fields it does not know.
 type Identity struct {
 	Program  string `json:"program"`
 	Version  string `json:"version"`

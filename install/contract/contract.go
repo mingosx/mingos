@@ -1,7 +1,9 @@
 // Package contract is what the install component is known by outside itself:
-// its program's name and its words.
+// its program's name and its words. Every component has its words here, where
+// package layout takes them from: the installer writes the manifest, no
+// component its own.
 //
-// Beside the root's contract package it is imported as installcontract.
+// It is imported as installcontract, the root's as contract.
 package contract
 
 import "github.com/mingosx/mingos/root/contract"
@@ -16,5 +18,5 @@ var (
 	Install = contract.Word{Name: "install",
 		Description: "install mingos from a release directory, or update it to that release"}
 	Uninstall = contract.Word{Name: "uninstall",
-		Description: "remove mingos, and nothing else"}
+		Description: "remove mingos; the data its components keep for you stays"}
 )
