@@ -124,7 +124,7 @@ func TestTheLineGoesIntoTheFileTheNextShellReads(t *testing.T) {
 				}
 			}
 			hold("installed", pathLine)
-			if !strings.Contains(got.PathHint, r.want) || strings.Contains(got.PathHint, strings.TrimSpace(pathLine)) || (got.PathHint == "") != (r.want == "") {
+			if r.want != "" && !strings.Contains(got.PathHint, "/"+r.want) || strings.Contains(got.PathHint, strings.TrimSpace(pathLine)) || (got.PathHint == "") != (r.want == "") {
 				t.Errorf("path_hint %q; want it to name %q and not ask to paste the line", got.PathHint, r.want)
 			}
 			c.Shell = "/usr/bin/fish"
@@ -267,7 +267,7 @@ func TestAnUninstallThatLeavesTheLineSaysWhere(t *testing.T) {
 			var said struct {
 				PathHint string `json:"path_hint"`
 			}
-			if err := json.Unmarshal(printed, &said); err != nil || !strings.Contains(said.PathHint, ".zshrc") {
+			if err := json.Unmarshal(printed, &said); err != nil || !strings.Contains(said.PathHint, "/.zshrc") {
 				t.Errorf("path_hint %q (%v); want it to name .zshrc", said.PathHint, err)
 			}
 		})
