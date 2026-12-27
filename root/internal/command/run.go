@@ -32,7 +32,7 @@ type Input struct {
 // forwarded word does not come back on macOS and Linux: the root has
 // become the component.
 func Run(o cli.Output, in Input) int {
-	line, err := cli.ReadOptions(in.Args, nil)
+	line, err := cli.ReadOptions(in.Args, cli.Word{})
 	switch {
 	case len(in.Args) == 0 && o.Terminal: // a person who does not know the words yet; still no word was given
 		_ = o.Done(help(o, in.Base))

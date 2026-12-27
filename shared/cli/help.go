@@ -1,16 +1,18 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Help is what every program's --help says, after any word of it too. A
 // program with more to say embeds it.
 type Help struct {
 	Identity
-	About       string   `json:"-"` // what it is in one line, for a person
-	Usage       string   `json:"usage"`
+	About       string   `json:"-"`     // what it is in one line, for a person
+	Usage       string   `json:"usage"` // made of the words; the root, which has none of its own, gives one
 	Description string   `json:"description"`
 	Words       []Word   `json:"words"`
 	Options     []Option `json:"options"`
@@ -22,6 +24,14 @@ type Help struct {
 // Help is h with what is the same for every program.
 func (o Output) Help(h Help) Help {
 	h.Identity, h.Options, h.ExitCodes, h.InstallLine = o.Identity, options, exits, InstallLine
+	usage := ""
+	for _, w := range h.Words {
+		usage += strings.TrimRight(" | mingos "+w.Name+" "+w.Argument, " ")
+		for _, o := range w.Options {
+			usage += " " + o.Name + " " + o.Value
+		}
+	}
+	h.Usage = cmp.Or(h.Usage, strings.TrimPrefix(usage, " | "))
 	h.Description += ". People run it by hand too: when stdout is a terminal, the same result is words, how it ended last, and an error is on stderr. Anywhere else, one JSON object on stdout, stderr silent"
 	h.ErrorCodes = slices.Concat(h.ErrorCodes, []Code{CodeUsage, CodeInternal})
 	return h
