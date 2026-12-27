@@ -44,7 +44,10 @@ func startUpFileOf(c Config) string {
 			_, err := os.Stat(filepath.Join(c.Places.Home, name))
 			return err == nil
 		})
-		return bashLogin[max(there, 0)]
+		if there < 0 {
+			return ".bash_profile"
+		}
+		return bashLogin[there]
 	case shell == "bash":
 		return ".bashrc"
 	}

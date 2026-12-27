@@ -1,4 +1,5 @@
-param([string]$MingosWord) & {
+param([string]$MingosWord)
+& {
     # Installs mingos from the latest release, or updates it:
     #
     #   irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex

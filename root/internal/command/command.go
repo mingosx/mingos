@@ -20,8 +20,8 @@ var Codes cli.Codes
 var (
 	CodeWordNotFound = Codes.Add("word_not_found", "no manifest claims the word (exit 2)",
 		helpCommand+" lists the words there are; if this one should be among them, run "+cli.InstallLine)
-	CodeComponentStartFailed = Codes.Add("component_start_failed", "the claimed program cannot be started: missing, not executable or not a program; its manifest is not judged broken (exit 3)",
+	CodeComponentStartFailed = Codes.Add("component_start_failed", "the claimed program cannot be started: missing, not executable or not a program; its manifest is not judged broken",
 		"run "+cli.InstallLine)
-	CodeComponentsDirUnreadable = Codes.Add("components_dir_unreadable", "the components directory cannot be found or read; nothing is forwarded (exit 3)",
+	CodeComponentsDirUnreadable = Codes.Add("components_dir_unreadable", "the components directory cannot be found or read; nothing is forwarded",
 		"make the directory readable, or set the variable to an absolute path, whichever the message names")
 )

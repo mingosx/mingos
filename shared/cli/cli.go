@@ -105,9 +105,9 @@ func (cs *Codes) Add(code, meaning, hint string) Code {
 // The codes any program may report: usage (WrongLine) and internal every one
 // does, the others a program that lists them.
 var (
-	codeUsage = Code{"usage", "the command line is wrong (exit 2)",
+	codeUsage = Code{"usage", "the command line is wrong",
 		"--help lists the words and their options; an argument that starts with - goes after --"}
-	codeInternal = Code{"internal", "a bug in the program (exit 4)",
+	codeInternal = Code{"internal", "a bug in the program",
 		"report it at https://github.com/mingosx/mingos/issues with the whole answer"}
 	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: the environment variable the message names is unset or not an absolute path; nothing was written",
 		"set the variable the message names to an absolute path, then run the same command"}

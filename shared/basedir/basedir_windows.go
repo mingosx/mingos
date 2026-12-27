@@ -1,5 +1,3 @@
-//go:build windows
-
 package basedir
 
 // home is the user's home directory and the variable that names it.

@@ -18,18 +18,16 @@ import (
 // versionLimit bounds the trial run of a release's root.
 const versionLimit = 15 * time.Second
 
-// Input is what the entry hands down: all it read from the outside world, and
-// PathKey, which is always the same there and another in a test.
+// Input is everything the entry read from the outside world.
 type Input struct {
 	Args     []string    // the arguments after the program name
 	Base     basedir.Env // the variables the base directories are built on
 	Cwd      string      // the working directory; "" when it could not be read
 	PathList string      // PATH
-	Child    []string    // the environment, for the trial run of a release's root
+	Env      []string    // the environment, for the trial run of a release's root
 	Self     string      // this program's absolute path; "" when it could not be read
 	Shell    string      // SHELL
 	ZDotDir  string      // ZDOTDIR
-	PathKey  string      // on Windows, the key below HKEY_CURRENT_USER that holds the user's Path
 	Euid     int         // the effective user id; -1 on Windows
 	SudoUser string      // SUDO_USER
 }
@@ -56,15 +54,15 @@ type installOut struct {
 // Human ends with what is installed now. Its version is known when it is of
 // this installer's own release, as with the install line.
 func (r installOut) Human() string {
-	id := cli.Identity{Program: contract.Name, Version: r.Version, Commit: r.InstalledCommit}
+	installed := cli.Identity{Program: contract.Name, Version: r.Version, Commit: r.InstalledCommit}.String()
 	if r.InstalledCommit != r.Commit {
-		id.Version = "of another release"
+		installed = contract.Name + " of another release (" + r.InstalledCommit + ")"
 	}
 	said := r.PathHint
 	if r.ShadowedBy != "" {
 		said += "\nwarning: " + r.ShadowedBy + " comes first on your PATH: " + contract.Name + " runs that one, not this"
 	}
-	return ending(said, id.String()+" is installed")
+	return ending(said, installed+" is installed")
 }
 
 type uninstallOut struct {
@@ -95,7 +93,7 @@ func runInstall(in Input, from string) (install.Result, error) {
 	if err != nil {
 		return install.Result{}, err
 	}
-	if err := rel.Starts(in.Child, versionLimit); err != nil {
+	if err := rel.Starts(in.Env, versionLimit); err != nil {
 		return install.Result{}, err
 	}
 	return install.Install(c, rel)
@@ -121,5 +119,5 @@ func config(in Input) (install.Config, error) {
 		return install.Config{}, codes.WithSudo.Fail(map[string]string{"home": home}, "sudo runs this as root, in the home of another user: %s", home)
 	}
 	return install.Config{Places: places, PathList: in.PathList, Program: in.Self,
-		Shell: in.Shell, ZDotDir: in.ZDotDir, PathKey: in.PathKey}, nil
+		Shell: in.Shell, ZDotDir: in.ZDotDir, PathKey: "Environment"}, nil
 }

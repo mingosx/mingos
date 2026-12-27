@@ -26,10 +26,9 @@ func main() {
 			PathList: os.Getenv("PATH"),
 			Shell:    os.Getenv("SHELL"),
 			ZDotDir:  os.Getenv("ZDOTDIR"),
-			PathKey:  "Environment", // not read: where Windows keeps it
 			Euid:     os.Geteuid(),
 			SudoUser: os.Getenv("SUDO_USER"),
-			Child:    os.Environ(),
+			Env:      os.Environ(),
 			Self:     self,
 		})
 	})
