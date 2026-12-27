@@ -19,11 +19,10 @@ const removesRunning = false
 // name looked for already carries (mingos.exe).
 func runnable(fs.FileInfo) bool { return true }
 
-// replacing puts the temporary file of the program at target in its place.
-// Windows cannot replace the file of a running program, only rename it, so
-// the old file is first moved aside (layout.AsideName), then the new one
-// renamed into place. Between the two target is absent: stopped there, the
-// record still holds the install in flight and the next run puts the file in
+// replacing puts target's temporary file in its place. Windows cannot replace
+// the file of a running program, only rename it, so the old file is first
+// moved aside (layout.AsideName), then the new one renamed into place. Between
+// the two target is absent: stopped there, the next install puts the file in
 // place. The moved-aside file is removed when nothing runs it any more, else
 // by a later run (layout.Leftovers).
 func replacing(target string) []func() error {

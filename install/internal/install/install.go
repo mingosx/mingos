@@ -1,61 +1,39 @@
 // Package install puts a release's programs where they run and registers
-// their words with the root, and takes them away again. Everything it does
-// to a home goes through the install record (package receipt) and one side
-// lock (package lock).
+// their words with the root, and takes them away again.
+//
+// What is installed is what the disk holds; no record of it is kept. In
+// mingos's own directories a file is mingos's by its name: broken, it is
+// written over. The command lies in a directory every program shares, so it
+// is judged by its build information, without being run (stranger); anything
+// else in its place is never touched.
 //
 // An install is given a release already in memory, judged and tried
-// (package release), and is one unit, in this order, every step inside the
-// lock:
+// (package release). It puts three files in place, all the same way, the
+// command last. An uninstall goes the other way round, the command first, so
+// that no word leads to a program already gone. Both do everything, looking
+// included, while they hold one side lock (package lock).
 //
-//  1. read the record;
-//  2. look at every path it is to take: one holding what neither the
-//     record's installed files nor its install in flight put there is
-//     refused, and so is another manifest claiming one of its words;
-//  3. when the record and every file already are what this install would
-//     leave, stop: already installed, nothing touched;
-//  4. clear its fixed-name temporary files, make the record's directory,
-//     and write the record with the install in flight: every path to take
-//     with the fingerprint it will hold, every directory to make;
-//  5. make the other directories and put every file that differs into a
-//     temporary file beside its target, flushed to disk;
-//  6. put the temporary files in place one at a time, in the order of the
-//     table of the programs (package layout), each program's manifest after
-//     it, and last write the record with the install done.
-//
-// What an install and an uninstall write is a list of steps, each changing
-// at most one thing on disk. A step that fails ends the run there, as a kill
-// would: nothing is taken back, and the next run finishes it. The record
-// holds the install in flight until the last step, and a path that holds a
-// fingerprint of the record is the installer's own.
+// What they write is a list of steps, each changing at most one file on
+// disk. A step that fails ends the run there, as a kill would: nothing is
+// taken back, and the next run, of either word, finds its way from there.
 //
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.
-//
-// Known gaps: a first install stopped after making the record's
-// directory and before the record lands leaves directories no record names.
-// An uninstall then clears the record's temporary file, if there, says it is
-// done and leaves the directories, empty. An uninstall stopped after
-// removing the record and before the directories leaves them empty too; a
-// rerun says it is done.
 package install
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"debug/buildinfo"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
-	"github.com/mingosx/mingos/install/internal/receipt"
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
 )
@@ -95,12 +73,12 @@ type Result struct {
 func Install(c Config, rel release.Release) (Result, error) {
 	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit, Places: c.Places}
 	err := locked(c, func(*lock.Lock) error {
-		s, err := look(c, rel)
-		if err != nil || s.done() {
+		todo, err := look(c, rel)
+		if err != nil || len(todo) == 0 {
 			return err
 		}
 		r.Outcome = Installed
-		return run(s.steps(c))
+		return run(todo.steps(c))
 	})
 	if err != nil {
 		return Result{}, err
@@ -126,78 +104,50 @@ func locked(c Config, work func(*lock.Lock) error) error {
 	return work(l)
 }
 
-// survey is what an install found, before it writes anything.
-type survey struct {
-	record  receipt.Receipt
-	rel     release.Release
-	targets []target       // in the order they are put in place
-	others  []receipt.File // files of the record this version does not know: left alone and kept on it
-	dirs    []string       // directories to make, each before those below it
-	final   receipt.Receipt
-}
-
-// target is one file to put in place.
-type target struct {
-	file receipt.File // its path and the fingerprint it will hold
+// file is one file as an install leaves it.
+type file struct {
+	path string
 	data []byte
 	mode fs.FileMode
-	put  []func() error // the steps that take its temporary file into place
-	now  state          // what is at the path now
 }
 
-func (t target) differs() bool { return t.now.sum != t.file.SHA256 }
+// changes are the files that are not yet as an install leaves them, in the
+// order it puts them in place.
+type changes []file
 
-// look is steps 1 to 3: everything an install reads and judges.
-func look(c Config, rel release.Release) (*survey, error) {
-	s := &survey{rel: rel}
-	var err error
-	if s.record, _, err = c.record(); err != nil {
+// look is everything an install reads and judges, before it writes anything.
+func look(c Config, rel release.Release) (changes, error) {
+	root, installer := c.Places.Root, c.Places.Installer
+	kind, err := stranger(root)
+	if err != nil {
 		return nil, err
 	}
-	for _, p := range c.Places.Programs() {
-		s.targets = append(s.targets, newTarget(p.Path, s.rel.Files[p.Name], 0o755, replacing(p.Path)))
-		if p.Manifest != "" {
-			s.targets = append(s.targets, newTarget(p.Manifest, manifest(p), 0o644, []func() error{renaming(p.Manifest)}))
+	if kind != "" {
+		return nil, notOurs(root.Path, kind)
+	}
+	var todo changes
+	for _, f := range []file{
+		{installer.Path, rel.Files[installer.Name], 0o755},
+		{installer.Manifest, manifest(installer), 0o644},
+		{root.Path, rel.Files[root.Name], 0o755},
+	} {
+		if !f.inPlace() {
+			todo = append(todo, f)
 		}
 	}
-	for _, p := range append(paths(s.targets), c.Places.Receipt) {
-		made, err := absentDirs(filepath.Dir(p))
-		if err != nil {
-			return nil, err
-		}
-		s.dirs = union(s.dirs, made)
-	}
-	owned := s.record.Owned()
-	for i := range s.targets {
-		t := &s.targets[i]
-		if t.now, err = stateOf(t.file.Path); err != nil {
-			return nil, err
-		}
-		if t.now.kind != kindAbsent && !(t.now.kind == kindFile && owned[t.file.Path][t.now.sum]) {
-			return nil, program.CodeTargetNotOurs.Fail(map[string]string{"path": t.file.Path, "kind": string(t.now.kind)},
-				"%s holds a %s the installer did not put there", t.file.Path, t.now.kind)
-		}
-	}
-	for _, p := range c.Places.Programs() {
-		if err := wordsFree(p, paths(s.targets)); err != nil {
-			return nil, err
-		}
-	}
-	for _, f := range s.record.AllFiles() {
-		if !slices.Contains(paths(s.targets), f.Path) && !slices.Contains(s.others, f) {
-			s.others = append(s.others, f)
-		}
-	}
-	s.final = receipt.Receipt{
-		MinReaderVersion: receipt.FormatVersion, MinWriterVersion: receipt.FormatVersion,
-		Commit: s.rel.Commit, Files: append(files(s.targets), s.others...),
-		Dirs: union(s.record.AllDirs(), s.dirs),
-	}
-	return s, nil
+	return todo, nil
 }
 
-func newTarget(path string, data []byte, mode fs.FileMode, put []func() error) target {
-	return target{file: receipt.File{Path: path, SHA256: sum(data)}, data: data, mode: mode, put: put}
+// inPlace says the file is there already, with its content and, a program,
+// able to run. One that cannot be read counts as not: writing it anew is what
+// puts it right, and says what is wrong when it does not.
+func (f file) inPlace() bool {
+	info, err := os.Lstat(f.path)
+	if err != nil || !info.Mode().IsRegular() || f.mode&0o111 != 0 && !runnable(info) {
+		return false
+	}
+	data, err := os.ReadFile(f.path)
+	return err == nil && bytes.Equal(data, f.data)
 }
 
 // manifest is what registers p's words with the root.
@@ -212,174 +162,35 @@ func manifest(p layout.Program) []byte {
 	return append(data, '\n')
 }
 
-// record is this home's install record; found is false when there is none.
-// A record written here names the installer's place, wherever the run stopped;
-// one that does not came with a home moved or copied from another path, and
-// what it names is not this home's.
-func (c Config) record() (r receipt.Receipt, found bool, err error) {
-	path := c.Places.Receipt
-	r, err = receipt.Read(path)
-	var tooNew *receipt.TooNewError
+// stranger is what kind of thing is at the place of the program p when that
+// is not p, whichever build of it; "" when it is, or nothing is there. A link
+// is one wherever it leads. What cannot be read is an error: nothing says
+// whose it is.
+func stranger(p layout.Program) (kind string, err error) {
+	info, err := os.Lstat(p.Path)
 	switch {
-	case errors.As(err, &tooNew):
-		return receipt.Receipt{}, false, program.CodeRecordTooNew.Fail(
-			map[string]any{"path": path, "min_reader_version": tooNew.Reader, "min_writer_version": tooNew.Writer, "known": receipt.FormatVersion},
-			"the install record %s: %v", path, err)
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
 	case err != nil:
-		return receipt.Receipt{}, false, program.CodeRecordUnreadable.Fail(map[string]string{"path": path, "error": err.Error()},
-			"the install record %s cannot be used: %v", path, err)
-	case r.Owned()[c.Places.Installer.Path] == nil:
-		return receipt.Receipt{}, false, nil
+		return "", program.IOFailed("looking at", p.Path, err)
+	case info.Mode()&fs.ModeSymlink != 0:
+		return "symlink", nil
+	case info.IsDir():
+		return "directory", nil
+	case !info.Mode().IsRegular():
+		return "other", nil
 	}
-	return r, true, nil
-}
-
-// done says the record and every file already are what this install would
-// leave.
-func (s *survey) done() bool {
-	return !slices.ContainsFunc(s.targets, target.differs) && bytes.Equal(receipt.Encode(s.record), receipt.Encode(s.final))
-}
-
-// wordsFree refuses when another component's manifest, one that is not among
-// ours, claims one of p's words. A manifest the root sets aside claims
-// nothing, so one that cannot be read or judged is passed over, as the root
-// passes over it.
-func wordsFree(p layout.Program, ours []string) error {
-	if p.Manifest == "" {
-		return nil
-	}
-	dir := filepath.Dir(p.Manifest)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	data, err := os.ReadFile(p.Path)
 	if err != nil {
-		return program.IOFailed("reading", dir, err)
+		return "", program.IOFailed("reading", p.Path, err)
 	}
-	for _, e := range entries {
-		component, ok := strings.CutSuffix(e.Name(), ".json")
-		file := filepath.Join(dir, e.Name())
-		if !ok || slices.Contains(ours, file) || !contract.ValidName(component) {
-			continue
-		}
-		data, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		m, err := contract.Decode(data)
-		if err != nil {
-			continue
-		}
-		for _, w := range m.Words {
-			if slices.ContainsFunc(p.Words, func(x contract.Word) bool { return x.Name == w.Name }) {
-				return program.CodeWordClaimed.Fail(map[string]string{"word": w.Name, "component": component},
-					"the component %s already claims the word %s (%s)", component, w.Name, file)
-			}
-		}
+	if build, err := buildinfo.Read(bytes.NewReader(data)); err != nil || build.Path != p.Package {
+		return "file", nil
 	}
-	return nil
+	return "", nil
 }
 
-// kind is what is at a path.
-type kind string
-
-const (
-	kindAbsent    kind = "absent"
-	kindFile      kind = "file"
-	kindSymlink   kind = "symlink"
-	kindDirectory kind = "directory"
-	kindOther     kind = "other"
-)
-
-type state struct {
-	kind kind
-	sum  string // the fingerprint of a file; "" otherwise
-}
-
-func kindOf(info fs.FileInfo) kind {
-	m := info.Mode()
-	switch {
-	case m&fs.ModeSymlink != 0:
-		return kindSymlink
-	case m.IsRegular():
-		return kindFile
-	case m.IsDir():
-		return kindDirectory
-	}
-	return kindOther
-}
-
-// stateOf looks at path without following a link.
-func stateOf(path string) (state, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return state{kind: kindAbsent}, nil
-	}
-	if err != nil {
-		return state{}, program.IOFailed("looking at", path, err)
-	}
-	if k := kindOf(info); k != kindFile {
-		return state{kind: k}, nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return state{}, program.IOFailed("reading", path, err)
-	}
-	return state{kind: kindFile, sum: sum(data)}, nil
-}
-
-// absentDirs lists dir and the directories above it that are not there,
-// each before those below it. A path on the way that is there but is not a
-// directory, nor a link to one, is in the way.
-func absentDirs(dir string) ([]string, error) {
-	var out []string
-	for d := dir; ; d = filepath.Dir(d) {
-		info, err := os.Stat(d)
-		if err == nil && info.IsDir() {
-			break
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, program.IOFailed("looking at", d, err)
-		}
-		l, lerr := os.Lstat(d)
-		switch {
-		case lerr == nil:
-			return nil, program.CodeTargetNotOurs.Fail(map[string]string{"path": d, "kind": string(kindOf(l))},
-				"%s is in the way: a directory is to be there", d)
-		case !errors.Is(lerr, fs.ErrNotExist):
-			return nil, program.IOFailed("looking at", d, lerr)
-		}
-		out = append(out, d)
-	}
-	slices.Reverse(out)
-	return out, nil
-}
-
-func sum(data []byte) string {
-	h := sha256.Sum256(data)
-	return hex.EncodeToString(h[:])
-}
-
-func paths(ts []target) []string {
-	var out []string
-	for _, t := range ts {
-		out = append(out, t.file.Path)
-	}
-	return out
-}
-
-func files(ts []target) []receipt.File {
-	var out []receipt.File
-	for _, t := range ts {
-		out = append(out, t.file)
-	}
-	return out
-}
-
-// union is the sorted set of the paths in both lists: a directory always
-// sorts before those below it.
-func union(a, b []string) []string {
-	out := slices.Concat(a, b)
-	slices.Sort(out)
-	return slices.Compact(out)
+func notOurs(path, kind string) error {
+	return program.CodeTargetNotOurs.Fail(map[string]string{"path": path, "kind": kind},
+		"%s is not mingos: a %s mingos does not know is in the command's place", path, kind)
 }
