@@ -3,7 +3,11 @@
 package install
 
 import (
+	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/cli"
@@ -13,8 +17,9 @@ import (
 // 成」. The steps test walks the steps itself; this is the words' own way
 // through them. Oracle: each installed file in turn can be neither replaced
 // nor removed (pin), so that a word fails there, whatever it did before: an
-// install with io_failed, an uninstall, which goes on with the rest, with
-// not_removed. Let go, the line pasted next puts its release in place, and an
+// install with io_failed; an uninstall with not_removed, that file named with
+// what the system says of it, which it says to this test too, and all the rest
+// of mingos gone. Let go, the line pasted next puts its release in place, and an
 // uninstall leaves the home as it was. On macOS and Windows only: an ordinary
 // user of Linux can pin no file.
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
@@ -37,6 +42,9 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 					if !errors.As(err, &e) || e.Code != want {
 						t.Errorf("got %q, %v; want %s", outcome, err, want)
 					}
+					if name == "uninstall" {
+						onlyLeft(t, c, place(c), err)
+					}
 					unpin()
 					paste(t, c)
 					if _, err := Uninstall(c); err != nil {
@@ -46,5 +54,32 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// onlyLeft checks that of mingos's files the uninstall that ended with err
+// left the one at path alone, and names it.
+func onlyLeft(t *testing.T, c Config, path string, err error) {
+	t.Helper()
+	for _, p := range append(c.files(), c.Places.Lock) {
+		if _, lerr := os.Lstat(p); (lerr == nil) != (p == path) {
+			t.Errorf("%s: %v; want %s left and no other", p, lerr, path)
+		}
+	}
+	var said *fs.PathError
+	if !errors.As(os.Remove(path), &said) {
+		t.Fatalf("control: %s can be removed", path)
+	}
+	var e *cli.Error
+	errors.As(err, &e)
+	details, _ := json.Marshal(e) // as the caller gets it
+	var named struct {
+		Details struct {
+			Files []struct{ Path, Error string }
+		}
+	}
+	if _ = json.Unmarshal(details, &named); len(named.Details.Files) != 1 || named.Details.Files[0].Path != path ||
+		!strings.Contains(named.Details.Files[0].Error, said.Err.Error()) {
+		t.Errorf("%s; want details.files to name %s with %q", details, path, said.Err)
 	}
 }
