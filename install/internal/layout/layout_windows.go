@@ -3,13 +3,10 @@
 package layout
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
+	"regexp"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -17,41 +14,36 @@ const (
 	installerFile = "mingos-install.exe"
 )
 
-// asidePrefix and a number, counted from 1, are the name of an old file of
-// target moved aside: a running program's file can be renamed, but neither
-// replaced nor removed. The number has no bound, since any number of old
-// programs may still run, and it ends the name, which so never ends in .json
-// (see TempName).
-func asidePrefix(target string) string { return "." + filepath.Base(target) + ".replaced." }
-
-// Asides are the old files of target moved aside and still there: those
-// with exactly such a name, never a match by its beginning alone.
-func Asides(target string) ([]string, error) {
-	dir := filepath.Dir(target)
-	entries, err := os.ReadDir(dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) { // which a file in the directory's place is too
-		return nil, err
-	}
-	var asides []string
-	for _, e := range entries {
-		number, is := strings.CutPrefix(e.Name(), asidePrefix(target))
-		if n, err := strconv.Atoi(number); is && err == nil && n > 0 && strconv.Itoa(n) == number {
-			asides = append(asides, filepath.Join(dir, e.Name()))
-		}
-	}
-	return asides, nil
+// aside is the name of an old file of target moved aside, with its number: a
+// running program's file can be renamed, but neither replaced nor removed.
+// The number has no bound, since any number of old programs may still run,
+// and it ends the name, which so never ends in .json (see TempName).
+func aside(target, number string) string {
+	return "." + filepath.Base(target) + ".replaced." + number
 }
 
-// NextAside is a name for the next old file of target, one that none has.
-func NextAside(target string) (string, error) {
-	taken, err := Asides(target)
-	if err != nil {
-		return "", err
+// Asides are the old files of target moved aside and still there: those with
+// exactly such a name, never a match by its beginning alone. In a directory
+// that cannot be read none are found: what is done in it next says so.
+func Asides(target string) []string {
+	exactly := regexp.MustCompile("^" + regexp.QuoteMeta(aside(target, "")) + "[1-9][0-9]*$")
+	entries, _ := os.ReadDir(filepath.Dir(target))
+	var asides []string
+	for _, e := range entries {
+		if exactly.MatchString(e.Name()) {
+			asides = append(asides, filepath.Join(filepath.Dir(target), e.Name()))
+		}
 	}
+	return asides
+}
+
+// NextAside is where the next old file of target goes: the first number,
+// from 1, that none has.
+func NextAside(target string) string {
 	for n := 1; ; n++ {
-		p := filepath.Join(filepath.Dir(target), asidePrefix(target)+strconv.Itoa(n))
-		if !slices.Contains(taken, p) {
-			return p, nil
+		p := filepath.Join(filepath.Dir(target), aside(target, strconv.Itoa(n)))
+		if _, err := os.Lstat(p); err != nil { // not there; or not to be seen, and then the rename says why
+			return p
 		}
 	}
 }

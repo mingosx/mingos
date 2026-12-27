@@ -41,12 +41,6 @@ type limitsOut struct {
 	VersionLimit string `json:"version_limit"`
 }
 
-// keptDirs describes kept_dirs in an uninstall's result.
-const keptDirs = "mingos's own directories that are still there, which is no failure, each with path and reason: " +
-	string(install.NotEmpty) + ", something is in it; " +
-	string(install.Link) + ", a link is in its place, and stays; " +
-	string(install.NotRemoved) + ", nothing is seen in it, and the system did not remove it: error is what the system said"
-
 func help(id cli.Identity, base basedir.Env) HelpDoc {
 	h := HelpDoc{
 		Identity:    id,
@@ -55,7 +49,7 @@ func help(id cli.Identity, base basedir.Env) HelpDoc {
 		Relation:    "--help, -h, install --help and uninstall --help all print this document",
 		Words:       Words,
 		Options:     Options,
-		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), installed_commit, on_path, path_hint, shadowed_by, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept_dirs (" + keptDirs + "). An error: type error, code, message, hint, details",
+		Output:      "one JSON object on stdout, stderr silent; every output carries program, version, commit and modified. install: outcome (installed | already_installed), installed_commit, on_path, path_hint, shadowed_by, places. uninstall: outcome (uninstalled | already_uninstalled), removed, kept_dirs (mingos's own directories that are still there, which is no failure: something is in them, they are links, or the system did not remove them). An error: type error, code, message, hint, details",
 		ExitCodes:   cli.Exits,
 		ErrorCodes:  append(program.Codes, cli.Internal),
 		Formats: []formatOut{

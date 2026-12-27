@@ -39,8 +39,8 @@ var (
 		"wait until the other install or uninstall has ended, then run "+SameCommand)
 	CodeSelfUninstall = Codes.Add("self_uninstall", "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"run "+UninstallLine)
-	CodeInUse = Codes.Add("in_use", "Windows only: an uninstall could not remove the files details.paths names, and removed all the rest of mingos; Windows says somebody has them open, or denies access, which it says of a program still running and of a missing permission alike",
-		"close every mingos that is still open, older ones too (.mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are those: an update moved them aside while they ran); only if none is open, see to the permissions of what details.paths names; then run "+UninstallLine)
+	CodeNotRemoved = Codes.Add("not_removed", "an uninstall could not remove the files details.files names, each with its path and what the system said (error); it removed all the rest of mingos",
+		"if one of them is in use, first close the program that uses it (on Windows, .mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are older mingos programs, which an update moved aside: one that stays is mostly a mingos still open); else fix what its error says; then run "+UninstallLine)
 	CodeIOFailed = Codes.Add("io_failed", "reading or writing the file system failed (details: path, error); an install or uninstall that fails half way stops there and takes nothing back: the next run finishes it",
 		"fix what details.error says about details.path, then run "+SameCommand)
 )

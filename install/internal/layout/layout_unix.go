@@ -9,4 +9,4 @@ const (
 
 // Asides are the old files of target an install moved aside: none, a running
 // program's file is replaced where it is.
-func Asides(target string) ([]string, error) { return nil, nil }
+func Asides(target string) []string { return nil }
