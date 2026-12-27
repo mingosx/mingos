@@ -26,7 +26,8 @@ mode=$1
 main=https://raw.githubusercontent.com/mingosx/mingos/main/
 latest=https://github.com/mingosx/mingos/releases/latest/download/
 home=$RUNNER_TEMP/smoke-home
-mkdir -p "$home"
+tmp=$RUNNER_TEMP/smoke-tmp # %TEMP% of the lines on Windows
+mkdir -p "$home" "$tmp"
 
 if [ "$RUNNER_OS" = Windows ]; then
 	install=install.ps1 uninstall=uninstall.ps1 root=$home/Programs/mingos/mingos.exe
@@ -60,7 +61,7 @@ run() {
 	line=${line//"$main"/"$served"}
 	echo "$line"
 	case "$RUNNER_OS" in
-	Windows) USERPROFILE=$(cygpath -w "$home") LOCALAPPDATA=$(cygpath -w "$home") powershell.exe -NoProfile -NonInteractive -Command "$line" ;;
+	Windows) USERPROFILE=$(cygpath -w "$home") LOCALAPPDATA=$(cygpath -w "$home") TEMP=$(cygpath -w "$tmp") TMP=$(cygpath -w "$tmp") powershell.exe -NoProfile -NonInteractive -Command "$line" ;;
 	macOS) HOME=$home SHELL=/bin/zsh zsh -f -c "$line" ;;
 	*) HOME=$home SHELL=/bin/bash bash --noprofile --norc -c "$line" ;;
 	esac
@@ -101,6 +102,8 @@ latest) ;;
 	;;
 esac
 
+tmp=$tmp-own # what the public release's lines left is not this one's
+mkdir -p "$tmp"
 run "$install"
 version=$("$root" --version)
 echo "$version"
@@ -125,6 +128,12 @@ if [ -n "$left" ]; then
 	exit 1
 fi
 if [ "$RUNNER_OS" = Windows ]; then
+	# Left there, every update would add another copy of the installer to the user's disk.
+	left=$(cd "$tmp" && find . -name 'mingos-*' -prune)
+	if [ -n "$left" ]; then
+		echo "::error::the lines left in %TEMP%: $left"
+		exit 1
+	fi
 	left=$(powershell.exe -NoProfile -NonInteractive -Command '[Environment]::GetEnvironmentVariable("Path", "User")' | grep -i mingos || true)
 else
 	left=$(grep -rn mingos "$home" || true)
