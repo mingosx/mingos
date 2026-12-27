@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -194,7 +195,9 @@ func TestAMissingVariableIsNamedInTheHint(t *testing.T) {
 // that stays is no failure, and what is told of it is why. Oracle: exit 0 and,
 // of each of mingos's directories left, its place and the reason in kept_dirs:
 // something is in it, it is a link, or it is empty and the system did not
-// remove it, with what the system said — here for want of the right to write in the one above.
+// remove it, with what the system says of it, which it says to this test too:
+// here for want of the right to write in the one above, and on Windows because
+// somebody has it open.
 func TestAnUninstallSaysWhyADirectoryIsLeft(t *testing.T) {
 	type kept map[string]string // path to reason
 	for name, r := range map[string]struct {
@@ -213,14 +216,23 @@ func TestAnUninstallSaysWhyADirectoryIsLeft(t *testing.T) {
 		},
 		"empty, and not to be removed": {
 			func(t *testing.T, own string) error {
+				bin := filepath.Join(own, "bin")
+				if err := os.MkdirAll(bin, 0o755); err != nil {
+					return err
+				}
+				if runtime.GOOS == "windows" {
+					open, err := os.Open(bin)
+					t.Cleanup(func() { _ = open.Close() })
+					return err
+				}
 				t.Cleanup(func() { _ = os.Chmod(own, 0o755) }) // before the test's directory goes
-				return errors.Join(os.MkdirAll(filepath.Join(own, "bin"), 0o755), os.Chmod(own, 0o555))
+				return os.Chmod(own, 0o555)
 			},
 			func(own string) kept { return kept{filepath.Join(own, "bin"): "not_removed", own: "not_empty"} },
 		},
 	} {
-		if runtime.GOOS == "windows" && name != "someone else's file" {
-			continue // making a link takes a right of its own there, and the mode says nothing
+		if runtime.GOOS == "windows" && name == "a link" {
+			continue // making one takes a right of its own there
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -238,8 +250,16 @@ func TestAnUninstallSaysWhyADirectoryIsLeft(t *testing.T) {
 			got := kept{}
 			for _, k := range answer.Kept {
 				got[k.Path] = k.Reason
-				if (k.Reason == "not_removed") != (k.Error != "") {
-					t.Errorf("%+v; want what the system said of one it did not remove, and of no other", k)
+				said := ""
+				if k.Reason == "not_removed" {
+					var e *fs.PathError
+					if !errors.As(os.Remove(k.Path), &e) {
+						t.Fatalf("control: %s can be removed", k.Path)
+					}
+					said = e.Err.Error()
+				}
+				if (k.Error == "") != (said == "") || !strings.Contains(k.Error, said) {
+					t.Errorf("%+v; want in its error what the system says: %q", k, said)
 				}
 			}
 			if err != nil || code != 0 || answer.Outcome != "already_uninstalled" || !maps.Equal(got, r.want(own)) {
