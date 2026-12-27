@@ -1,5 +1,3 @@
-//go:build windows
-
 package install
 
 import (
@@ -8,7 +6,7 @@ import (
 	"os"
 
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // removesRunning says whether the system removes the file of a program that
@@ -34,7 +32,7 @@ func replacing(target string) []func() error {
 		func() error {
 			aside = layout.NextAside(target)
 			if err := os.Rename(target, aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return program.IOFailed("moving aside", target, err)
+				return cli.IOFailed("moving aside", target, err)
 			}
 			return nil
 		},

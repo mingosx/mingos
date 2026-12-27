@@ -7,52 +7,40 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/root/contract"
 )
 
 // job is one way a home changes: the word that does it, what that word
 // answers once it is done, the release whose files are there together, and its
-// steps, the home brought to where it begins, with what a kill does to the
-// process that takes them.
+// steps, the home brought to where it begins.
 type job struct {
 	word    string
 	done    Outcome
 	release string
-	steps   func(*testing.T, Config) (steps []func() error, kill func())
+	steps   func(*testing.T, Config) []func() error
 }
 
 var jobs = map[string]job{
-	"a first install": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) ([]func() error, func()) {
+	"a first install": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) []func() error {
 		return installSteps(t, c, "B")
 	}},
-	"an update": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) ([]func() error, func()) {
+	"an update": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) []func() error {
 		put(t, c, releaseOf("A"))
 		return installSteps(t, c, "B")
 	}},
-	"an uninstall": {"uninstall", AlreadyUninstalled, "A", func(t *testing.T, c Config) ([]func() error, func()) {
+	"an uninstall": {"uninstall", AlreadyUninstalled, "A", func(t *testing.T, c Config) []func() error {
 		put(t, c, releaseOf("A"))
-		held, err := lock.Acquire(c.Places.Lock, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return new(UninstallResult).removal(c, held), held.Release
+		return new(UninstallResult).removal(c)
 	}},
 }
 
-// installSteps are the steps of an install of the release commit, which is
-// killed with nothing but its lock file left behind.
-func installSteps(t *testing.T, c Config, commit string) ([]func() error, func()) {
+func installSteps(t *testing.T, c Config, commit string) []func() error {
 	t.Helper()
-	held, err := lock.Acquire(c.Places.Lock, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	s, err := look(c.of(commit), releaseOf(commit))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.steps(c.of(commit)), held.Release
+	return s.steps(c.of(commit))
 }
 
 // lines are what may be pasted next, before the uninstall that ends it all.
@@ -62,20 +50,11 @@ var lines = map[string]func(*testing.T, Config){
 	"another release":  func(t *testing.T, c Config) { put(t, c, releaseOf("C")) },
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「首装、更新停在任一步，写出的文件完整或截短 → 盘上没有写了
-// 一半的登记；再装同版、再装另一版都成」「首装、更新、卸载停在任一步 → 直接卸，自己的一个不剩」; 怎么做「命令最后换上」
-// 「倒着来，命令最先」「锁，空文件，卸载最后删」.
-// Oracle: each job stopped after each of its steps, nothing taken back; and
-// once more with the file that step wrote, whatever its name, cut short. No
-// step is seen to change more than one file, which would hide another place
-// to stop. No manifest is broken then, the command is there only with the
-// rest of its release, and none of the three files without the lock; the line
-// pasted next puts its release in place; and an uninstall leaves the home as
-// it was before the job. After its last step the job is done: its word says
-// so. The line that puts the command on the user's PATH is one of the steps
-// (intent 2026-12-27 贴一行就真装上 测什么「已装好也照样走到它」): after an install it
-// is there once, however far the job before had come, and after an uninstall
-// not at all.
+// A machine that goes down in the middle of a job must be put right by the line
+// pasted next, wherever the job was: each one is stopped after each of its steps,
+// and once more with the file that step wrote cut short. No step may change more
+// than one file: that would hide a place to stop. Stopped anywhere, no manifest is
+// broken, and the command is there only with the rest of its release.
 func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 	for name, job := range jobs {
 		for line := range lines {
@@ -104,8 +83,7 @@ func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote
 	dir := t.TempDir()
 	c := homeIn(t, dir)
 	before := tree(t, dir)
-	steps, kill := j.steps(t, c)
-	defer kill()
+	steps := j.steps(t, c)
 	all = len(steps)
 	file := ""
 	for i, step := range steps[:n] {
@@ -120,7 +98,6 @@ func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote
 			file = oneChange(t, was, tree(t, dir))
 		}
 	}
-	kill()
 	if cut {
 		info, err := os.Stat(file)
 		if err != nil {
@@ -131,15 +108,8 @@ func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote
 		}
 	}
 	noBrokenManifest(t, c)
-	if root, _ := os.ReadFile(c.Places.Root.Path); bytes.Equal(root, releaseOf(j.release).Files["mingos"]) {
+	if root, _ := os.ReadFile(c.command()); bytes.Equal(root, releaseOf(j.release).Files["mingos"]) {
 		holdsAll(t, c, releaseOf(j.release))
-	}
-	if _, err := os.Lstat(c.Places.Lock); err != nil {
-		for _, path := range c.files() {
-			if _, err := os.Lstat(path); err == nil {
-				t.Errorf("the lock is gone, and %s is there", path)
-			}
-		}
 	}
 	if n == all {
 		if got, err := words[j.word](c, releaseOf("B")); got != j.done {
@@ -195,18 +165,15 @@ func oneChange(t *testing.T, was, is map[string]entry) (wrote string) {
 // noBrokenManifest reads the components directory as the root does.
 func noBrokenManifest(t *testing.T, c Config) {
 	t.Helper()
-	dir := filepath.Dir(c.Places.Installer.Manifest)
+	dir := filepath.Dir(c.manifest())
 	entries, _ := os.ReadDir(dir) // none yet: no manifest either
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err == nil {
-			_, err = contract.Decode(data)
-		}
-		if err != nil {
-			t.Errorf("the manifest %s is broken: %v", e.Name(), err)
+		if _, bad := contract.Decode(data); err != nil || bad != nil {
+			t.Errorf("the manifest %s is broken: %v, %v", e.Name(), err, bad)
 		}
 	}
 }

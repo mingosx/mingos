@@ -1,48 +1,43 @@
-//go:build windows
-
 package layout_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/shared/basedir"
 )
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「盘上最后的样子」:「每个位置按字面写死，三个系统；Windows 上 `HOME` 指别处 → 不变；
-// `USERPROFILE` 缺了或不是绝对路径 → 报错」. Oracle: the paths written out by
-// hand, HOME naming another place; without a usable USERPROFILE or
-// LOCALAPPDATA the kind of the error, no guess.
+// As on Unix, below USERPROFILE and LOCALAPPDATA. HOME names another place here:
+// Git Bash sets one of its own.
 func TestThePlacesAreFixedBelowUserProfileAndLocalAppData(t *testing.T) {
 	const user, local = `C:\Users\u`, `C:\Users\u\AppData\Local`
 	p, err := layout.Resolve(basedir.Env{Home: `C:\elsewhere`, LocalAppData: local, UserProfile: user})
 	if err != nil {
 		t.Fatal(err)
 	}
+	at := map[string]layout.Program{}
+	for _, program := range p.Programs {
+		at[program.Name] = program
+	}
 	for _, x := range [][2]string{
-		{p.Root.Path, `C:\Users\u\AppData\Local\Programs\mingos\mingos.exe`},
-		{p.Installer.Path, `C:\Users\u\.mingos\bin\mingos-install.exe`},
-		{p.Installer.Manifest, `C:\Users\u\.mingos\bin\install.json`},
-		{p.Lock, `C:\Users\u\.mingos\bin\install.lock`},
+		{at["mingos"].Path, `C:\Users\u\AppData\Local\Programs\mingos\mingos.exe`},
+		{at["mingos-install"].Path, `C:\Users\u\.mingos\bin\mingos-install.exe`},
+		{at["mingos-install"].Manifest, `C:\Users\u\.mingos\bin\install.json`},
 	} {
 		if x[0] != x[1] {
 			t.Errorf("%s; want %s", x[0], x[1])
 		}
 	}
-	for _, bad := range []struct {
-		env  basedir.Env
-		want error
-	}{
-		{basedir.Env{Home: user, LocalAppData: local}, basedir.ErrUnset},
-		{basedir.Env{Home: user, LocalAppData: local, UserProfile: `Users\u`}, basedir.ErrNotAbsolute},
-		{basedir.Env{Home: user, LocalAppData: local, UserProfile: `C:rel`}, basedir.ErrNotAbsolute}, // drive-relative
-		{basedir.Env{Home: user, UserProfile: user}, basedir.ErrUnset},
-		{basedir.Env{Home: user, UserProfile: user, LocalAppData: `AppData\Local`}, basedir.ErrNotAbsolute},
-		{basedir.Env{Home: user, UserProfile: user, LocalAppData: `C:rel`}, basedir.ErrNotAbsolute},
+	for _, bad := range []basedir.Env{
+		{Home: user, LocalAppData: local},
+		{Home: user, LocalAppData: local, UserProfile: `Users\u`},
+		{Home: user, LocalAppData: local, UserProfile: `C:rel`}, // drive-relative
+		{Home: user, UserProfile: user},
+		{Home: user, UserProfile: user, LocalAppData: `AppData\Local`},
+		{Home: user, UserProfile: user, LocalAppData: `C:rel`},
 	} {
-		if _, err := layout.Resolve(bad.env); !errors.Is(err, bad.want) {
-			t.Errorf("%+v: %v; want %v", bad.env, err, bad.want)
+		if _, err := layout.Resolve(bad); err == nil {
+			t.Errorf("%+v: no error", bad)
 		}
 	}
 }

@@ -3,6 +3,7 @@
 package release_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -32,21 +33,49 @@ func root(t *testing.T, mode os.FileMode, end string) (rel release.Release, ran 
 
 var env = []string{"GIVEN=yes"}
 
-// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「退非 0、挂住 → 拒绝」; 怎么做「时限由调用方传，测试传短的」.
-// Oracle: release_wont_start, the hanging one long before it would end, and
-// its process, if it came to be, is gone.
+// A root that does not run must not be installed: the screen would say it is,
+// and the command then not start. Whoever sees it needs the cause as it was
+// said, and to know that nothing was installed; to paste the line again brings
+// the same program. Oracle: that, and the hanging one refused long before it
+// would end, its process, if it came to be, gone.
 func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
-	for name, end := range map[string]string{"exits 7": "exit 7", "hangs": "exec /bin/sleep 60"} {
+	for name, r := range map[string]struct{ end, said string }{
+		"exits 7":           {"exit 7", "exit status 7"},
+		"says why, exits 7": {"echo out of its mind >&2; exit 7", "out of its mind"},
+		"hangs":             {"/bin/sleep 35", "no answer"}, // a child, which outlives it and holds its output
+		"is not let run":    {"", "permission denied"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			rel, ran := root(t, 0o755, end)
+			rel, ran := root(t, 0o755, r.end)
+			path := filepath.Join(rel.Dir, "mingos_"+runtime.GOOS+"_"+runtime.GOARCH)
+			if r.end == "" { // one that only somebody else may execute
+				if err := os.Chmod(path, 0o601); err != nil {
+					t.Fatal(err)
+				}
+			}
+			limit := time.Minute // a busy machine takes its time to start one
+			if name == "hangs" {
+				limit = time.Second
+			}
 			began := time.Now()
-			err := rel.Starts(env, time.Second)
+			err := rel.Starts(env, limit)
 			var e *cli.Error
 			if !errors.As(err, &e) || e.Code != "release_wont_start" {
-				t.Errorf("got %v; want release_wont_start", err)
+				t.Fatalf("got %v; want release_wont_start", err)
+			}
+			details, _ := json.Marshal(e.Details) // as the caller gets them
+			var named struct{ Path string }
+			if _ = json.Unmarshal(details, &named); named.Path != path {
+				t.Errorf("details %s; want the path %s", details, path)
+			}
+			if !strings.Contains(e.Message, r.said) || !strings.Contains(e.Hint, "nothing was installed") {
+				t.Errorf("%q, hint %q; want %q and that nothing was installed", e.Message, e.Hint, r.said)
+			}
+			if strings.Contains(e.Hint, cli.InstallLine) || strings.Contains(e.Hint, "again") {
+				t.Errorf("hint %q; the same line brings the same program", e.Hint)
 			}
 			if took := time.Since(began); took > 30*time.Second {
-				t.Errorf("took %s with a limit of one second", took)
+				t.Errorf("took %s with a limit of %s", took, limit)
 			}
 			id, _ := os.ReadFile(ran)
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(id))); err == nil && syscall.Kill(pid, 0) == nil {
@@ -56,9 +85,8 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「下载来的程序没有执行权限 → 照样装成」; 怎么做「只跑根的
-// `--version`，看它自己结束、退 0」「不比第二遍」. Oracle: the root was run and
-// what it prints is not judged, whether or not it came executable.
+// A downloaded program comes without its execute bit: that must stop no
+// install.
 func TestARootThatEndsWithZeroStartsWithoutTheExecuteBitToo(t *testing.T) {
 	for name, mode := range map[string]os.FileMode{"executable": 0o755, "as downloaded": 0o644} {
 		t.Run(name, func(t *testing.T) {

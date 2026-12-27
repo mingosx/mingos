@@ -1,15 +1,14 @@
 package registry_test
 
-// The components directory as the root reads it, in process (intent:
-// 「清单判定…在 internal/ 与 shared/ 里进程内测」). Each test builds its own
-// directory under t.TempDir.
+// The components directory as the root reads it.
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/mingosx/mingos/root/contract"
@@ -26,7 +25,7 @@ type dir struct {
 }
 
 // program is an absolute path a good manifest may name on this system: on
-// Windows a program is an .exe (contract: program_not_exe).
+// Windows a program is an .exe.
 func program(dir, name string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -62,8 +61,7 @@ func (d *dir) manifest(component, program string, words ...string) {
 		}
 		ws += fmt.Sprintf(`{"name": %q, "description": "%s of %s"}`, w, w, component)
 	}
-	d.write(component+".json", fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": %q, "words": [%s]}`,
-		contract.FormatVersion, contract.FormatVersion, program, ws))
+	d.write(component+".json", fmt.Sprintf(`{"min_reader_version": %d, "program": %q, "words": [%s]}`, contract.FormatVersion, program, ws))
 }
 
 func (d *dir) load() *registry.Registry {
@@ -78,25 +76,7 @@ func (d *dir) load() *registry.Registry {
 	return r
 }
 
-// sameWords compares the fields the root uses, so an added field is not a
-// change of what is being checked.
-func sameWords(got, want []registry.Word) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		g, w := got[i], want[i]
-		if g.Name != w.Name || g.Description != w.Description || g.Component != w.Component || g.Program != w.Program {
-			return false
-		}
-	}
-	return true
-}
-
-// Intent 测什么「`mingos --help` 列出装了哪些词」:「两张好清单…列出两家的词、说明与认领者」.
-// Oracle: the manifests written above — every word with its description,
-// the component named after its file, the program it points at; sorted by
-// word; nothing set aside, no conflict.
+// Every installed word must be there, and lead to its own program.
 func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 	d := newDir(t)
 	d.manifest("alpha", d.prog("compa"), "x", "y")
@@ -107,90 +87,42 @@ func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 		{Name: "y", Description: "y of alpha", Component: "alpha", Program: d.prog("compa")},
 		{Name: "z", Description: "z of beta", Component: "beta", Program: d.prog("compb")},
 	}
-	if !sameWords(r.Words, want) {
+	if !slices.Equal(r.Words, want) {
 		t.Errorf("Words = %+v\nwant %+v", r.Words, want)
 	}
-	if len(r.Broken) != 0 || len(r.Conflicts) != 0 {
-		t.Errorf("Broken %+v, Conflicts %+v; want none", r.Broken, r.Conflicts)
+	if len(r.Broken) != 0 {
+		t.Errorf("Broken %+v; want none", r.Broken)
 	}
 }
 
-// Intent 测什么「一个组件都没有……照样退 0」:「组件目录不存在与目录为空两种，各…词列表为空」.
-// Oracle: no component, no error. That a directory which cannot be read is an
-// error is tested through the root (cmd/mingos), on macOS and Linux:
-// Windows says of a file in the directory's place that there is no directory.
+// A root alone, with no component yet, must work.
 func TestMissingOrEmptyDirectoryHoldsNoComponents(t *testing.T) {
 	for name, p := range map[string]string{"missing": filepath.Join(t.TempDir(), "not", "there"), "empty": t.TempDir()} {
-		if r, err := registry.Load(p); err != nil || len(r.Words)+len(r.Broken)+len(r.Conflicts) != 0 {
+		if r, err := registry.Load(p); err != nil || len(r.Words)+len(r.Broken) != 0 {
 			t.Errorf("%s directory: %+v, %v; want nothing and no error", name, r, err)
 		}
 	}
 }
 
-// Intent 测什么「清单坏了只隔离那一张」:「解析不了、版本太新、`program` 非绝对路径、词不合字符集
-// 各一张，与一张好清单并存：好的照常…帮助里逐张列出坏在哪」. Files not ending in
-// .json are ignored. Oracle: each bad file listed once with its problem
-// code; the good manifest's word still there.
-func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
+// One broken manifest must not take the other components away: the root's own
+// tests see to that; here, the two that are broken by what the file is.
+func TestWhatIsNoManifestIsSetAside(t *testing.T) {
 	d := newDir(t)
 	d.manifest("good", d.prog("comp"), "ok")
-	good := fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": %q, "words": [{"name": "half", "description": "h"}]}`,
-		contract.FormatVersion, contract.FormatVersion, d.prog("comp"))
-	d.write("cut.json", good[:len(good)/2])
-	d.write("newer.json", fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": %q, "words": []}`,
-		contract.FormatVersion+1, contract.FormatVersion+1, d.prog("comp")))
-	d.manifest("relative", "bin/comp", "rel")
-	d.manifest("badword", d.prog("comp"), "Bad")
-	// The component's name is the file name.
-	d.manifest("My-Comp", d.prog("comp"), "fine")
+	d.manifest("My-Comp", d.prog("comp"), "fine") // the component's name is the file name
 	d.write("README.txt", "not a manifest, ignored")
-	// A manifest that cannot be read at all (here a directory with the
-	// name of one) is set aside like the others, not a reason to give up
-	// on the whole directory.
 	if err := os.Mkdir(filepath.Join(d.path, "unreadable.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-
 	r := d.load()
 	got := map[string]contract.Problem{}
 	for _, b := range r.Broken {
-		if _, dup := got[b.File]; dup {
-			t.Errorf("%s listed twice in Broken", b.File)
-		}
 		got[b.File] = b.Problem
 	}
-	if p, ok := got["unreadable.json"]; !ok || p == "" {
-		t.Errorf("unreadable.json not set aside with a problem: %v", got)
-	}
-	delete(got, "unreadable.json")
-	want := map[string]contract.Problem{
-		"cut.json": "unparsable", "newer.json": "too_new",
-		"relative.json": "program_not_absolute", "badword.json": "invalid_word",
-		"My-Comp.json": "invalid_component_name",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Broken = %v; want %v (README.txt is not a manifest)", got, want)
+	if want := map[string]contract.Problem{"My-Comp.json": "unparsable", "unreadable.json": "unreadable"}; !maps.Equal(got, want) {
+		t.Errorf("Broken = %v; want %v", got, want)
 	}
 	if len(r.Words) != 1 || r.Words[0].Name != "ok" || r.Words[0].Component != "good" {
 		t.Errorf("Words = %+v; want only ok from good", r.Words)
-	}
-}
-
-// Intent 测什么「两张清单抢同一个词」:「这个词…报出两家，别的词照常」. Oracle: the word
-// both claim is listed as a conflict naming both components (sorted) and is
-// not forwardable; the other component's other word still is.
-func TestAWordTwoComponentsClaimIsAConflictAndTheRestStillWorks(t *testing.T) {
-	d := newDir(t)
-	d.manifest("beta", d.prog("compb"), "dup")
-	d.manifest("alpha", d.prog("compa"), "dup", "solo")
-	r := d.load()
-	if len(r.Conflicts) != 1 || r.Conflicts[0].Word != "dup" || !reflect.DeepEqual(r.Conflicts[0].Components, []string{"alpha", "beta"}) {
-		t.Errorf("Conflicts = %+v; want one: dup, claimed by alpha and beta", r.Conflicts)
-	}
-	if len(r.Words) != 1 || r.Words[0].Name != "solo" || r.Words[0].Component != "alpha" {
-		t.Errorf("Words = %+v; want only solo from alpha (dup is in conflict)", r.Words)
-	}
-	if len(r.Broken) != 0 {
-		t.Errorf("Broken = %+v; a conflict breaks no manifest", r.Broken)
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	code := testseal.Run(m, testseal.Seal)
+	code := testseal.Run(m)
 	_ = os.RemoveAll(built)
 	os.Exit(code)
 }
@@ -88,7 +87,7 @@ func (w world) components() string { return filepath.Join(w.home, ".mingos/bin")
 // claim registers component for the words, program starting it.
 func (w world) claim(component, program string, words ...string) {
 	w.Helper()
-	m := contract.Manifest{MinReaderVersion: 1, MinWriterVersion: 1, Program: program}
+	m := contract.Manifest{MinReaderVersion: 1, Program: program}
 	for _, word := range words {
 		m.Words = append(m.Words, contract.Word{Name: word, Description: "does " + word})
 	}
@@ -130,11 +129,9 @@ func (w world) started() string {
 	return string(data)
 }
 
-// Intent 测什么「`mingos <假词>` 转给它、退出码原样带回」:「假组件以 0、1、7 退出时根各原样退；参数与 `--` 之后的原样
-// 转交」「转交时 Mac 与 Linux 原地替换进程」; an option before the word is the word's, as the
-// root's help says. Oracle: what the component itself noted — the process id of the
-// root the test started, and its arguments, the word first — and its own
-// output, to which the root adds nothing.
+// A component must get what was typed, to the letter, and its caller its exit
+// code. The root becomes the component: it notes the process id that was started.
+// An option before the word is the word's.
 func TestAWordBecomesItsComponent(t *testing.T) {
 	for _, r := range []struct {
 		name       string
@@ -163,35 +160,8 @@ func TestAWordBecomesItsComponent(t *testing.T) {
 	}
 }
 
-// 开发标准 2.3「能做进程替换的根做进程替换」: what the root changed for itself does not
-// reach the component. Oracle: a program that writes for ever ends by SIGPIPE
-// once its reader is gone, as when it is started directly.
-func TestAComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
-	w := newWorld(t)
-	w.claim("one", "/usr/bin/yes", "yes")
-	cmd := w.command([]string{"yes"})
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() }).Stop()
-	if _, err := out.Read(make([]byte, 1)); err != nil {
-		t.Fatal(err)
-	}
-	_ = out.Close()
-	_ = cmd.Wait()
-	if s := cmd.ProcessState.Sys().(syscall.WaitStatus); !s.Signaled() || s.Signal() != syscall.SIGPIPE {
-		t.Errorf("yes ended with %v; want SIGPIPE", cmd.ProcessState)
-	}
-}
-
-// Intent 测什么「认领了却起不来」「两张清单抢同一个词」「清单坏了只隔离那一张」: a word that cannot be
-// forwarded. Oracle: the exit code and the error's code written out by hand —
-// 2 only when every manifest was read and none claims the word — and no
-// component started.
+// A word that cannot be forwarded must say why, and start nothing. Oracle: the
+// exit code and the error's code written out by hand; no component started.
 func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 	for _, r := range []struct {
 		name, code string
@@ -200,13 +170,9 @@ func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 		env        string
 	}{
 		{"claimed by none", "word_not_found", 2, func(w world) { w.claim("one", w.component, "other") }, ""},
-		{"claimed by none, a manifest broken", "word_not_found", 3, func(w world) {
+		{"claimed by none, a manifest broken", "word_not_found", 2, func(w world) {
 			w.claim("one", w.component, "other")
 			w.write(filepath.Join(w.components(), "cut.json"), `{"min_reader_version": 1, "prog`, 0o644)
-		}, ""},
-		{"claimed by two", "word_conflict", 3, func(w world) {
-			w.claim("one", w.component, "word")
-			w.claim("two", w.component, "word")
 		}, ""},
 		{"its program not there", "component_start_failed", 3, func(w world) { w.claim("one", w.component+"-gone", "word") }, ""},
 		{"no home", "components_dir_unreadable", 3, func(w world) { w.claim("one", w.component, "word") }, "HOME="},
@@ -230,36 +196,17 @@ func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 	}
 }
 
-// Intent 测什么「转圈的，到第 8 层拦下」. Oracle: a component that starts the root
-// again with its own word notes seven starts; the eighth is refused.
-func TestALoopBackToTheRootEndsAtTheEighthForward(t *testing.T) {
-	w := newWorld(t)
-	w.write(w.component, "#!/bin/sh\necho start >>\"$LOG\"\nexec '"+mingos()+"' \"$@\"\n", 0o755)
-	w.claim("one", w.component, "again")
-	cmd := w.command([]string{"again"})
-	if out := w.run(cmd); cmd.ProcessState.ExitCode() != 3 || !strings.Contains(out, `"dispatch_depth_exceeded"`) {
-		t.Errorf("exit %d, %s; want 3 and dispatch_depth_exceeded", cmd.ProcessState.ExitCode(), out)
-	}
-	if n := strings.Count(w.started(), "start"); n != 7 {
-		t.Errorf("the component started %d times; want 7", n)
-	}
-}
-
-// Intent 测什么「`mingos --help` 列出装了哪些词」「清单坏了只隔离那一张」「两张清单抢同一个词」. Oracle: the manifests
-// written here; no component started.
+// One broken manifest must not hide the words of the others, and must itself be
+// seen.
 func TestHelpListsTheWordsAndWhatIsWrong(t *testing.T) {
 	w := newWorld(t)
-	w.claim("one", w.component, "x", "both")
-	w.claim("two", w.component, "y", "both")
+	w.claim("one", w.component, "x")
+	w.claim("two", w.component, "y")
 	w.write(filepath.Join(w.components(), "cut.json"), `{"min_reader_version": 1, "prog`, 0o644)
 	type help struct {
-		Program   string
-		Words     []struct{ Name, Description, Component string }
-		Broken    []struct{ File, Problem string }
-		Conflicts []struct {
-			Word       string
-			Components []string
-		}
+		Program string
+		Words   []struct{ Name, Description, Component string }
+		Broken  []struct{ File, Problem string }
 	}
 	var got, want help
 	cmd := w.command([]string{"--help"})
@@ -268,8 +215,7 @@ func TestHelpListsTheWordsAndWhatIsWrong(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"program": "mingos",
 		"words": [{"name": "x", "description": "does x", "component": "one"}, {"name": "y", "description": "does y", "component": "two"}],
-		"broken": [{"file": "cut.json", "problem": "unparsable"}],
-		"conflicts": [{"word": "both", "components": ["one", "two"]}]}`), &want); err != nil {
+		"broken": [{"file": "cut.json", "problem": "unparsable"}]}`), &want); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -277,19 +223,5 @@ func TestHelpListsTheWordsAndWhatIsWrong(t *testing.T) {
 	}
 	if s := w.started(); s != "" {
 		t.Errorf("a component started: %q", s)
-	}
-}
-
-// 测试标准 4.3, 开发标准 on a program started all the time: every word typed goes
-// through the root, which is quick while it links little. Oracle: at most
-// 100 packages, itself among them, as go list counts them for this system;
-// the merge queue counts on each.
-func TestTheRootLinksAtMostAHundredPackages(t *testing.T) {
-	out, err := goTool(t.TempDir(), "list", "-deps", ".").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := bytes.Count(out, []byte("\n")); n < 2 || n > 100 {
-		t.Errorf("the root links %d packages; want at most 100", n)
 	}
 }

@@ -5,9 +5,8 @@
 #
 # It downloads this system's files of the release into a temporary directory
 # and starts the installer among them, which checks them and puts them in
-# place. With the argument uninstall (uninstall.sh) the installer takes mingos
-# away instead; the uninstall.sh of a release is this script with one line
-# replaced (.github/build.sh), so what it says must fit both. Everything is in
+# place. With the argument uninstall, which uninstall.sh gives, the installer
+# takes mingos away instead, so what this says must fit both. Everything is in
 # main, called on the last line: a script cut short runs nothing.
 
 # fetch downloads the release's file $1.
@@ -38,9 +37,11 @@ main() {
 	dir=$(mktemp -d "${TMPDIR:-/tmp}/mingos.XXXXXX")
 	trap 'rm -rf "$dir"' EXIT
 	trap 'exit 1' HUP INT TERM
-	echo "Downloading mingos, about 10 MB" >&2
+	echo "Downloading mingos" >&2
 	fetch SHA256SUMS
-	for name in FORMAT $(sed -n "s/^[0-9a-f]* [ *]\(.*_$system\)\$/\1/p" "$dir/SHA256SUMS"); do
+	# A bare name belongs to every system: 0.2.0 lists such a file, and its
+	# installer refuses a release without it. To go once 0.3.0 is public.
+	for name in $(sed -nE "s/^[0-9a-f]+  ([^_.]+|.*_$system)\$/\1/p" "$dir/SHA256SUMS"); do
 		fetch "$name"
 	done
 

@@ -8,9 +8,8 @@
 # a pipe, a failed download would end as a success that removed nothing.
 
 main() {
-	script=$(curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh) || exit
-	if [ -z "$script" ]; then
-		echo "install.sh came back empty; nothing was uninstalled" >&2
+	if ! script=$(curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh) || [ -z "$script" ]; then
+		echo "The download broke off. Paste the same line again." >&2
 		exit 1
 	fi
 	sh -c "$script" sh uninstall

@@ -3,24 +3,23 @@
 // runs by name, shared with every other tool (Programs). They are fixed below
 // the user's own directories: HOME on Unix (macOS and Linux), USERPROFILE and
 // LOCALAPPDATA on Windows, where HOME is not looked at (Git Bash sets one of
-// its own). It reads no environment itself: the entry of each program reads
-// the variables named below once and passes them in.
+// its own). It reads no environment by itself: the entry of each program has it
+// read once (Read) and passes the values in.
 //
 // Each program builds its own paths on these; the system path fragments and
 // the name of mingos's directory live here and nowhere else.
 package basedir
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 )
 
-// Names of the environment variables the entry reads and passes in.
+// Names of the environment variables read.
 const (
-	VarHome         = "HOME"
-	VarLocalAppData = "LOCALAPPDATA"
-	VarUserProfile  = "USERPROFILE"
+	varHome         = "HOME"
+	varLocalAppData = "LOCALAPPDATA"
+	varUserProfile  = "USERPROFILE"
 )
 
 // Env holds the values the entry read; an empty string means the variable
@@ -31,11 +30,10 @@ type Env struct {
 	UserProfile  string
 }
 
-// Errors Mingos and Programs report, matched with errors.Is.
-var (
-	ErrUnset       = errors.New("basedir: required variable is unset or empty")
-	ErrNotAbsolute = errors.New("basedir: variable is not an absolute path")
-)
+// Read is the Env that getenv, the entry's os.Getenv, gives.
+func Read(getenv func(string) string) Env {
+	return Env{Home: getenv(varHome), LocalAppData: getenv(varLocalAppData), UserProfile: getenv(varUserProfile)}
+}
 
 // Mingos returns mingos's own directory, which holds everything of mingos but
 // the command.
@@ -51,9 +49,9 @@ func Mingos(env Env) (string, error) {
 func below(name, dir string, elems ...string) (string, error) {
 	switch {
 	case dir == "":
-		return "", fmt.Errorf("%w: %s", ErrUnset, name)
+		return "", fmt.Errorf("%s is unset or empty", name)
 	case !filepath.IsAbs(dir):
-		return "", fmt.Errorf("%w: %s=%q", ErrNotAbsolute, name, dir)
+		return "", fmt.Errorf("%s is not an absolute path: %q", name, dir)
 	}
 	return filepath.Join(append([]string{dir}, elems...)...), nil
 }

@@ -1,21 +1,21 @@
 package main
 
-// The releases every system's tests install, built once from a copy of this
-// module committed into a throw-away git repository: the installer takes only
-// programs that carry the commit of a clean tree. The Unix tests' homes are in
-// harness_test.go, the Windows ones' in script_windows_test.go.
+// The releases every system's tests install, each built once by what builds the
+// ones for the public, .github/build.sh, for this system alone: a program it
+// leaves out is one no test here can install. They are made of a copy of this
+// module committed into a throw-away git repository, so that each has a commit
+// of its own. The Unix tests' homes are in harness_test.go, the Windows ones' in
+// script_windows_test.go.
 
 import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +24,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	code := testseal.Run(m, testseal.Seal)
+	code := testseal.Run(m)
 	if dir, err := buildDir(); err == nil {
 		_ = os.RemoveAll(dir)
 	}
@@ -38,7 +38,6 @@ const (
 	rootProg      = "mingos"
 	installerProg = "mingos-install"
 	sumsName      = "SHA256SUMS"
-	formatName    = "FORMAT"
 )
 
 // relName is program's file name in a release for this machine, written out
@@ -57,7 +56,7 @@ func projectRoot() (string, error) { return filepath.Abs(filepath.Join("..", "..
 // release is a built release, read-only by convention: tests change copies.
 type release struct {
 	dir    string
-	commit string // the commit both programs were built from
+	commit string // the commit its programs were built from
 	files  map[string][]byte
 }
 
@@ -102,7 +101,7 @@ func build(name, path, more string) (release, error) {
 		return release{}, err
 	}
 	src, out := filepath.Join(top, name, "src"), filepath.Join(top, name, "release")
-	if err := errors.Join(copySources(root, src), os.MkdirAll(out, 0o755)); err != nil {
+	if err := copySources(root, src); err != nil {
 		return release{}, err
 	}
 	if path != "" {
@@ -119,8 +118,7 @@ func build(name, path, more string) (release, error) {
 	for _, args := range [][]string{
 		{"git", "init", "-q"}, {"git", "add", "-A"},
 		{"git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", name},
-		{"go", "build", "-buildvcs=true", "-o", filepath.Join(out, relName(rootProg)), "./root/cmd/mingos"},
-		{"go", "build", "-buildvcs=true", "-o", filepath.Join(out, relName(installerProg)), "./install/cmd/mingos-install"},
+		{"bash", filepath.ToSlash(filepath.Join(root, ".github", "build.sh")), filepath.ToSlash(out), runtime.GOOS + "/" + runtime.GOARCH},
 		{"git", "rev-parse", "HEAD"},
 	} {
 		cmd := exec.Command(args[0], args[1:]...)
@@ -135,10 +133,12 @@ func build(name, path, more string) (release, error) {
 		}
 		commit = strings.TrimSpace(string(said))
 	}
-	if err := errors.Join(os.WriteFile(filepath.Join(out, formatName), []byte("1\n"), 0o644), writeSums(out)); err != nil {
-		return release{}, err
-	}
 	files, err := readFiles(out)
+	for _, program := range []string{rootProg, installerProg} {
+		if files[relName(program)] == nil {
+			err = errors.Join(err, fmt.Errorf(".github/build.sh built no %s", relName(program)))
+		}
+	}
 	return release{dir: out, commit: commit, files: files}, err
 }
 
@@ -175,18 +175,6 @@ func readFiles(dir string) (map[string][]byte, error) {
 		files[e.Name()], err = data, errors.Join(err, rerr)
 	}
 	return files, err
-}
-
-// writeSums writes SHA256SUMS for every other file in dir, as shasum -a 256
-// does.
-func writeSums(dir string) error {
-	files, err := readFiles(dir)
-	delete(files, sumsName)
-	sums := ""
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		sums += sha(files[name]) + "  " + name + "\n"
-	}
-	return errors.Join(err, os.WriteFile(filepath.Join(dir, sumsName), []byte(sums), 0o644))
 }
 
 func sha(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }

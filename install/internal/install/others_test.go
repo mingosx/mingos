@@ -56,11 +56,11 @@ func withAStranger(t *testing.T, test func(t *testing.T, c Config, dir string, s
 				start := tree(t, dir)
 				if installed {
 					put(t, c, releaseOf("A"))
-					if err := os.Remove(c.Places.Root.Path); err != nil {
+					if err := os.Remove(c.command()); err != nil {
 						t.Fatal(err)
 					}
 				}
-				puts(t, c.Places.Root.Path)
+				puts(t, c.command())
 				test(t, c, dir, start)
 			})
 		}
@@ -78,32 +78,51 @@ func refusesTheCommand(t *testing.T, c Config, outcome Outcome, err error) {
 	}
 	details, _ := json.Marshal(e.Details) // as the caller gets them
 	var named struct{ Path string }
-	if _ = json.Unmarshal(details, &named); named.Path != c.Places.Root.Path {
-		t.Errorf("details %s; want them to name %s", details, c.Places.Root.Path)
+	if _ = json.Unmarshal(details, &named); named.Path != c.command() {
+		t.Errorf("details %s; want them to name %s", details, c.command())
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「别人的脚本、别的 Go 程序、文件夹、链接、半截的命令
-// → 装拒绝并点名，除锁以外一个字节不动」. Oracle: the code and the place it
-// names; the home as it was, but for the lock and its directory.
+// Somebody else's program in the command's place must not be written over.
+// Oracle: the code and the place it names; the home as it was.
 func TestWhatIsNotMingosAtTheCommandsPlaceStopsAnInstall(t *testing.T) {
 	withAStranger(t, func(t *testing.T, c Config, dir string, _ map[string]entry) {
 		before := tree(t, dir)
 		outcome, err := words["install"](c, releaseOf("B"))
 		refusesTheCommand(t, c, outcome, err)
-		sameTree(t, apartFromTheLock(c, dir, before), apartFromTheLock(c, dir, tree(t, dir)))
+		sameTree(t, before, tree(t, dir))
 	})
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「卸把自己的卸净、报错、不退 0、说出它在哪」. Oracle: the
-// code and the place it names; what is there as it was; and of all else only
-// what was there before mingos, the lock gone too.
+// Somebody else's program in the command's place must survive an uninstall, and
+// the uninstall must not end as if the command were gone.
 func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.T) {
 	withAStranger(t, func(t *testing.T, c Config, dir string, start map[string]entry) {
+		kept := filepath.Join(c.own(), "note", "notes.jsonl")
+		write(t, kept, "its owner's")
 		before := tree(t, dir)
 		outcome, err := words["uninstall"](c, releaseOf("B"))
 		refusesTheCommand(t, c, outcome, err)
-		for p := c.Places.Root.Path; p != dir; p = filepath.Dir(p) {
+		// He keeps that program, and sees this each time: it has to say that
+		// mingos is gone all the same, and what stays of it, to a program too.
+		var e *cli.Error
+		if errors.As(err, &e) && (!strings.Contains(e.Message, "mingos itself is gone") || !strings.Contains(e.Message, c.own())) {
+			t.Errorf("%q; want it to say that mingos is gone, and to name %s, which stays", e.Message, c.own())
+		}
+		said, _ := json.Marshal(e)
+		var stays struct {
+			Details struct {
+				KeptDirs []string `json:"kept_dirs"`
+				PathHint string   `json:"path_hint"`
+			}
+		}
+		if _ = json.Unmarshal(said, &stays); !slices.Contains(stays.Details.KeptDirs, c.own()) || (stays.Details.PathHint != "") != (c.onPath(t) > 0) {
+			t.Errorf("%s; want kept_dirs to name %s, and path_hint to tell of a line that stays", said, c.own())
+		}
+		for p := kept; p != dir; p = filepath.Dir(p) {
+			start[p] = before[p]
+		}
+		for p := c.command(); p != dir; p = filepath.Dir(p) {
 			start[p] = before[p]
 		}
 		if p := filepath.Join(dir, startUpFile); runtime.GOOS != "windows" { // the directory is not empty: its line stays
@@ -113,9 +132,8 @@ func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.
 	})
 }
 
-// Intent 2026-12-27 搬进一个文件夹 他要什么「命令只要还认得出是 mingos，改过也换、也删」. Oracle: an installed
-// root with more at its end, which leaves its build information as it was: an
-// install puts the release's own there, an uninstall takes it away.
+// A command changed after it was installed, but mingos still, must not lock its
+// owner out of updating and uninstalling.
 func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
 	for line, paste := range lines {
 		t.Run(line, func(t *testing.T) {
@@ -123,7 +141,7 @@ func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
 			c := homeIn(t, dir)
 			before := tree(t, dir)
 			put(t, c, releaseOf("B"))
-			write(t, c.Places.Root.Path, string(goProgram(rootPackage, "B"))+"changed")
+			write(t, c.command(), string(goProgram(rootPackage, "B"))+"changed")
 			paste(t, c)
 			if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
 				t.Errorf("uninstall: %q, %v; want %q", r.Outcome, err, Uninstalled)
@@ -133,17 +151,15 @@ func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「自己文件夹里别人放的文件」:「卸完都在」. Oracle: a file of
-// someone else's beside the manifest and one a directory above it, there
-// through an update and an uninstall; the uninstall lists the directories it
-// left; and of mingos nothing else is.
+// What a user or a later component keeps in ~/.mingos must survive an update and
+// an uninstall, and the uninstall must say where it is.
 func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	dir := t.TempDir()
 	c := homeIn(t, dir)
 	want := tree(t, dir)
 	put(t, c, releaseOf("A"))
-	beside := filepath.Dir(c.Places.Installer.Manifest)
-	theirs := []string{filepath.Join(beside, "later.json"), filepath.Join(c.own(), "settings.json")}
+	beside := filepath.Dir(c.manifest())
+	theirs := []string{filepath.Join(beside, "later.json"), filepath.Join(c.own(), "note", "notes.jsonl")}
 	for _, p := range theirs {
 		write(t, p, "someone else's")
 	}
@@ -168,10 +184,8 @@ func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	sameTree(t, want, tree(t, dir))
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「自己文件夹里别人放的文件」:「`~/.mingos` 是链接、那头有东西 → 链接与内容都在」; 怎么做
-// 「`~/.mingos` 是用户自己做的链接时不删链接」. Oracle: a home whose directory of mingos is a link to a
-// directory elsewhere, with a file in it or empty: through an install and an
-// uninstall both, and what the link leads to, are as they were.
+// Somebody who keeps ~/.mingos on another disk by a link must find the link and
+// what it leads to as they were.
 func TestALinkInTheDirectorysPlaceStays(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return // making a link takes a right of its own there

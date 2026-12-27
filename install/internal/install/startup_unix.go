@@ -36,15 +36,18 @@ var startUpFiles = append([]string{".zshrc", ".bashrc"}, bashLogin...)
 // nobody.
 func startUpFileOf(c Config) string {
 	switch shell := filepath.Base(c.Shell); {
-	case shell == "zsh" && (c.ZDotDir == "" || sameFile(c.ZDotDir, c.Home)):
+	case shell == "zsh" && (c.ZDotDir == "" || sameFile(c.ZDotDir, c.Places.Home)):
 		return ".zshrc"
 	case shell == "bash" && runtime.GOOS == "darwin":
 		// Made beside a .profile, a .bash_profile would hide it from bash.
 		there := slices.IndexFunc(bashLogin, func(name string) bool {
-			_, err := os.Stat(filepath.Join(c.Home, name))
+			_, err := os.Stat(filepath.Join(c.Places.Home, name))
 			return err == nil
 		})
-		return bashLogin[max(there, 0)]
+		if there < 0 {
+			return ".bash_profile"
+		}
+		return bashLogin[there]
 	case shell == "bash":
 		return ".bashrc"
 	}
@@ -55,17 +58,18 @@ func startUpFileOf(c Config) string {
 // has its directory already: then it is the user who put it there. It returns
 // what to tell the user, "" when there is nothing to do.
 func addToPath(c Config) string {
-	if onPath, _ := lookPath(c.PathList, c.Places.Root.Path); onPath {
+	if onPath, _ := lookPath(c.PathList, c.Places.Command().Path); onPath {
 		return ""
 	}
 	name, why := startUpFileOf(c), "your shell reads no start-up file that mingos knows"
 	if name != "" {
-		added, err := addLine(filepath.Join(c.Home, name))
+		added, err := addLine(filepath.Join(c.Places.Home, name))
 		switch {
 		case err == nil && added:
 			return "Added " + programsDir + " to PATH in ~/" + name + openWindow
 		case err == nil:
-			return "~/" + name + " already adds " + programsDir + " to PATH" + openWindow
+			return "~/" + name + " already adds " + programsDir + " to PATH" + openWindow +
+				"\nhint: if it is still not found, your shell reads another start-up file: move the line that ends in # mingos there"
 		}
 		why = "~/" + name + " could not be changed: " + reason(err)
 	}
@@ -104,7 +108,7 @@ func withoutLine(text string) string {
 // startUpPath is where the start-up file name really is: a link is followed,
 // so that it stays one when the file is replaced.
 func startUpPath(c Config, name string) string {
-	path := filepath.Join(c.Home, name)
+	path := filepath.Join(c.Places.Home, name)
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		return target
 	}
@@ -134,7 +138,7 @@ func takeOffPath(c Config, tell func(string)) []func() error {
 			switch {
 			case errors.Is(err, fs.ErrNotExist), err == nil && rest == string(data):
 				return nil
-			case err == nil && inUse(filepath.Dir(c.Places.Root.Path)):
+			case err == nil && inUse(filepath.Dir(c.Places.Command().Path)):
 				tell("~/" + name + " still adds " + programsDir + " to PATH: that directory is not empty, and what is in it may need the line")
 				return nil
 			case err == nil:

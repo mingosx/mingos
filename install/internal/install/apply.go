@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // steps are what an install writes, in order: what a stopped run left is
@@ -18,9 +18,11 @@ import (
 func (todo *changes) steps(c Config) []func() error {
 	steps := clearPathLeftovers(c)
 	if len(todo.files) > 0 { // else it is the same release again, which writes nothing in mingos's places
-		for _, path := range []string{c.Places.Installer.Path, c.Places.Installer.Manifest, c.Places.Root.Path} {
-			for _, p := range leftovers(path) {
-				steps = append(steps, func() error { return tryRemove(p) })
+		for _, p := range c.Places.Programs {
+			for _, path := range p.Files() {
+				for _, left := range leftovers(path) {
+					steps = append(steps, func() error { return tryRemove(left) })
+				}
 			}
 		}
 	}
@@ -63,7 +65,7 @@ func tryRemove(path string) error {
 func making(dir string) func() error {
 	return func() error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return program.IOFailed("making the directory", dir, err)
+			return cli.IOFailed("making the directory", dir, err)
 		}
 		return nil
 	}
@@ -76,7 +78,7 @@ func writing(f file) func() error {
 	return func() error {
 		tmp := layout.TempName(f.path)
 		if err := writeNew(tmp, f.data, f.mode); err != nil {
-			return program.IOFailed("writing", tmp, err)
+			return cli.IOFailed("writing", tmp, err)
 		}
 		return nil
 	}
@@ -98,7 +100,7 @@ func writeNew(path string, data []byte, mode fs.FileMode) error {
 func renaming(target string) func() error {
 	return func() error {
 		if err := os.Rename(layout.TempName(target), target); err != nil {
-			return program.IOFailed("renaming into place", target, err)
+			return cli.IOFailed("renaming into place", target, err)
 		}
 		return nil
 	}

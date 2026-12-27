@@ -1,36 +1,37 @@
-// Package contract is the root's contract with the components: the format
-// of the manifest each component has in the components directory, where that
-// directory is, and the two variables the root sets when it starts a
-// component. FORMAT.md beside this file describes the format in prose;
-// components import this package instead of writing the format again.
+// Package contract is the root's contract with the components: what the root
+// is known by, the format of the manifest each component has in the components
+// directory, and where that directory is. FORMAT.md beside this file describes
+// it in prose; components import this package instead of writing the format
+// again.
 package contract
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
 
 	"github.com/mingosx/mingos/shared/basedir"
 )
 
+// Name is the root's program name, the command a person types.
+const Name = "mingos"
+
+// ProgramOf is the name of a component's program.
+func ProgramOf(component string) string { return Name + "-" + component }
+
+// Package is the import path of the root's main package, and what an installer
+// knows the installed command by. The install line runs the newest release's
+// installer over whatever command is there, however old. So the release that
+// changes this path, and every one after it, must take both paths for the root's
+// until no machine has a command of the old one: an installer that knows only the
+// new path neither updates nor uninstalls those. A release in between that knows
+// both is no help: a machine may never have run it.
+const Package = "github.com/mingosx/mingos/root/cmd/mingos"
+
 // FormatVersion is the manifest format version this code reads and writes.
 const FormatVersion = 1
-
-// Version is the version of the contract between the root and a component;
-// the root hands it to every component it starts, in EnvVersion.
-const Version = "1"
-
-// Variables the root sets in a component's environment. A component takes
-// both out of its own at start-up (Take), so that no process it starts
-// inherits them.
-const (
-	EnvDepth   = "MINGOS_DISPATCH_DEPTH"
-	EnvVersion = "MINGOS_CONTRACT_VERSION"
-)
 
 // Word is one word a component claims.
 type Word struct {
@@ -42,7 +43,6 @@ type Word struct {
 // directory.
 type Manifest struct {
 	MinReaderVersion int    `json:"min_reader_version"`
-	MinWriterVersion int    `json:"min_writer_version"`
 	Program          string `json:"program"`
 	Words            []Word `json:"words"`
 }
@@ -50,36 +50,11 @@ type Manifest struct {
 // Problem says why a manifest is not used.
 type Problem string
 
-// The problems a manifest can have; Problems describes each.
 const (
-	ProblemUnreadable           Problem = "unreadable"
-	ProblemTooNew               Problem = "too_new"
-	ProblemUnparsable           Problem = "unparsable"
-	ProblemUnknownField         Problem = "unknown_field"
-	ProblemProgramNotAbsolute   Problem = "program_not_absolute"
-	ProblemProgramNotExe        Problem = "program_not_exe"
-	ProblemInvalidWord          Problem = "invalid_word"
-	ProblemInvalidComponentName Problem = "invalid_component_name"
+	ProblemUnreadable Problem = "unreadable" // the file cannot be read at all
+	ProblemTooNew     Problem = "too_new"    // min_reader_version is above FormatVersion
+	ProblemUnparsable Problem = "unparsable" // anything else that is not as FORMAT.md has it
 )
-
-// ProblemInfo says when a manifest has a problem.
-type ProblemInfo struct {
-	Problem Problem `json:"problem"`
-	Meaning string  `json:"meaning"`
-}
-
-// Problems is the one table of the problems: of a manifest with several, the
-// first here is told. Too new is one whose two versions can be read.
-var Problems = []ProblemInfo{
-	{ProblemUnreadable, "the file cannot be read at all: a link to nothing, a directory, no permission"},
-	{ProblemTooNew, "min_reader_version is above the format version this reader knows"},
-	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object; text that is not UTF-8; or a known field of the wrong type"},
-	{ProblemUnknownField, "a field this format version does not know, in a manifest not written by a newer version"},
-	{ProblemProgramNotAbsolute, "program is not an absolute path"},
-	{ProblemProgramNotExe, "on Windows, program does not end in .exe"},
-	{ProblemInvalidWord, "a word outside ^[a-z][a-z0-9]*$, or a word listed twice"},
-	{ProblemInvalidComponentName, "the component's name, the file name without .json, is outside ^[a-z][a-z0-9]*$"},
-}
 
 // Error is a manifest that is not used, and why.
 type Error struct {
@@ -87,62 +62,48 @@ type Error struct {
 	Detail  string
 }
 
-func (e *Error) Error() string { return string(e.Problem) + ": " + e.Detail }
-
-func refuse(p Problem, format string, args ...any) error {
-	return &Error{Problem: p, Detail: fmt.Sprintf(format, args...)}
+func unparsable(format string, args ...any) *Error {
+	return &Error{ProblemUnparsable, fmt.Sprintf(format, args...)}
 }
 
-// Decode judges one manifest. A manifest that is not used comes back as a
-// *Error. The versions are judged before anything else (a manifest from a
-// newer format is too new, whatever else is in it). Then a key held twice in
-// any object makes the manifest unparsable, whoever wrote it — readers differ
-// in which copy they keep, so no copy is trusted — and so does text that is
-// not UTF-8. A field this version does not know, one spelled in another
-// letter case included, is refused unless a newer version wrote the manifest,
-// in which case it is ignored.
-func Decode(data []byte) (Manifest, error) {
-	type versions struct { // the name an error gives
-		Reader *int `json:"min_reader_version"`
-		Writer *int `json:"min_writer_version"`
+// Decode judges one manifest, its version before the other fields: a newer
+// format may have another shape. A field this version does not know is
+// ignored, so that one can be added without shutting older readers out. A key
+// held twice is refused, since readers differ in which copy they keep.
+func Decode(data []byte) (Manifest, *Error) {
+	type version struct { // the name an error gives
+		Reader int `json:"min_reader_version"`
 	}
-	var v versions
-	if err := json.Unmarshal(data, &v, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
-		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
-	}
-	if v.Reader == nil || v.Writer == nil {
-		return Manifest{}, refuse(ProblemUnparsable, "min_reader_version and min_writer_version must both be present")
-	}
-	if *v.Reader > FormatVersion {
-		return Manifest{}, refuse(ProblemTooNew, "min_reader_version %d is above %d, the version this reader knows", *v.Reader, FormatVersion)
+	var v version
+	err := json.Unmarshal(data, &v)
+	switch {
+	case err != nil:
+		return Manifest{}, unparsable("%v", err)
+	case v.Reader < 1:
+		return Manifest{}, unparsable("min_reader_version is missing or below 1")
+	case v.Reader > FormatVersion:
+		return Manifest{}, &Error{ProblemTooNew, fmt.Sprintf("min_reader_version %d is above %d, the version this reader knows", v.Reader, FormatVersion)}
 	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
+		return Manifest{}, unparsable("%v", err)
 	}
-	if *v.Writer <= FormatVersion {
-		// Read again: nothing else is wrong with it.
-		err := json.Unmarshal(data, new(Manifest), json.RejectUnknownMembers(true))
-		if unknown, is := errors.AsType[*json.SemanticError](err); is {
-			return Manifest{}, refuse(ProblemUnknownField, "%s is not a field of format version %d", unknown.JSONPointer, FormatVersion)
-		}
-	}
-	if err := checkProgram(m.Program); err != nil {
-		return Manifest{}, err
-	}
-	return m, checkWords(m.Words)
+	return m, m.check()
 }
 
-func checkWords(words []Word) error {
-	seen := map[string]bool{}
-	for _, w := range words {
+// check judges what the types leave open. Whether the program starts is known
+// only when the root starts it.
+func (m Manifest) check() *Error {
+	switch {
+	case !filepath.IsAbs(m.Program):
+		return unparsable("program %q is not an absolute path", m.Program)
+	case runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(m.Program), ".exe"): // all that a child process takes as it is
+		return unparsable("program %q does not end in .exe", m.Program)
+	}
+	for _, w := range m.Words {
 		if !ValidName(w.Name) {
-			return refuse(ProblemInvalidWord, "word %q is not a lower-case letter followed by lower-case letters and digits", w.Name)
+			return unparsable("word %q is not a lower-case letter followed by lower-case letters and digits", w.Name)
 		}
-		if seen[w.Name] {
-			return refuse(ProblemInvalidWord, "word %q is listed twice", w.Name)
-		}
-		seen[w.Name] = true
 	}
 	return nil
 }
@@ -173,27 +134,4 @@ func ComponentsDir(env basedir.Env) (string, error) {
 		return "", err
 	}
 	return filepath.Join(own, "bin"), nil
-}
-
-// Take reads the root's two variables from env: the depth, 0 when it is not
-// there or no non-negative decimal number, which the root never writes; and
-// returns env without them, in its original order. When a variable appears
-// more than once, the first counts and every copy is removed.
-func Take(env []string) (depth int, rest []string) {
-	seen := false
-	rest = make([]string, 0, len(env))
-	for _, kv := range env {
-		k, v, _ := strings.Cut(kv, "=")
-		switch {
-		case k == EnvDepth && !seen:
-			seen = true
-			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				depth = n
-			}
-		case k == EnvVersion, k == EnvDepth: // the version, or a later copy
-		default:
-			rest = append(rest, kv)
-		}
-	}
-	return depth, rest
 }

@@ -6,7 +6,6 @@ package install
 import (
 	"debug/macho"
 	"encoding/binary"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -17,8 +16,8 @@ import (
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/release"
-	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // shared are the directories of a home that belong to every program, not to
@@ -66,29 +65,43 @@ func onlyShared(t *testing.T, dir string) {
 	}
 }
 
+// program is the one so named in the table of the programs.
+func (c Config) program(name string) *layout.Program {
+	i := slices.IndexFunc(c.Places.Programs, func(p layout.Program) bool { return p.Name == name })
+	return &c.Places.Programs[i]
+}
+
+func (c Config) command() string   { return c.program("mingos").Path }
+func (c Config) installer() string { return c.program("mingos-install").Path }
+func (c Config) manifest() string  { return c.program("mingos-install").Manifest }
+
 // own is the directory that holds everything of mingos but the command.
-func (c Config) own() string { return filepath.Dir(filepath.Dir(c.Places.Installer.Path)) }
+func (c Config) own() string { return filepath.Dir(filepath.Dir(c.installer())) }
 
 // startUpFile is the start-up file of the homes here, on Unix.
 const startUpFile = ".zshrc"
 
-// files are the three files an install puts in place.
-func (c Config) files() []string {
-	return []string{c.Places.Root.Path, c.Places.Installer.Path, c.Places.Installer.Manifest}
+// files are all the files an install puts in place.
+func (c Config) files() (files []string) {
+	for _, p := range c.Places.Programs {
+		files = append(files, p.Files()...)
+	}
+	return files
 }
 
 // of is c for the installer of the release commit: the words it registers
 // are its own.
 func (c Config) of(commit string) Config {
-	c.Places.Installer.Words = []contract.Word{{Name: "install", Description: wordOf(commit)}}
+	c.Places.Programs = slices.Clone(c.Places.Programs)
+	c.program("mingos-install").Words = []cli.Word{{Name: "install", Description: wordOf(commit)}}
 	return c
 }
 
 func wordOf(commit string) string { return "the word of " + commit }
 
-// rootPackage is the main package of the root, written out and not taken
-// from the code under test: the commands people have installed carry it, so an
-// installer that knows only another path refuses every one of them (intent 2026-12-27 搬进一个文件夹 怎么做「测试样本里的路径按字面写、不引用它，一改就红」).
+// rootPackage is the main package of the root, written out and not taken from the
+// code under test: the commands people have installed carry it, and an installer
+// that knows only another path refuses every one of them.
 const rootPackage = "github.com/mingosx/mingos/root/cmd/mingos"
 
 // releaseOf is a judged release: a root that is only its build information,
@@ -167,7 +180,7 @@ func tree(t *testing.T, dir string) map[string]entry {
 		switch {
 		case e.info.Mode()&fs.ModeSymlink != 0:
 			e.content, err = os.Readlink(p)
-		case !d.IsDir() && e.info.Size() > 0: // the lock is empty, and Windows lets nobody read it while it is held
+		case !d.IsDir():
 			var data []byte
 			data, err = os.ReadFile(p)
 			e.content = string(data)
@@ -198,35 +211,4 @@ func sameTree(t *testing.T, before, after map[string]entry) {
 			t.Errorf("%s is there, and was not", p)
 		}
 	}
-}
-
-// apartFromTheLock takes the lock and the directories it lies in out of a
-// tree of dir: an install that changes nothing may still make those.
-func apartFromTheLock[V any](c Config, dir string, all map[string]V) map[string]V {
-	for p := c.Places.Lock; p != dir; p = filepath.Dir(p) {
-		delete(all, p)
-	}
-	return all
-}
-
-// glance is a tree in the least time: of a file its size and time, of a
-// directory that it is there. What goes away meanwhile is told, no failure.
-func glance(c Config, dir string) map[string]string {
-	all := map[string]string{}
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		var info fs.FileInfo
-		if err == nil {
-			info, err = os.Lstat(p)
-		}
-		switch {
-		case err != nil:
-			all[p] = err.Error()
-		case info.IsDir():
-			all[p] = "a directory"
-		default:
-			all[p] = fmt.Sprint(info.Mode(), info.Size(), info.ModTime())
-		}
-		return nil
-	})
-	return apartFromTheLock(c, dir, all)
 }

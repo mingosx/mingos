@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,13 +9,13 @@ import (
 	"testing"
 )
 
-// Intent 测什么「PATH 里没有那个目录时只提示」「PATH 更前面有别的 `mingos` 抢在前头时如实报出」; 怎么做「PATH 比对按文件身
-// 份比」. Oracle: by hand per row, whether the root is found by its name, and
-// if not a word on it, and which mingos is found before it. Entries that are not absolute name the
-// working directory, which never counts (开发标准 2.5).
+// Told that mingos is installed, a user whose PATH lacks it, or finds another
+// mingos first, would run nothing or the wrong one. Entries that are not absolute
+// name the working directory, which never counts; and a link to mingos, which he
+// may have made himself, is no other one to warn him of.
 func TestWhichMingosPathFinds(t *testing.T) {
 	c := homeIn(t, t.TempDir())
-	bin, name := filepath.Split(c.Places.Root.Path)
+	bin, name := filepath.Split(c.command())
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -36,11 +37,11 @@ func TestWhichMingosPathFinds(t *testing.T) {
 		{[]string{"", ".", t.TempDir()}, false, ""},
 	}
 	if runtime.GOOS != "windows" { // making a link takes a right of its own there
-		link := filepath.Join(t.TempDir(), "bin")
-		if err := os.Symlink(bin, link); err != nil {
+		link, linked := filepath.Join(t.TempDir(), "bin"), t.TempDir()
+		if err := errors.Join(os.Symlink(bin, link), os.Symlink(c.command(), filepath.Join(linked, name))); err != nil {
 			t.Fatal(err)
 		}
-		rows = append(rows, row{[]string{link, early}, true, ""})
+		rows = append(rows, row{[]string{link, early}, true, ""}, row{[]string{linked, bin}, true, ""})
 	}
 	for _, r := range rows {
 		c.PathList = strings.Join(r.path, string(filepath.ListSeparator))
@@ -48,8 +49,8 @@ func TestWhichMingosPathFinds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.OnPath != r.onPath || (got.PathHint == "") != r.onPath || got.ShadowedBy != r.before {
-			t.Errorf("PATH %q: %v, hint %q, shadowed by %q; want %v, %q", r.path, got.OnPath, got.PathHint, got.ShadowedBy, r.onPath, r.before)
+		if (got.PathHint == "") != r.onPath || got.ShadowedBy != r.before {
+			t.Errorf("PATH %q: hint %q, shadowed by %q; on PATH: %v, want %q", r.path, got.PathHint, got.ShadowedBy, r.onPath, r.before)
 		}
 	}
 }

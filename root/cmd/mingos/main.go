@@ -8,21 +8,18 @@ package main
 import (
 	"os"
 
+	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/root/internal/command"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
 func main() {
-	cli.Main(command.Name, func(o cli.Output) int {
+	cli.Main(contract.Name, func(o cli.Output) int {
 		return command.Run(o, command.Input{
 			Args: os.Args[1:],
-			Base: basedir.Env{
-				Home:         os.Getenv(basedir.VarHome),
-				LocalAppData: os.Getenv(basedir.VarLocalAppData),
-				UserProfile:  os.Getenv(basedir.VarUserProfile),
-			},
-			Env: os.Environ(),
+			Base: basedir.Read(os.Getenv),
+			Env:  os.Environ(),
 		})
 	})
 }

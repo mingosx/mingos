@@ -3,18 +3,19 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"testing"
+
+	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「丢了执行权限的也算」:「命令或安装程序没了执行权限 → 再贴就能敲」. Oracle: one
-// of the installed programs without any execute bit, its content as it was, as
-// a backup restored or another disk leaves it; the same release again says
-// installed and the owner may run it.
+// A home restored from a backup may have lost every execute bit: the next line
+// must put it right, not say that all is there already.
 func TestAProgramThatLostItsExecuteBitIsPutRight(t *testing.T) {
 	for name, place := range map[string]func(Config) string{
-		"the command":   func(c Config) string { return c.Places.Root.Path },
-		"the installer": func(c Config) string { return c.Places.Installer.Path },
+		"the command":   func(c Config) string { return c.command() },
+		"the installer": func(c Config) string { return c.installer() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := homeIn(t, t.TempDir())
@@ -30,5 +31,19 @@ func TestAProgramThatLostItsExecuteBitIsPutRight(t *testing.T) {
 				t.Errorf("%s is still not to be run: %v, %v", place(c), info.Mode(), err)
 			}
 		})
+	}
+}
+
+// Nobody may be told that mingos is gone while its command, which could not be
+// looked at, is still there.
+func TestAnUninstallThatCannotReadTheCommandFails(t *testing.T) {
+	c := homeIn(t, t.TempDir())
+	put(t, c, releaseOf("A"))
+	if err := os.Chmod(c.command(), 0); err != nil {
+		t.Fatal(err)
+	}
+	var e *cli.Error
+	if r, err := Uninstall(c); !errors.As(err, &e) || e.Code != "io_failed" {
+		t.Errorf("got %q, %v; want io_failed", r.Outcome, err)
 	}
 }

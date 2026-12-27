@@ -7,28 +7,21 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「装与卸真的半路失败 → 报错、不退 0，松开后再贴、再卸都
-// 成」. The steps test walks the steps itself; this is the words' own way
-// through them. Oracle: each installed file in turn can be neither replaced
-// nor removed (pin), so that a word fails there, whatever it did before: an
-// install with io_failed; an uninstall with not_removed, that file named with
-// what the system says of it, which it says to this test too, and all the rest
-// of mingos gone. Let go, the line pasted next puts its release in place, and an
-// uninstall leaves the home as it was. On macOS and Windows only: an ordinary
-// user of Linux can pin no file.
+// A word that really fails half way must say so, and the next line must put it
+// right. Each installed file in turn is pinned: neither replaced nor removed. On
+// macOS and Windows only: an ordinary user of Linux can pin no file.
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	for name, word := range words {
 		for stuck, place := range map[string]func(Config) string{
-			"the root":      func(c Config) string { return c.Places.Root.Path },
-			"the installer": func(c Config) string { return c.Places.Installer.Path },
-			"the manifest":  func(c Config) string { return c.Places.Installer.Manifest },
+			"the root":      func(c Config) string { return c.command() },
+			"the installer": func(c Config) string { return c.installer() },
+			"the manifest":  func(c Config) string { return c.manifest() },
 		} {
 			for line, paste := range lines {
 				t.Run(name+" stuck at "+stuck+", then "+line, func(t *testing.T) {
@@ -58,30 +51,17 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 贴一行就真装上 [补]「卸载时命令是别人的、又有文件删不掉，两样一次说全，不让人修好一样再撞下一样」.
-// Oracle: another program in the command's place and the installer pinned:
-// one failure whose message, which is all a person sees, and whose details
-// both name the two paths, the first as not mingos; its hint has a word for
-// each; and not target_not_ours, which says that all the rest is gone.
-func TestAnUninstallSaysAtOnceAllThatIsLeft(t *testing.T) {
+// Whoever uninstalls at a terminal sees the message alone: a file it leaves out
+// is one he never learns of. Oracle: two files pinned, both in it.
+func TestAnUninstallNamesEveryFileThatStays(t *testing.T) {
 	c := homeIn(t, t.TempDir())
 	put(t, c, releaseOf("A"))
-	write(t, c.Places.Root.Path, "a script")
-	pin(t, c.Places.Installer.Path)
+	pin(t, c.installer())
+	pin(t, c.manifest())
 	_, err := Uninstall(c)
 	var e *cli.Error
-	if !errors.As(err, &e) || e.Code == "target_not_ours" {
-		t.Fatalf("got %v; want a failure that says both", err)
-	}
-	details, _ := json.Marshal(e.Details) // as the caller gets them
-	for _, path := range []string{c.Places.Root.Path, c.Places.Installer.Path} {
-		quoted, _ := json.Marshal(path)
-		if !strings.Contains(e.Message, path) || !strings.Contains(string(details), string(quoted)) {
-			t.Errorf("%q, details %s; want both to name %s", e.Message, details, path)
-		}
-	}
-	if !strings.Contains(e.Message, c.Places.Root.Path+" is not mingos") || !regexp.MustCompile(`\bmove\b.*\bclose\b|\bclose\b.*\bmove\b`).MatchString(e.Hint) {
-		t.Errorf("%q, hint %q; want the other program told from mingos's files, and what to do about each", e.Message, e.Hint)
+	if !errors.As(err, &e) || e.Code != "not_removed" || !strings.Contains(e.Message, c.installer()) || !strings.Contains(e.Message, c.manifest()) {
+		t.Errorf("got %v; want not_removed, naming %s and %s", err, c.installer(), c.manifest())
 	}
 }
 
@@ -89,7 +69,7 @@ func TestAnUninstallSaysAtOnceAllThatIsLeft(t *testing.T) {
 // left the one at path alone, and names it.
 func onlyLeft(t *testing.T, c Config, path string, err error) {
 	t.Helper()
-	for _, p := range append(c.files(), c.Places.Lock) {
+	for _, p := range c.files() {
 		if _, lerr := os.Lstat(p); (lerr == nil) != (p == path) {
 			t.Errorf("%s: %v; want %s left and no other", p, lerr, path)
 		}

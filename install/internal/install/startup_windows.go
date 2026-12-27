@@ -1,5 +1,3 @@
-//go:build windows
-
 package install
 
 import (
@@ -21,7 +19,7 @@ var (
 // mingos's own, so an entry for it in the user's Path is all there is to look
 // for. It returns what to tell the user, "" when there is nothing to do.
 func addToPath(c Config) string {
-	dir := filepath.Dir(c.Places.Root.Path)
+	dir := filepath.Dir(c.Places.Command().Path)
 	added, err := editPath(c.PathKey, func(path string) string {
 		switch {
 		case withoutEntry(path, dir) != path:
@@ -31,7 +29,7 @@ func addToPath(c Config) string {
 		}
 		return path + ";" + dir
 	})
-	onPath, _ := lookPath(c.PathList, c.Places.Root.Path)
+	onPath, _ := lookPath(c.PathList, c.Places.Command().Path)
 	switch {
 	case added:
 		return "Added " + dir + " to your user Path" + openWindow
@@ -50,7 +48,7 @@ func clearPathLeftovers(Config) []func() error { return nil }
 // takeOffPath is the step that takes the command's directory out of the
 // user's Path. No uninstall fails by it: tell says that it stays, and why.
 func takeOffPath(c Config, tell func(string)) []func() error {
-	dir := filepath.Dir(c.Places.Root.Path)
+	dir := filepath.Dir(c.Places.Command().Path)
 	return []func() error{func() error {
 		if _, err := editPath(c.PathKey, func(path string) string { return withoutEntry(path, dir) }); err != nil {
 			tell("warning: your user Path could not be changed: " + err.Error() +

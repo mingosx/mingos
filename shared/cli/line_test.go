@@ -1,0 +1,60 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/mingosx/mingos/shared/cli"
+)
+
+type did struct{ Did string }
+
+func (did) Human() string { return "" }
+
+// What a person typed must be done as he wrote it, or told as wrong and nothing
+// done: passed over in silence, it leaves him believing that it counted. Who asks
+// for help or the version must get it, and never the word. Every component's
+// command line goes through here, so none tests this again.
+func TestACommandLineIsDoneAsWrittenOrNotAtAll(t *testing.T) {
+	do := func(line cli.Line) (cli.Result, error) {
+		return did{strings.TrimSpace(line.Word + " " + line.Argument + " " + line.Values["--in"])}, nil
+	}
+	help := cli.Help{Words: []cli.Word{{Name: "note", Argument: "TEXT", Options: []cli.Option{{Name: "--in", Value: "DIR"}}}, {Name: "list"}}}
+	does := map[string]func(cli.Line) (cli.Result, error){"note": do, "list": do, "unlisted": do}
+	for args, want := range map[string]string{
+		"list": "list", "note hello": "note hello", "note hello --in d": "note hello d", "note --in d hello": "note hello d",
+		"note --in=d hello": "note hello d", "note --in --help hello": "note hello --help", "note -- --in": "note --in", "list --": "list",
+
+		"": "usage", "frob": "usage", "unlisted": "usage", "--frob": "usage", "note": "usage", "note hello there": "usage", "note hello --on d": "usage",
+		"note hello --in": "usage", "note -- hello --in d": "usage", "list hello": "usage", "list --in d": "usage", "list -- --help": "usage",
+
+		"--help": "help", "-h": "help", "note --help": "help", "note --in d --help": "help", "--help list": "help", "list -h": "help",
+		"--version": "version", "list --version": "version", "--version note": "version",
+	} {
+		var out bytes.Buffer
+		code := cli.Output{Stdout: &out}.Run(strings.Fields(args), help, does)
+		var said struct {
+			Did, Code, Hint, Usage string
+			Version                *string
+		}
+		if err := json.Unmarshal(out.Bytes(), &said); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		got := said.Did
+		switch {
+		case code == 2 && said.Code == "usage" && strings.Contains(said.Hint, "--help"):
+			got = "usage"
+		case code != 0:
+			got = "a failure"
+		case strings.Contains(said.Usage, "mingos note TEXT"):
+			got = "help"
+		case got == "" && said.Version != nil:
+			got = "version"
+		}
+		if got != want {
+			t.Errorf("%q: %s; want %s (exit %d, %s)", args, got, want, code, out.Bytes())
+		}
+	}
+}

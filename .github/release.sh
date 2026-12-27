@@ -4,7 +4,7 @@
 #   bash .github/release.sh unused <tag>
 #                        stops unless GitHub says there is no such tag
 #   bash .github/release.sh draft <tag> <commit> <dir>
-#                        makes the draft of the fourteen files in <dir>, in place
+#                        makes the draft of the files in <dir>, in place
 #                        of any older draft of the tag, and prints its id,
 #                        its list and the list's fingerprint once GitHub
 #                        holds what <dir> does
@@ -13,9 +13,10 @@
 #                        fingerprint; on a release public already it only
 #                        reads
 #
-# The list is what he is shown and says yes to: a line with the tag, the
-# commit and whether it is a prerelease, then each file's fingerprint and
-# name. A draft whose tag or commit was changed since has another list.
+# The list is what the repository's owner is shown and says yes to: a line with
+# the tag, the commit and whether it is a prerelease, then each file's
+# fingerprint and name. A draft whose tag or commit was changed since has
+# another list.
 set -euo pipefail
 export LC_ALL=C
 
@@ -26,7 +27,7 @@ fail() {
 	exit 1
 }
 
-fingerprint() { shasum -a 256 <<<"$1" | cut -d ' ' -f 1; }
+fingerprint() { sha256sum <<<"$1" | cut -d ' ' -f 1; }
 
 # list prints the list of release $1 as GitHub holds it.
 list() {
@@ -65,7 +66,7 @@ mingos ${tag}，由本仓库的发版工作流从提交 $commit 编出。每个�
 		-f name="$tag" -f body="$notes" -F draft=true -F prerelease=false --jq .id)
 	gh release upload "$tag" --repo "$repo" -- "$dir"/*
 	want="$tag $commit prerelease=false
-$(cd "$dir" && shasum -a 256 -- * | sed 's/^/sha256:/')"
+$(cd "$dir" && sha256sum -- * | sed 's/^/sha256:/')"
 	got=$(list "$id")
 	if [ "$got" != "$want" ]; then
 		diff <(echo "$want") <(echo "$got") || true

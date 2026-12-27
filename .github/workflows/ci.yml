@@ -58,15 +58,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULT: ${{ needs.test.result }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             [ "$HEAD_REPO" = "$REPO" ] || { echo "::error::a change request from a fork is not taken"; exit 1; }
             echo "not tested here: the merge queue runs the tests on every system"
             exit 0
           fi
-          echo "results: $RESULTS"
-          [ -n "$RESULTS" ] || exit 1
-          for r in $RESULTS; do
-            [ "$r" = success ] || exit 1
-          done
+          echo "the tests: $RESULT"
+          [ "$RESULT" = success ]

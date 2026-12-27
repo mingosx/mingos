@@ -4,17 +4,18 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mingosx/mingos/install/internal/layout"
+	"github.com/mingosx/mingos/root/contract"
 )
 
 // openWindow ends what is told of a PATH that is right in new windows only.
-const openWindow = "\nhint: open a new terminal window, then run\n      " + layout.RootName + " --version"
+const openWindow = "\nhint: open a new terminal window, then run\n      " + contract.Name + " --version"
 
 // lookPath says whether a PATH entry is the root's directory — the same
 // directory however spelled: a trailing slash, a link, other case where the
 // disk folds it — and which mingos, if any, PATH finds before it. Entries
 // that are not absolute paths (an empty one, ".") name the working
-// directory, which never counts.
+// directory, which never counts. A link to the root, which a user may have made
+// himself where every window finds it, is the root: a warning would be false.
 func lookPath(pathList, root string) (onPath bool, shadowedBy string) {
 	dir, name := filepath.Dir(root), filepath.Base(root)
 	for _, entry := range filepath.SplitList(pathList) {

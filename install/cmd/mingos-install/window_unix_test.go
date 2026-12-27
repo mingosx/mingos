@@ -9,11 +9,9 @@ import (
 	"testing"
 )
 
-// Intent 2026-12-27 贴一行就真装上 他要什么「装完新开窗口就能敲」; 测什么「干净家目录装完，起一个新的 zsh、bash…→ 敲得到」, 「已
-// 有 `.profile`、不新建 `.bash_profile`、原来的配置仍生效」. Oracle: the system's own shells, started as its
-// terminals start them (login shells on macOS, not on Linux) with only the
-// home and the system's directories: they run the one installed, by its
-// commit, and what the owner's file set is still set. zsh: on macOS only.
+// Installed, mingos must be found by its name in a window opened next, and what
+// the owner's start-up file set must still be set. The shells are started as the
+// system's terminals start them: login shells on macOS, not on Linux.
 func TestANewWindowFindsTheInstalledCommand(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")

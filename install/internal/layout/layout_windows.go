@@ -1,5 +1,3 @@
-//go:build windows
-
 package layout
 
 import (
@@ -7,12 +5,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+
+	"github.com/mingosx/mingos/root/contract"
 )
 
-const (
-	rootFile      = `mingos\mingos.exe` // below basedir.Programs
-	installerFile = "mingos-install.exe"
-)
+// Exe ends a program's file name.
+const Exe = ".exe"
+
+const commandFile = contract.Name + `\` + contract.Name + Exe // below basedir.Programs
 
 // aside is the name of an old file of target moved aside, with its number: a
 // running program's file can be renamed, but neither replaced nor removed.
