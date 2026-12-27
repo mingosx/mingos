@@ -70,7 +70,6 @@ const (
 type Result struct {
 	Outcome         Outcome `json:"outcome"`
 	InstalledCommit string  `json:"installed_commit"` // the commit of the release now in place
-	OnPath          bool    `json:"on_path"`          // a PATH entry is the root's directory
 	PathHint        string  `json:"path_hint"`        // what became of the user's PATH and what to do now, as a person reads it; "" when nothing is to do
 	ShadowedBy      string  `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
 }
@@ -93,7 +92,7 @@ func Install(c Config, rel release.Release) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Command().Path)
+	_, r.ShadowedBy = lookPath(c.PathList, c.Places.Command().Path)
 	return r, nil
 }
 
@@ -179,8 +178,8 @@ func stranger(p layout.Program) (kind string, err error) {
 		return "symlink", nil
 	case info.IsDir():
 		return "directory", nil
-	case !info.Mode().IsRegular():
-		return "other", nil
+	case !info.Mode().IsRegular(): // a pipe, say: reading it would wait for ever
+		return "file", nil
 	}
 	data, err := os.ReadFile(p.Path)
 	if err != nil {

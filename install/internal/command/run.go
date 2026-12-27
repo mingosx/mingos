@@ -18,7 +18,8 @@ import (
 // versionLimit bounds the trial run of a release's root.
 const versionLimit = 15 * time.Second
 
-// Input is everything the entry read from the outside world.
+// Input is what the entry hands down: all it read from the outside world, and
+// PathKey, which is always the same there and another in a test.
 type Input struct {
 	Args     []string    // the arguments after the program name
 	Base     basedir.Env // the variables the base directories are built on

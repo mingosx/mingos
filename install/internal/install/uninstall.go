@@ -79,7 +79,7 @@ func (r *UninstallResult) removal(c Config) []func() error {
 	for _, p := range slices.Backward(c.Places.Programs) {
 		for _, path := range slices.Backward(p.Files()) {
 			for _, left := range leftovers(path) {
-				steps = append(steps, func() error { r.gone(left, os.Remove(left)); return nil })
+				steps = append(steps, func() error { r.removeFile(left); return nil })
 			}
 			steps = append(steps, func() error { return r.remove(p, path) })
 		}
@@ -102,16 +102,16 @@ func (r *UninstallResult) remove(p layout.Program, path string) error {
 		r.inTheWay = kind
 		return nil
 	}
-	err = os.Remove(path)
-	if r.gone(path, err) {
+	if r.removeFile(path) {
 		r.Outcome = Uninstalled
 	}
 	return nil
 }
 
-// gone says whether a removal of the file at path that ended with err took
-// it away. One the system did not remove is told of when all the rest is done.
-func (r *UninstallResult) gone(path string, err error) bool {
+// removeFile removes the file at path and says whether it did. One the system
+// does not remove is told of when all the rest is done.
+func (r *UninstallResult) removeFile(path string) bool {
+	err := os.Remove(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		r.left = append(r.left, leftFile{path, err.Error()})
 	}
