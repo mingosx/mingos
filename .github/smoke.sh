@@ -6,7 +6,9 @@
 #
 #   bash .github/smoke.sh page <dir>
 #                        the draft stage: the public release first, by the
-#                        line as it is; then, over it, the lines and this
+#                        line as it is (0.2.0 is uninstalled again: it kept
+#                        its files elsewhere, and what comes after does not
+#                        know them); then, over it, the lines and this
 #                        checkout's scripts, their two addresses replaced by
 #                        a local server's; it serves the scripts and the
 #                        release in <dir>, the run's own files
@@ -56,7 +58,7 @@ run() {
 	line=${line//"$main"/"$served"}
 	echo "$line"
 	case "$RUNNER_OS" in
-	Windows) LOCALAPPDATA=$(cygpath -w "$home") powershell.exe -NoProfile -NonInteractive -Command "$line" ;;
+	Windows) USERPROFILE=$(cygpath -w "$home") LOCALAPPDATA=$(cygpath -w "$home") powershell.exe -NoProfile -NonInteractive -Command "$line" ;;
 	macOS) HOME=$home zsh -f -c "$line" ;;
 	*) HOME=$home bash --noprofile --norc -c "$line" ;;
 	esac
@@ -68,7 +70,12 @@ page)
 	# The line ends well even when its script did not come (the shell's
 	# pipe): only the root's answer says the public release is there.
 	run "$install"
-	"$root" --version
+	public=$("$root" --version)
+	echo "$public"
+	# To be deleted once a later version is the public one.
+	if [[ $public == *'"version":"0.2.0"'* ]]; then
+		run "$uninstall"
+	fi
 	local_page "$2"
 	;;
 latest) ;;
@@ -85,8 +92,13 @@ if [[ $version != *"\"commit\":\"$COMMIT\""* ]]; then
 	echo "::error::the installed root is not of $COMMIT"
 	exit 1
 fi
+# What looks for leftovers below looks in the right home only if this is there.
+if [ ! -f "$home/.mingos/bin/install.json" ]; then
+	echo "::error::the install line put no .mingos/bin/install.json into $home"
+	exit 1
+fi
 run "$uninstall"
-left=$(cd "$home" && find . -name 'mingos*')
+left=$(cd "$home" && find . -name '*mingos*')
 if [ -n "$left" ]; then
 	echo "::error::the uninstall line left $left"
 	exit 1

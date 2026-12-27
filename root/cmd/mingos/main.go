@@ -20,6 +20,7 @@ func main() {
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
 				LocalAppData: os.Getenv(basedir.VarLocalAppData),
+				UserProfile:  os.Getenv(basedir.VarUserProfile),
 			},
 			Env: os.Environ(),
 		})

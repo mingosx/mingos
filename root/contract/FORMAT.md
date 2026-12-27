@@ -1,18 +1,19 @@
 # The component manifest, format version 1
 
-The root, `mingos`, owns this format. A component tells the root which
-words it answers to by putting one manifest into the components directory;
-the root reads every manifest on each call and forwards a word to the
-program that claims it. The Go package beside this file
+The root, `mingos`, owns this format. One manifest in the components
+directory tells the root which words a component answers to; the root reads
+every manifest on each call and forwards a word to the program that claims
+it. The Go package beside this file
 (`github.com/mingosx/mingos/root/contract`) reads and judges manifests
 (`Decode`, `ValidName`), says where the directory is (`ComponentsDir`) and
 takes what the root adds out of a component's environment (`Take`).
 
 ## Where
 
-One directory per user: `$HOME/.local/share/mingos/components` on macOS and
-Linux, `%LOCALAPPDATA%\mingos\components` on Windows; one that does not
-exist holds no component.
+One directory per user: `$HOME/.mingos/bin` on macOS and Linux,
+`%USERPROFILE%\.mingos\bin` on Windows; one that does not exist holds no
+component. Only the install component writes there, manifests and programs
+side by side: a component does not put its own manifest there.
 
 ## One file per component
 
@@ -104,9 +105,10 @@ exactly once:
    command definition.
 2. `program` is a stable real path; an upgrade replaces the file in
    place.
-3. An upgrade has two commit points, the program and the manifest: when
-   words are added, replace the program first; when words are removed,
-   replace the manifest first; both at once takes three steps.
+3. An upgrade, which the install component carries out, has two commit
+   points, the program and the manifest: when words are added, replace the
+   program first; when words are removed, replace the manifest first; both
+   at once takes three steps.
 4. At start-up, take both variables out of its own environment before
    starting anything (`Take` does, and gives the depth), so that a
    session it starts that calls `mingos` again begins counting from 1.

@@ -7,6 +7,6 @@ const (
 	installerFile = "mingos-install"
 )
 
-// Leftovers are the fixed names an interrupted run of the installer may
-// leave beside target on this system; a later run clears exactly these.
-func Leftovers(target string) []string { return []string{TempName(target)} }
+// Asides are the old files of target an install moved aside: none, a running
+// program's file is replaced where it is.
+func Asides(target string) []string { return nil }

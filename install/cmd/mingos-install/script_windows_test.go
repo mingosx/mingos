@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,7 +103,8 @@ func newWinWorld(t *testing.T) *winWorld {
 	t.Helper()
 	base := t.TempDir()
 	w := &winWorld{t: t, home: filepath.Join(base, "home"), local: filepath.Join(base, "local"), tmp: filepath.Join(base, "tmp"), cwd: filepath.Join(base, "cwd")}
-	for _, d := range []string{w.home, w.local, w.tmp, w.cwd} {
+	// Programs is every program's: an uninstall leaves it, empty too.
+	for _, d := range []string{w.home, filepath.Join(w.local, "Programs"), w.tmp, w.cwd} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -119,9 +121,15 @@ func scriptOf(line string) string {
 // The installer's places, written out.
 func (w *winWorld) root() string { return filepath.Join(w.local, "Programs", "mingos", "mingos.exe") }
 func (w *winWorld) installer() string {
-	return filepath.Join(w.local, "mingos", "programs", "mingos-install.exe")
+	return filepath.Join(w.own(), "bin", "mingos-install.exe")
 }
-func (w *winWorld) lock() string { return filepath.Join(w.local, "mingos", "install.lock") }
+func (w *winWorld) manifest() string { return filepath.Join(w.own(), "bin", "install.json") }
+func (w *winWorld) lock() string     { return filepath.Join(w.own(), "bin", "install.lock") }
+func (w *winWorld) own() string      { return filepath.Join(w.home, ".mingos") }
+
+// elsewhere is where HOME points, which Git Bash sets and nothing of mingos
+// may follow.
+func (w *winWorld) elsewhere() string { return filepath.Join(filepath.Dir(w.home), "elsewhere") }
 
 // env is the environment Windows gives a new process of this user — asked
 // of Windows, not of this process, which the sealing module strips — with
@@ -143,7 +151,7 @@ func (w *winWorld) env() []string {
 	// looked for below is only in the default one.
 	all := (&exec.Cmd{SysProcAttr: &syscall.SysProcAttr{Token: token}}).Environ()
 	drive := filepath.VolumeName(w.home)
-	own := []string{"USERPROFILE=" + w.home, "HOMEDRIVE=" + drive, "HOMEPATH=" + strings.TrimPrefix(w.home, drive), // PowerShell 5.1's $HOME is the last two
+	own := []string{"USERPROFILE=" + w.home, "HOME=" + w.elsewhere(), "HOMEDRIVE=" + drive, "HOMEPATH=" + strings.TrimPrefix(w.home, drive), // PowerShell 5.1's $HOME is the last two
 		"LOCALAPPDATA=" + w.local, "APPDATA=" + filepath.Join(w.home, "roaming"), "TEMP=" + w.tmp, "TMP=" + w.tmp}
 	named := func(env []string, name string) bool {
 		return slices.ContainsFunc(env, func(kv string) bool {
@@ -213,30 +221,43 @@ func (w *winWorld) done(p *page, line, when string) {
 }
 
 // nothingLeft checks the temporary and the working directory and the
-// profile hold nothing but what Windows itself puts there.
+// profile hold nothing but what Windows itself puts there and mingos's own
+// directory, which tree looks into; and that nothing is where HOME points.
 func (w *winWorld) nothingLeft() {
 	w.t.Helper()
-	windowsOwn := []string{"roaming", "AppData", "half.txt"} // half.txt: this file's own
+	known := []string{"roaming", "AppData", "half.txt", ".mingos"} // half.txt: this file's own
 	for _, dir := range []string{w.tmp, w.cwd, w.home} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if !slices.Contains(windowsOwn, e.Name()) && !strings.HasPrefix(e.Name(), "__PSScriptPolicyTest_") {
+			if !slices.Contains(known, e.Name()) && !strings.HasPrefix(e.Name(), "__PSScriptPolicyTest_") {
 				w.bad("%s is left in the test's %s", e.Name(), filepath.Base(dir))
 			}
 		}
 	}
+	if _, err := os.Lstat(w.elsewhere()); err == nil {
+		w.bad("%s was made: HOME was followed", w.elsewhere())
+	}
 }
 
-// tree is every entry below %LOCALAPPDATA% but Windows' and PowerShell's
-// own (Microsoft, Temp): a file with its time and fingerprint.
+// tree is mingos's directory, if it is there, and every entry below it and
+// below %LOCALAPPDATA% but Windows' and PowerShell's own (Microsoft, Temp): a
+// file with its time and fingerprint.
 func (w *winWorld) tree() map[string]string {
 	s := map[string]string{}
-	_ = filepath.WalkDir(w.local, func(p string, d fs.DirEntry, err error) error {
-		rel, _ := filepath.Rel(w.local, p)
+	w.look(s, w.local)
+	if _, err := os.Lstat(w.own()); err == nil {
+		w.look(s, w.own())
+	}
+	return s
+}
+
+func (w *winWorld) look(s map[string]string, dir string) {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(filepath.Dir(w.home), p)
 		switch {
 		case err != nil:
 			s[rel] = err.Error()
-		case rel == "Microsoft" || rel == "Temp":
+		case p == filepath.Join(w.local, "Microsoft") || p == filepath.Join(w.local, "Temp"):
 			return fs.SkipDir
 		case d.IsDir():
 			s[rel] = "directory"
@@ -247,7 +268,6 @@ func (w *winWorld) tree() map[string]string {
 		}
 		return nil
 	})
-	return s
 }
 
 func (w *winWorld) same(before map[string]string) {
@@ -281,10 +301,10 @@ func (w *winWorld) answers(rel release) {
 }
 
 // others puts other programs' files beside where mingos goes, one of them
-// in the directory that holds its data and its lock.
+// in its own directory and one in the command's.
 func (w *winWorld) others() {
 	w.t.Helper()
-	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt"), filepath.Join(w.local, "mingos", "test", "record.json")} {
+	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt"), filepath.Join(w.own(), "settings.json"), filepath.Join(filepath.Dir(w.root()), "notes.txt")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			w.t.Fatal(err)
 		}
@@ -319,12 +339,18 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	}
 	w.same(before)
 	w.end()
+	// Intent 2026-12-27 搬进一个文件夹 [补]「不给 `--from` 是用法错，退 2」, through the root.
+	w.script = "mingos.exe install"
+	if code := w.run(&w.out, w.root(), "install"); code != 2 || !strings.Contains(w.out, `"usage"`) {
+		w.bad("exited %d; want 2 and usage", code)
+	}
+	w.end()
 	w.done(pb, installLine, "over an older release")
 	w.answers(b)
 	w.end()
 	for _, when := range []string{"over an install, others' files beside it", "over an install", "with nothing installed"} {
-		if when == "over an install" { // nobody else's file beside the lock: its directory goes too
-			if err := os.RemoveAll(filepath.Join(w.local, "mingos")); err != nil {
+		if when == "over an install" { // nobody else's file in the two directories: they go too
+			if err := errors.Join(os.RemoveAll(w.own()), os.RemoveAll(filepath.Dir(w.root()))); err != nil {
 				t.Fatal(err)
 			}
 			empty = w.tree()
@@ -346,8 +372,10 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 // 窗口）」. Oracle: release A installed, then a line against a page of B
 // that fails: the line, wrapped in try as its caller, throws; the window
 // goes on, its settings as they were; the tree and A's root as before.
-// Last, the uninstall line where the installer itself fails (the record
-// gone, the root there: 「没有记录、根还在 → 报失败」) throws too.
+// Last, the uninstall line where the installer itself fails (another
+// program in the root's place, intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:
+// 「卸把自己的卸净、报错、不退 0」) throws too: that program stays, the
+// installer does not.
 // Whether 5.1 notices a file cut short is not known here: if it does not,
 // the installer refuses it. The lock is there from A's install.
 func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
@@ -393,12 +421,18 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 			return
 		}
 	}
-	if err := os.Remove(filepath.Join(w.local, "mingos", "install", "receipt.json")); err != nil {
+	other := []byte("another program's\n")
+	if err := os.WriteFile(w.root(), other, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	w.throws(newPage(t, a.files, nil), uninstallLine)
 	w.nothingLeft()
-	w.answers(a)
+	if got, err := os.ReadFile(w.root()); err != nil || !bytes.Equal(got, other) {
+		w.bad("the program in the root's place holds %q (%v); want it untouched", got, err)
+	}
+	if _, err := os.Stat(w.installer()); err == nil {
+		w.bad("%s is left, though it is the installer's", w.installer())
+	}
 	w.end()
 }
 
@@ -442,6 +476,203 @@ func TestTheInstalledProgramsAreReplacedWhileTheyRunOnWindows(t *testing.T) {
 	must(filepath.Join(b.dir, relName(installerProg)), "uninstall")
 	w.same(empty)
 	w.end()
+}
+
+// Intent 2026-12-27 搬进一个文件夹 [补]「Windows 上有 `mingos <词>` 一直开着时，更新一次、两次、再多次都要成；挪开的旧文件还被占
+// 着、清不掉，不算失败，等它关了，下一次更新或卸载清掉。卸载时还开着、删不掉的，照实报错，说清先关掉哪一个，关掉再卸就
+// 净」. Each row is what is done, one after another, with the installed
+// programs really running: the command as `mingos wait`, a word another
+// component claims and that ends with its input; the installer stopped before
+// its first instruction, since it has no word that lasts. Oracle: every
+// update answers with the new release's commit and leaves the three files, the
+// lock and, beside them, no more files than old programs still run; a refused
+// uninstall leaves exactly the files of the running programs, all named in
+// details.files with what the system said, and says so with not_removed and
+// README's uninstall line; the
+// last uninstall leaves the tree as it was, files of others with names like
+// the installer's own in it.
+func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
+	t.Parallel()
+	built(t, "A") // before the rows, which all want it
+	built(t, "B")
+	for name, row := range map[string]string{
+		"the first command, through three updates": "open command, update, update through the command, update, close all, update, uninstall",
+		"a command of each release":                "open command, update, open command, update, open command, update, close second, update, close all, uninstall",
+		"the first installer, through three":       "open installer, update, update, update, close all, update, uninstall",
+		"the installed command":                    "open command, uninstall refused, close all, uninstall",
+		"closed, then the same release again":      "open command, update, close all, the same again, uninstall",
+		"an install after a refused uninstall":     "open command, update, uninstall refused, update, close all, uninstall",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWinWorld(t)
+			w.waits()
+			empty := w.tree()
+			next, installed := built(t, "A"), built(t, "B")
+			var running []func()
+			run := func(program string, args ...string) (code int) {
+				w.script = filepath.Base(program) + " " + strings.Join(args, " ")
+				return w.run(&w.out, program, args...)
+			}
+			setup := func(rel release) string { return filepath.Join(rel.dir, relName(installerProg)) }
+			for i, do := range append([]string{"update"}, strings.Split(row, ", ")...) {
+				before := w.tree()
+				switch do {
+				case "open command":
+					running = append(running, w.open(w.root(), "wait"))
+				case "open installer":
+					running = append(running, w.open(w.installer()))
+				case "close second":
+					running[1]()
+					running = slices.Delete(running, 1, 2)
+				case "close all":
+					for _, end := range running {
+						end()
+					}
+					running = nil
+				case "update", "update through the command":
+					program := setup(next)
+					if do != "update" {
+						program = w.root()
+					}
+					if code := run(program, "install", "--from", next.dir); code != 0 {
+						w.bad("exited %d; want 0", code)
+					}
+					w.answers(next)
+					next, installed = installed, next
+					if do == "update" { // the other way both programs it replaces run too
+						w.adds(empty, len(running), w.root(), w.installer(), w.manifest(), w.lock())
+					}
+				case "the same again":
+					if code := run(setup(installed), "install", "--from", installed.dir); code != 0 || !strings.Contains(w.out, `"already_installed"`) {
+						w.bad("exited %d; want 0 and already_installed", code)
+					}
+					w.same(before)
+				case "uninstall refused":
+					code := run(setup(installed), "uninstall")
+					var e struct {
+						Code, Hint string
+						Details    struct {
+							Files []struct{ Path, Error string }
+						}
+					}
+					if err := json.Unmarshal([]byte(w.out), &e); err != nil || code != 3 || e.Code != "not_removed" || !strings.Contains(e.Hint, uninstallLine) {
+						w.bad("exited %d with code %q and hint %q; want 3, not_removed and %s", code, e.Code, e.Hint, uninstallLine)
+					}
+					var left []string
+					for _, f := range e.Details.Files {
+						left = append(left, f.Path)
+						if f.Error == "" {
+							w.bad("%s is named without what the system said of it", f.Path)
+						}
+					}
+					if len(left) != len(running) {
+						w.bad("it names %q; %d programs run", left, len(running))
+					}
+					w.adds(empty, 0, left...)
+				case "uninstall":
+					if code := run(setup(installed), "uninstall"); code != 0 {
+						w.bad("exited %d; want 0", code)
+					}
+					w.same(empty)
+				default:
+					t.Fatalf("no such thing to do: %s", do)
+				}
+				if t.Failed() {
+					t.Fatalf("at %d, %s, of: %s", i, do, row)
+				}
+			}
+		})
+	}
+}
+
+// waits puts into the home a component whose word wait ends with its input,
+// and files of others with names like those the installer moves its old
+// programs to.
+func (w *winWorld) waits() {
+	w.t.Helper()
+	manifest, err := json.Marshal(map[string]any{"min_reader_version": 1, "min_writer_version": 1,
+		"program": filepath.Join(os.Getenv("SystemRoot"), "System32", "findstr.exe"), // findstr wait: the lines of its input with wait in them
+		"words":   []map[string]string{{"name": "wait", "description": "wait for the end of the input"}}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	bin, programs := filepath.Dir(w.installer()), filepath.Dir(w.root())
+	files := map[string][]byte{filepath.Join(bin, "wait.json"): manifest}
+	for _, p := range []string{
+		filepath.Join(programs, ".mingos.exe.replaced.agy"), filepath.Join(programs, "mingos.exe.replaced"), filepath.Join(programs, ".agy.exe.replaced"),
+		filepath.Join(bin, ".mingos-install.exe.replaced.agy"), filepath.Join(bin, ".agy.exe.replaced"),
+	} {
+		files[p] = []byte("another program's\n")
+	}
+	for p, data := range files {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, data, 0o644)); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+// open starts an installed program and leaves it running until close is
+// called: with the arguments given, or, given none, stopped before its first
+// instruction. close checks that it ran until then.
+func (w *winWorld) open(program string, args ...string) (close func()) {
+	w.t.Helper()
+	cmd := exec.Command(program, args...)
+	cmd.Dir, cmd.Env = os.Getenv("SystemRoot"), w.env() // its own directory would not go while it runs
+	if len(args) == 0 {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x4 /* CREATE_SUSPENDED */}
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		w.t.Fatalf("start %s: %v", filepath.Base(program), err)
+	}
+	ended := false
+	end := func() {
+		if ended {
+			return
+		}
+		ended = true
+		_ = stdin.Close()
+		if len(args) == 0 {
+			_ = cmd.Process.Kill()
+		}
+		defer time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() }).Stop()
+		_ = cmd.Wait() // how it ended is looked at below
+	}
+	w.t.Cleanup(end) // before the test's directory goes
+	return func() {
+		w.t.Helper()
+		end()
+		if code := cmd.ProcessState.ExitCode(); code != 1 { // findstr's when no line matched, and a kill's
+			w.bad("control: %s, left running, exited %d; want 1, once it was closed", filepath.Base(program), code)
+		}
+	}
+}
+
+// adds checks that the tree is that of before with the files given added, and
+// at most more others.
+func (w *winWorld) adds(before map[string]string, more int, files ...string) {
+	w.t.Helper()
+	after := w.tree()
+	for _, p := range files {
+		rel, _ := filepath.Rel(filepath.Dir(w.home), p)
+		if _, there := after[rel]; !there {
+			w.bad("%s is not there", p)
+		}
+		delete(after, rel)
+	}
+	for k, v := range before {
+		if after[k] != v {
+			w.bad("%s was %q, is %q", k, v, after[k])
+		}
+		delete(after, k)
+	}
+	if len(after) > more {
+		w.bad("there too: %q; want at most %d", slices.Sorted(maps.Keys(after)), more)
+	}
 }
 
 // Intent 2026-12-26 测什么「已装的那一份自己来卸 → 拒绝，什么都没动，提示里是卸载那一行」; 怎么做「卸载在取锁之前就拒绝…

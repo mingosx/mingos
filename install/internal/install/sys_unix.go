@@ -12,7 +12,7 @@ const removesRunning = true
 // any execute bit set.
 func runnable(info fs.FileInfo) bool { return info.Mode().Perm()&0o111 != 0 }
 
-// replacing puts the temporary file of the program at target in its place:
-// one rename, so target is the old file or the new one at every moment. A
-// running program's file can be renamed over; the process keeps the old one.
+// replacing puts target's temporary file in its place: one rename, so target
+// is the old file or the new one at every moment. A running program's file
+// can be renamed over; the process keeps the old one.
 func replacing(target string) []func() error { return []func() error{renaming(target)} }

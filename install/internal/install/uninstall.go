@@ -1,41 +1,37 @@
 package install
 
 import (
-	"cmp"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/program"
-	"github.com/mingosx/mingos/install/internal/receipt"
 )
-
-// Kept is an installed file an uninstall left because it was changed: it
-// is no longer the one the installer put there.
-type Kept struct {
-	Path   string `json:"path"`
-	Reason string `json:"reason"`
-}
 
 // UninstallResult is what an uninstall did.
 type UninstallResult struct {
 	Outcome  Outcome  `json:"outcome"`
-	Removed  []string `json:"removed"`   // files and directories removed, the lock file aside
-	Kept     []Kept   `json:"kept"`      // installed files left because they were changed
-	KeptDirs []string `json:"kept_dirs"` // the installer's directories left because something else is in them
+	Removed  []string `json:"removed"`   // files and directories removed, the lock and what earlier runs left not among them
+	KeptDirs []string `json:"kept_dirs"` // mingos's own directories that are still there
+
+	left    []leftFile // files the system did not remove
+	notOurs error      // what is in the command's place is not mingos
 }
 
-// Uninstall removes what the record says the installer put down — its files,
-// the last put down first, so that no word leads to a program already gone;
-// the record; then the directories it made while they are empty — and
-// nothing else. A file changed since it was installed is left and reported.
-// It needs no release directory. No record and no program: nothing to do; a
-// program no record names is a failure, since nothing says whose it is.
-// However it ends, the lock file goes last.
+// leftFile is a file the system did not remove, and what it said.
+type leftFile struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// Uninstall removes the three files an install puts in place, the lock file
+// and mingos's own directories, those while they are empty. It needs no
+// release directory. When something else is in the command's place, it is left
+// there, the rest goes, and then the uninstall fails, saying where it is. So
+// it does with every file the system does not remove.
 //
 // The installed installer cannot do this on a system that removes no
 // running program: it refuses before it touches anything.
@@ -44,117 +40,86 @@ func Uninstall(c Config) (UninstallResult, error) {
 		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Places.Installer.Path},
 			"%s is running and cannot remove itself", c.Places.Installer.Path)
 	}
-	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, Kept: []Kept{}, KeptDirs: []string{}}
-	err := locked(c, func(l *lock.Lock) error {
-		return cmp.Or(r.uninstall(c), r.removeLock(l, c.Places.Lock)) // both are done, in this order; the first error counts
-	})
-	return r, err
+	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, KeptDirs: []string{}}
+	err := locked(c, func(l *lock.Lock) error { return run(r.removal(c, l)) })
+	switch {
+	case err != nil:
+		return r, err
+	case len(r.left) > 0:
+		return r, program.CodeNotRemoved.Fail(map[string][]leftFile{"files": r.left},
+			"%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
+	}
+	return r, r.notOurs
 }
 
-// uninstall is what an uninstall does while it holds the lock.
-func (r *UninstallResult) uninstall(c Config) error {
-	rec, found, err := c.record()
-	if err != nil {
-		return err
-	}
-	if !found {
-		if err := noProgram(c.Places); err != nil {
-			return err
-		}
-		return run(clearing(c.Places.Receipt))
-	}
-	r.Outcome = Uninstalled
-	return run(r.steps(c, rec))
-}
-
-// steps are what an uninstall removes, in order, each changing at most one
-// thing on disk.
-func (r *UninstallResult) steps(c Config, rec receipt.Receipt) []func() error {
+// removal is what an uninstall does while it holds the lock, in order, each
+// step changing at most one file on disk. The lock goes after every other
+// file: whoever takes it next finds no file still to go, only the directories
+// it lies in, which may be going.
+func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
 	var steps []func() error
-	owned := rec.Owned()
-	seen := map[string]bool{}
-	for _, f := range slices.Backward(rec.AllFiles()) {
-		if !seen[f.Path] { // the install in flight names files again
-			seen[f.Path] = true
-			steps = append(steps, clearing(f.Path)...)
-			steps = append(steps, func() error { return r.removeFile(f.Path, owned[f.Path]) })
+	step := func(do func()) { steps = append(steps, func() error { do(); return nil }) }
+	clearing := func(target string) {
+		for _, p := range leftovers(target) {
+			step(func() { r.gone(p, os.Remove(p)) })
 		}
 	}
-	steps = append(steps, clearing(c.Places.Receipt)...)
-	steps = append(steps, func() error { return r.remove(c.Places.Receipt) })
-	for _, d := range slices.Backward(union(rec.AllDirs(), nil)) {
-		steps = append(steps, func() error { return r.removeDir(d) })
+	clearing(c.Places.Root.Path)
+	steps = append(steps, func() error { return r.removeCommand(c.Places.Root) })
+	for _, path := range []string{c.Places.Installer.Manifest, c.Places.Installer.Path} {
+		clearing(path)
+		step(func() { r.removeInstalled(path) })
+	}
+	for _, dir := range c.Places.Dirs {
+		if dir == filepath.Dir(c.Places.Lock) {
+			step(func() { r.gone(c.Places.Lock, held.Remove()) })
+		}
+		step(func() { r.removeDir(dir) })
 	}
 	return steps
 }
 
-// noProgram fails when something is at a program's place, which no record
-// names; the root is told of first.
-func noProgram(p layout.Places) error {
-	for _, prog := range slices.Backward(p.Programs()) {
-		st, err := stateOf(prog.Path)
-		if err != nil {
-			return err
-		}
-		if st.kind != kindAbsent {
-			return program.CodeRecordMissing.Fail(map[string]string{"path": prog.Path, "record": p.Receipt},
-				"nothing was uninstalled: %s is there, and no install record at %s names it", prog.Path, p.Receipt)
-		}
-	}
-	return nil
-}
-
-// removeLock ends an uninstall: the lock file goes, and its directory when
-// nothing else is in it. An install that waited for the lock may be making
-// both anew by then, so a directory that does not go is no failure.
-func (r *UninstallResult) removeLock(l *lock.Lock, path string) error {
-	if err := l.Remove(); err != nil {
-		return program.IOFailed("removing", path, err)
-	}
-	dir := filepath.Dir(path)
-	if err := os.Remove(dir); err != nil {
-		r.KeptDirs = append(r.KeptDirs, dir)
-		return nil
-	}
-	r.Removed = append(r.Removed, dir)
-	return nil
-}
-
-// removeFile removes the file at path while it holds one of the fingerprints
-// owned.
-func (r *UninstallResult) removeFile(path string, owned map[string]bool) error {
-	st, err := stateOf(path)
+// removeCommand removes the root. Anything else in its place is left, and
+// told of when all the rest is done.
+func (r *UninstallResult) removeCommand(root layout.Program) error {
+	kind, err := stranger(root)
 	switch {
 	case err != nil:
 		return err
-	case st.kind == kindAbsent:
-		return nil
-	case st.kind != kindFile || !owned[st.sum]:
-		r.Kept = append(r.Kept, Kept{Path: path, Reason: "changed since it was installed"})
-		return nil
+	case kind != "":
+		r.notOurs = notOurs(root.Path, kind)
+	default:
+		r.removeInstalled(root.Path)
 	}
-	return r.remove(path)
-}
-
-// removeDir removes the directory d while it holds nothing.
-func (r *UninstallResult) removeDir(d string) error {
-	entries, err := os.ReadDir(d)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	case err != nil:
-		return program.IOFailed("reading", d, err)
-	case len(entries) > 0:
-		r.KeptDirs = append(r.KeptDirs, d)
-		return nil
-	}
-	return r.remove(d)
-}
-
-func (r *UninstallResult) remove(path string) error {
-	if err := os.Remove(path); err != nil {
-		return program.IOFailed("removing", path, err)
-	}
-	r.Removed = append(r.Removed, path)
 	return nil
+}
+
+// removeInstalled removes one of the three files an install puts in place.
+func (r *UninstallResult) removeInstalled(path string) {
+	if r.gone(path, os.Remove(path)) {
+		r.Outcome = Uninstalled
+		r.Removed = append(r.Removed, path)
+	}
+}
+
+// gone says whether a removal of the file at path that ended with err took
+// it away. One the system did not remove is told of when all the rest is done.
+func (r *UninstallResult) gone(path string, err error) bool {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		r.left = append(r.left, leftFile{path, err.Error()})
+	}
+	return err == nil
+}
+
+// removeDir removes the directory dir while it holds nothing. A link the
+// user put in its place stays. That a directory stays is told and fails
+// nothing: another install or uninstall may be at work in it by now.
+func (r *UninstallResult) removeDir(dir string) {
+	if info, err := os.Lstat(dir); err == nil && info.IsDir() && os.Remove(dir) == nil { // never what is in it
+		r.Removed = append(r.Removed, dir)
+		return
+	}
+	if info, err := os.Stat(dir); err == nil && info.IsDir() { // a file in its place is no directory left
+		r.KeptDirs = append(r.KeptDirs, dir)
+	}
 }

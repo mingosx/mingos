@@ -2,11 +2,8 @@
 
 package basedir
 
-// Data returns the per-user data base directory.
-func Data(env Env) (string, error) { return below(VarHome, env.Home, ".local", "share") }
-
-// Cache returns the per-user cache base directory.
-func Cache(env Env) (string, error) { return below(VarHome, env.Home, ".cache") }
+// home is the user's home directory and the variable that names it.
+func home(env Env) (name, dir string) { return VarHome, env.Home }
 
 // Programs returns the per-user programs base directory.
 func Programs(env Env) (string, error) { return below(VarHome, env.Home, ".local", "bin") }

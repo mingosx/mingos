@@ -6,6 +6,7 @@ package main
 // alone replaced by the test's page (script_test.go).
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,7 +81,7 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	if len(during) == 0 {
 		t.Errorf("TMPDIR was empty while the release was downloaded: it went somewhere this test does not see")
 	}
-	own := []string{w.rootPath(), w.installerPath(), w.manifestPath(), w.receiptPath(), w.lockPath()}
+	own := []string{w.rootPath(), w.installerPath(), w.manifestPath(), w.lockPath()}
 	for p := range snapshot(w.home) {
 		if !slices.ContainsFunc(own, func(o string) bool { return o == p || strings.HasPrefix(o, p+"/") }) {
 			t.Errorf("the install line left %s in the home", p)
@@ -99,7 +100,7 @@ func TestTheInstallLineUpdatesWhatIsInstalled(t *testing.T) {
 	w.hasVersion(b)
 }
 
-// Intent 2026-12-26 测什么「再跑 → 报已装，文件与记录都没重写」. Oracle: already_installed in
+// Intent 2026-12-27 搬进一个文件夹 测什么「已是最新的再贴一次」:「一个字节不写」. Oracle: already_installed in
 // the output; the whole home unchanged in identity, time and content,
 // directory times included. The second run's shell has no TMPDIR, which
 // Linux does not set.
@@ -185,22 +186,25 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 测什么「没有记录、根还在 → 报失败」, 怎么做「不论成败删临时目录、带回退出码」.
-// Oracle: an install whose record is gone; the uninstall line exits not 0,
-// as the installer it started does, and the root is still there.
+// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「卸把自己的卸净、报错、不退 0」; intent 2026-12-26 怎么做
+// 「不论成败删临时目录、带回退出码」. Oracle: an install whose root was replaced by a
+// script; the uninstall line exits not 0, as the installer it started does,
+// the script is still there and the installer is not.
 func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	p := newPage(t, built(t, "A").files, nil)
 	w.done(p, installLine)
-	if err := os.Remove(w.receiptPath()); err != nil {
-		t.Fatal(err)
-	}
+	script := []byte("#!/bin/sh\n")
+	w.writeFile(w.rootPath(), script, 0o755)
 	if r := w.line(p, uninstallLine); r.code == 0 {
-		t.Errorf("it exited 0 with the root still there\nstdout: %s\nstderr: %s", r.stdout, r.stderr)
+		t.Errorf("it exited 0 with another program in the root's place\nstdout: %s\nstderr: %s", r.stdout, r.stderr)
 	}
-	if !exists(w.rootPath()) {
-		t.Errorf("the root is gone, though no record says it is the installer's")
+	if got, err := os.ReadFile(w.rootPath()); err != nil || !bytes.Equal(got, script) {
+		t.Errorf("the script in the root's place holds %q (%v); want it untouched", got, err)
+	}
+	if exists(w.installerPath()) {
+		t.Errorf("%s is left, though it is the installer's", w.installerPath())
 	}
 	w.nothingLeft()
 }

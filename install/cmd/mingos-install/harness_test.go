@@ -50,15 +50,14 @@ func (w *world) with(t *testing.T) *world {
 
 func (w *world) bin() string           { return filepath.Join(w.home, ".local/bin") }
 func (w *world) rootPath() string      { return filepath.Join(w.bin(), "mingos") }
-func (w *world) dataDir() string       { return filepath.Join(w.home, ".local/share/mingos") }
-func (w *world) installerPath() string { return filepath.Join(w.dataDir(), "programs/mingos-install") }
-func (w *world) manifestPath() string  { return filepath.Join(w.dataDir(), "components/install.json") }
-func (w *world) receiptPath() string   { return filepath.Join(w.dataDir(), "install/receipt.json") }
-func (w *world) lockPath() string      { return filepath.Join(w.home, ".cache/mingos/install.lock") }
+func (w *world) installerPath() string { return filepath.Join(w.home, ".mingos/bin/mingos-install") }
+func (w *world) manifestPath() string  { return filepath.Join(w.home, ".mingos/bin/install.json") }
+func (w *world) lockPath() string      { return filepath.Join(w.home, ".mingos/bin/install.lock") }
 
-// furnish puts other programs' files into the home: beside where mingos goes,
-// one under a name that begins with the installer's temporary one; shell
-// start-up files; another component; something beside the lock.
+// furnish puts other programs' files into the home: beside where the command
+// goes, one under a name that begins with the installer's temporary one, and
+// shell start-up files. Nothing makes ~/.mingos: an uninstall that left it
+// there, empty, would not be seen.
 func (w *world) furnish() {
 	w.t.Helper()
 	for path, content := range map[string]string{
@@ -67,8 +66,7 @@ func (w *world) furnish() {
 		".zshrc":                            "export PATH=\"$HOME/bin:$PATH\"\n",
 		".profile":                          "export PATH=\"$HOME/bin:$PATH\"\n",
 		".local/share/otherapp/data.txt":    "another program's\n",
-		".local/share/mingos/components/other.json": `{"min_reader_version": 1, "min_writer_version": 1, "program": "/bin/echo", "words": [{"name": "other", "description": "another component"}]}`,
-		".cache/mingos/other":                       "another component's\n",
+		".cache/otherapp/data":              "another program's\n",
 	} {
 		w.writeFile(filepath.Join(w.home, path), []byte(content), 0o755)
 	}
@@ -189,8 +187,7 @@ func (w *world) commit() string {
 	return str(w.t, w.run(w.rootPath(), w.env(), "--version").says(w.t, 0, rootProg), "commit")
 }
 
-// hasVersion checks the installed programs are rel's and run, and the record
-// says so, with nothing in flight.
+// hasVersion checks the installed programs are rel's and run.
 func (w *world) hasVersion(rel release) {
 	w.t.Helper()
 	for path, program := range map[string]string{w.rootPath(): rootProg, w.installerPath(): installerProg} {
@@ -200,11 +197,6 @@ func (w *world) hasVersion(rel release) {
 		if c := str(w.t, w.run(path, w.env(), "--version").says(w.t, 0, program), "commit"); c != rel.commit {
 			w.t.Errorf("%s --version says commit %q; want %q", path, c, rel.commit)
 		}
-	}
-	var record struct{ Commit, Pending any }
-	data, err := os.ReadFile(w.receiptPath())
-	if err != nil || json.Unmarshal(data, &record) != nil || record.Commit != rel.commit || record.Pending != nil {
-		w.t.Errorf("the record %s (%v); want commit %s and nothing in flight", data, err, rel.commit)
 	}
 }
 

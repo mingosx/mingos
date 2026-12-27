@@ -50,7 +50,7 @@ var Options = cli.Options{
 type Request struct {
 	Help, Version bool
 	Word          string
-	From          string // "" when not given
+	From          string // "" when the word takes none
 }
 
 // Parse reads the arguments after the program name. Options stand before
@@ -70,6 +70,10 @@ func Parse(args []string) (Request, error) {
 		return Request{Version: true}, nil
 	case p.r.Word == "":
 		return Request{}, wrong("no word given: %s <%s> [options]", program.Name, strings.Join(wordNames(), " | "))
+	case p.r.Word == layout.Install.Name && !p.fromSet:
+		e := wrong("%s needs a release directory: %s DIR", p.r.Word, optFrom)
+		e.Hint = "run " + program.InstallLine // it downloads a release and names it
+		return Request{}, e
 	}
 	return p.r, nil
 }
@@ -90,7 +94,7 @@ func (p *parser) fail(format string, args ...any) {
 }
 
 // wrong is the error for a command line the definition alone rejects.
-func wrong(format string, args ...any) error {
+func wrong(format string, args ...any) *cli.Error {
 	return program.CodeUsage.Fail(map[string]any{"words": wordNames(), "options": Options.Names()}, format, args...)
 }
 

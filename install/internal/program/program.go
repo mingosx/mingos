@@ -21,9 +21,9 @@ var Codes cli.Codes
 var (
 	CodeUsage = Codes.Add("usage", "the command line is wrong (exit 2)",
 		"--help lists the words and their options")
-	CodeBaseDirUnknown = Codes.Add("base_dir_unknown", "a base directory cannot be found: "+basedir.VarHome+" is unset or not an absolute path ("+basedir.VarLocalAppData+" on Windows); nothing was written",
-		"set "+basedir.VarHome+" to an absolute path ("+basedir.VarLocalAppData+" on Windows), then run "+SameCommand)
-	CodeNoSource = Codes.Add("no_source", "no release directory to install from: --from was not given, or what it names is not a directory; nothing was written",
+	CodeBaseDirUnknown = Codes.Add("base_dir_unknown", "a base directory cannot be found: "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" or "+basedir.VarLocalAppData+") is unset or not an absolute path; nothing was written",
+		"set "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" and "+basedir.VarLocalAppData+") to an absolute path, then run "+SameCommand)
+	CodeNoSource = Codes.Add("no_source", "no release directory to install from: what --from names is not a directory, or is relative and the working directory cannot be read; nothing was written",
 		"run "+InstallLine)
 	CodeReleaseTooNew = Codes.Add("release_too_new", "the release's FORMAT names a release format newer than this installer reads (details: format, the release's lowest reader version, and supported, this installer's); nothing else of the release was read, nothing was written",
 		"run "+InstallLine)
@@ -33,20 +33,14 @@ var (
 		"run "+InstallLine)
 	CodeReleaseWontStart = Codes.Add("release_wont_start", "the release's root does not start: run where it lies with --version, it does not end by itself with 0 within the limit (details: path); nothing was installed",
 		"run "+InstallLine)
-	CodeTargetNotOurs = Codes.Add("target_not_ours", "a path the install takes holds something it did not install (details: path and kind); nothing was written but the lock",
-		"move away or remove what details.path names if it is not needed (the installer never replaces what it did not put there), then run "+SameCommand)
-	CodeWordClaimed = Codes.Add("word_claimed", "another component's manifest claims a word the install registers (details: word and component); nothing was written but the lock",
-		"uninstall the component named in details.component, then run "+SameCommand)
+	CodeTargetNotOurs = Codes.Add("target_not_ours", "what is in the place of the command mingos is not mingos (details: path and kind) and was left as it is: an install wrote nothing but the lock, an uninstall removed all the rest of mingos",
+		"move away or remove what details.path names if it is not needed (mingos neither replaces nor removes what it does not know), then run "+SameCommand)
 	CodeBusy = Codes.Add("busy", "another install or uninstall holds the lock and did not end within the wait (details: lock and wait); nothing was written",
 		"wait until the other install or uninstall has ended, then run "+SameCommand)
-	CodeRecordUnreadable = Codes.Add("record_unreadable", "the install record cannot be read, is not JSON, or lacks its versions, its files or a usable path or fingerprint of one; nothing was installed or removed",
-		"remove by hand the paths the record named in details.path lists, which are what the installer put down, and the record itself, then run "+SameCommand)
-	CodeRecordTooNew = Codes.Add("record_too_new", "the install record was written by a newer installer (details: its versions and this one's); nothing was installed or removed",
-		"run "+InstallLine)
-	CodeRecordMissing = Codes.Add("record_missing", "an uninstall found something where a program of mingos goes (details: path) that no install record names: there is no record, or it is that of a home at another path; nothing was removed",
-		"no record says what is the installer's to remove: if details.path is a program of mingos, remove it by hand")
 	CodeSelfUninstall = Codes.Add("self_uninstall", "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"run "+UninstallLine)
+	CodeNotRemoved = Codes.Add("not_removed", "an uninstall could not remove the files details.files names, each with its path and what the system said (error); it removed all the rest of mingos",
+		"if one of them is in use, first close the program that uses it (on Windows, .mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are older mingos programs, which an update moved aside: one that stays is mostly a mingos still open); else fix what its error says; then run "+UninstallLine)
 	CodeIOFailed = Codes.Add("io_failed", "reading or writing the file system failed (details: path, error); an install or uninstall that fails half way stops there and takes nothing back: the next run finishes it",
 		"fix what details.error says about details.path, then run "+SameCommand)
 )

@@ -25,6 +25,7 @@ func main() {
 			Base: basedir.Env{
 				Home:         os.Getenv(basedir.VarHome),
 				LocalAppData: os.Getenv(basedir.VarLocalAppData),
+				UserProfile:  os.Getenv(basedir.VarUserProfile),
 			},
 			Cwd:      cwd,
 			PathList: os.Getenv("PATH"),

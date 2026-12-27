@@ -14,7 +14,9 @@ func TestWhenTheSecondRenameFailsTheOldProgramIsBack(t *testing.T) {
 	c := homeIn(t, t.TempDir())
 	a := releaseOf("A")
 	put(t, c, a)
-	for _, step := range installSteps(t, c, "B") {
+	steps, kill := installSteps(t, c, "B")
+	defer kill()
+	for _, step := range steps {
 		if _, err := os.Lstat(c.Places.Root.Path); err == nil {
 			if err := step(); err != nil {
 				t.Fatal(err)
