@@ -6,6 +6,8 @@ package command_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -185,5 +187,64 @@ func TestAMissingVariableIsNamedInTheHint(t *testing.T) {
 		if f := h.fails(t, "uninstall"); f.exit != 3 || f.Code != "base_dir_unknown" || !strings.Contains(f.Hint, name) {
 			t.Errorf("without %s: exit %d, %+v; want 3, base_dir_unknown and %s in the hint", name, f.exit, f, name)
 		}
+	}
+}
+
+// Intent 2026-12-27 搬进一个文件夹 怎么做「都是空了才删、不连里面的东西一起删」「是用户自己做的链接时不删链接」: a directory
+// that stays is no failure, and what is told of it is why. Oracle: exit 0 and,
+// of each of mingos's directories left, its place and the reason in kept_dirs:
+// something is in it, it is a link, or it is empty and the system did not
+// remove it, with what the system said — here for want of the right to write in the one above.
+func TestAnUninstallSaysWhyADirectoryIsLeft(t *testing.T) {
+	type kept map[string]string // path to reason
+	for name, r := range map[string]struct {
+		put  func(t *testing.T, own string) error
+		want func(own string) kept
+	}{
+		"someone else's file": {
+			func(t *testing.T, own string) error {
+				return errors.Join(os.MkdirAll(filepath.Join(own, "bin"), 0o755), os.WriteFile(filepath.Join(own, "bin", "theirs"), nil, 0o644))
+			},
+			func(own string) kept { return kept{filepath.Join(own, "bin"): "not_empty", own: "not_empty"} },
+		},
+		"a link": {
+			func(t *testing.T, own string) error { return os.Symlink(t.TempDir(), own) },
+			func(own string) kept { return kept{own: "link"} },
+		},
+		"empty, and not to be removed": {
+			func(t *testing.T, own string) error {
+				t.Cleanup(func() { _ = os.Chmod(own, 0o755) }) // before the test's directory goes
+				return errors.Join(os.MkdirAll(filepath.Join(own, "bin"), 0o755), os.Chmod(own, 0o555))
+			},
+			func(own string) kept { return kept{filepath.Join(own, "bin"): "not_removed", own: "not_empty"} },
+		},
+	} {
+		if runtime.GOOS == "windows" && name != "someone else's file" {
+			continue // making a link takes a right of its own there, and the mode says nothing
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			own := filepath.Join(h.env.Home, ".mingos")
+			if err := r.put(t, own); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: []string{"uninstall"}, Base: h.env})
+			var answer struct {
+				Outcome string
+				Kept    []struct{ Path, Reason, Error string } `json:"kept_dirs"`
+			}
+			err := json.Unmarshal(out.Bytes(), &answer)
+			got := kept{}
+			for _, k := range answer.Kept {
+				got[k.Path] = k.Reason
+				if (k.Reason == "not_removed") != (k.Error != "") {
+					t.Errorf("%+v; want what the system said of one it did not remove, and of no other", k)
+				}
+			}
+			if err != nil || code != 0 || answer.Outcome != "already_uninstalled" || !maps.Equal(got, r.want(own)) {
+				t.Errorf("exit %d, %v, %s; want 0, already_uninstalled and kept_dirs %v", code, err, out.Bytes(), r.want(own))
+			}
+		})
 	}
 }

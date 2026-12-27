@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -483,8 +484,8 @@ func TestTheInstalledProgramsAreReplacedWhileTheyRunOnWindows(t *testing.T) {
 // programs really running: the command as `mingos wait`, a word another
 // component claims and that ends with its input; the installer stopped before
 // its first instruction, since it has no word that lasts. Oracle: every
-// update answers with the new release's commit, and once nothing runs it
-// leaves the three files, the lock and nothing beside them; a refused
+// update answers with the new release's commit and leaves the three files, the
+// lock and, beside them, no more files than old programs still run; a refused
 // uninstall leaves exactly the files of the running programs, all named in
 // details.paths, and says so with in_use and README's uninstall line; the
 // last uninstall leaves the tree as it was, files of others with names like
@@ -495,7 +496,7 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 	built(t, "B")
 	for name, row := range map[string]string{
 		"the first command, through three updates": "open command, update, update through the command, update, close all, update, uninstall",
-		"a command of each release":                "open command, update, open command, update, open command, update, close first, update, close all, uninstall",
+		"a command of each release":                "open command, update, open command, update, open command, update, close second, update, close all, uninstall",
 		"the first installer, through three":       "open installer, update, update, update, close all, update, uninstall",
 		"both, and an uninstall meanwhile":         "open command, open installer, update, update, uninstall refused, close first, uninstall refused, close all, uninstall",
 		"the installed command":                    "open command, uninstall refused, close all, uninstall",
@@ -525,6 +526,9 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 				case "close first":
 					running[0]()
 					running = running[1:]
+				case "close second":
+					running[1]()
+					running = slices.Delete(running, 1, 2)
 				case "close all":
 					for _, end := range running {
 						end()
@@ -540,8 +544,8 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 					}
 					w.answers(next)
 					next, installed = installed, next
-					if len(running) == 0 && do == "update" {
-						w.adds(empty, w.root(), w.installer(), w.manifest(), w.lock())
+					if do == "update" { // the other way both programs it replaces run too
+						w.adds(empty, len(running), w.root(), w.installer(), w.manifest(), w.lock())
 					}
 				case "the same again":
 					if code := run(setup(installed), "install", "--from", installed.dir); code != 0 || !strings.Contains(w.out, `"already_installed"`) {
@@ -560,7 +564,7 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 					if len(e.Details.Paths) != len(running) {
 						w.bad("it names %q; %d programs run", e.Details.Paths, len(running))
 					}
-					w.adds(empty, e.Details.Paths...)
+					w.adds(empty, 0, e.Details.Paths...)
 				case "uninstall":
 					if code := run(setup(installed), "uninstall"); code != 0 {
 						w.bad("exited %d; want 0", code)
@@ -644,8 +648,8 @@ func (w *winWorld) open(program string, args ...string) (close func()) {
 }
 
 // adds checks that the tree is that of before with the files given added, and
-// no other.
-func (w *winWorld) adds(before map[string]string, files ...string) {
+// at most more others.
+func (w *winWorld) adds(before map[string]string, more int, files ...string) {
 	w.t.Helper()
 	after := w.tree()
 	for _, p := range files {
@@ -661,8 +665,8 @@ func (w *winWorld) adds(before map[string]string, files ...string) {
 		}
 		delete(after, k)
 	}
-	for k := range after {
-		w.bad("%s is there too", k)
+	if len(after) > more {
+		w.bad("there too: %q; want at most %d", slices.Sorted(maps.Keys(after)), more)
 	}
 }
 
