@@ -29,7 +29,7 @@ Windows：
 
 ## 装、更新
 
-同一行。先跟他说一声：从 GitHub 上 mingosx/mingos 的最新发布取，装到上面那个路径；PATH 里还没有那个目录的，往他的终端配置里加一行（Windows 上是用户级 Path 加一项）。等他回一句，再跑。
+同一行。先跟他说一声：从 GitHub 上 mingosx/mingos 的最新发布取，装到上面那个路径和他家目录下的 `.mingos`；上面那个目录不在 PATH 里的，往他的终端配置里加一行（Windows 上是用户级 Path 加一项）。等他回一句，再跑。
 
 macOS、Linux：
 
