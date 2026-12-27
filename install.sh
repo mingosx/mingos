@@ -1,13 +1,21 @@
 #!/bin/sh
 # Installs mingos from the latest release, or updates it:
 #
-#   curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh
+#   curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh
 #
 # It downloads this system's files of the release into a temporary directory
 # and starts the installer among them, which checks them and puts them in
 # place. With the argument uninstall (uninstall.sh) the installer takes mingos
-# away instead. Everything is in main, called on the last line: a script cut
-# short runs nothing.
+# away instead; the uninstall.sh of a release is this script with one line
+# replaced (.github/build.sh), so what it says must fit both. Everything is in
+# main, called on the last line: a script cut short runs nothing.
+
+# fetch downloads the release's file $1.
+fetch() {
+	curl -fsSL -o "$dir/$1" "$page$1" && return
+	echo "The download broke off. Paste the same line again." >&2
+	exit 1
+}
 
 main() {
 	set -eu
@@ -30,14 +38,20 @@ main() {
 	dir=$(mktemp -d "${TMPDIR:-/tmp}/mingos.XXXXXX")
 	trap 'rm -rf "$dir"' EXIT
 	trap 'exit 1' HUP INT TERM
-	curl -fsSL -o "$dir/SHA256SUMS" "${page}SHA256SUMS"
+	echo "Downloading mingos, about 10 MB" >&2
+	fetch SHA256SUMS
 	for name in FORMAT $(sed -n "s/^[0-9a-f]* [ *]\(.*_$system\)\$/\1/p" "$dir/SHA256SUMS"); do
-		curl -fsSL -o "$dir/$name" "$page$name"
+		fetch "$name"
 	done
 
 	[ $# -gt 0 ] || set -- install --from "$dir"
 	chmod +x "$dir/mingos-install_$system"
-	"$dir/mingos-install_$system" "$@"
+	code=0
+	"$dir/mingos-install_$system" "$@" || code=$?
+	if [ $code -eq 126 ]; then
+		echo "Programs may not run in $dir. Set TMPDIR to a directory where they may (export TMPDIR=...), then paste the same line again." >&2
+	fi
+	exit $code
 }
 
 main "$@"
