@@ -39,7 +39,7 @@ param([string]$MingosWord) & {
         & "$dir\mingos-install_windows_amd64.exe" $words
         if ($LASTEXITCODE -ne 0) { throw "the mingos installer exited $LASTEXITCODE" }
     } finally {
-        # Desktop Windows holds a program a moment after it ends: red text here would look like a failed install.
+        # Windows 11 on arm was seen to hold a program a moment after it ended: red text here would look like a failed install.
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
