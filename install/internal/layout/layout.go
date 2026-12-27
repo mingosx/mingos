@@ -22,13 +22,6 @@ func TempName(target string) string {
 	return filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".installing")
 }
 
-// AsideName is where a program that may be running is moved before its
-// replacement is renamed into place, on a system that cannot replace a
-// running program's file (Windows): same directory, a fixed name.
-func AsideName(target string) string {
-	return filepath.Join(filepath.Dir(target), "."+filepath.Base(target)+".replaced")
-}
-
 // RootName is the root's program name, as its identity says it (root/contract
 // FORMAT.md).
 const RootName = "mingos"
@@ -48,7 +41,7 @@ var (
 	Install = contract.Word{Name: "install",
 		Description: "put the root on PATH and this installer beside it from a release directory, or replace both with that release's build; the same build again changes nothing"}
 	Uninstall = contract.Word{Name: "uninstall",
-		Description: "remove the root, this installer, its manifest and mingos's own directories once they are empty, and nothing else"}
+		Description: "remove the root, this installer, its manifest and those of mingos's own directories that are empty and that the system lets go, and nothing else"}
 )
 
 // Places are the absolute paths of everything the installer reads and

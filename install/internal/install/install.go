@@ -15,7 +15,10 @@
 //
 // What they write is a list of steps, each changing at most one file on
 // disk. A step that fails ends the run there, as a kill would: nothing is
-// taken back, and the next run, of either word, finds its way from there.
+// taken back, and the next run, of either word, finds its way from there. A
+// file that Windows keeps because its program may still run fails no step: an
+// install goes on past an old one, an uninstall removes the rest and then says
+// which are left.
 //
 // It guards against a killed process, not against a power cut: files are
 // flushed before they are renamed, directories are not flushed.

@@ -110,8 +110,6 @@ func hintUninstallLine(err error) error {
 // sourceDir is --from as an absolute path.
 func sourceDir(from, cwd string) (string, error) {
 	switch {
-	case from == "":
-		return "", program.CodeNoSource.Fail(nil, "no release directory: --from was not given")
 	case filepath.IsAbs(from):
 		return filepath.Clean(from), nil
 	case cwd == "":

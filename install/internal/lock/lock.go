@@ -7,7 +7,6 @@ package lock
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -23,6 +22,10 @@ const refusals = 40
 
 // ErrBusy is returned when another process held the lock for the whole wait.
 var ErrBusy = errors.New("lock: held by another process for the whole wait")
+
+// errRemade is what a try says that took a lock file no longer the one at its
+// path: the uninstall that held it before removed it.
+var errRemade = errors.New("lock: the lock file was removed or replaced while it was being taken")
 
 // Lock is a held lock.
 type Lock struct{ f *os.File }
@@ -50,17 +53,18 @@ func (l *Lock) Release() { _ = l.f.Close() } // nothing was written to it: closi
 
 // retry has try called until it takes the lock, and says what the last call
 // said when until is past, or before that when it is no use to wait. A lock
-// that is held and a directory that is not there are worth the whole wait.
-// Anything else may be a directory going away, which each system words its own
-// way, or a place that never holds a lock; only how often it is said in a row
-// tells them apart. What was waited before counts for nothing.
+// that is held and a lock file remade meanwhile are worth the whole wait: there
+// is a lock there. Anything else, "not there" too, may be a directory going
+// away, which each system words its own way, or a place that never holds a
+// lock; only how often it is said in a row tells them apart. What was waited
+// before counts for nothing.
 func retry(until time.Time, try func() (*os.File, error)) (*os.File, error) {
 	for refused := 0; ; time.Sleep(poll) {
 		f, err := try()
 		switch {
 		case err == nil:
 			return f, nil
-		case errors.Is(err, ErrBusy), errors.Is(err, fs.ErrNotExist):
+		case errors.Is(err, ErrBusy), errors.Is(err, errRemade):
 			refused = 0
 		default:
 			refused++

@@ -12,7 +12,7 @@ import (
 // hold opens the lock file and asks for its flock, once: the lock belongs to
 // that open file and ends with it. Once taken, the file held is checked to be
 // the one at path: one removed or replaced since it was opened would lock
-// nothing anyone else looks at, and counts as not there.
+// nothing anyone else looks at (errRemade).
 func hold(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
@@ -32,18 +32,20 @@ func hold(path string) (*os.File, error) {
 	return f, nil
 }
 
-// isAt returns fs.ErrNotExist unless f is the file now at path.
+// isAt returns errRemade unless f is the file now at path.
 func isAt(f *os.File, path string) error {
 	held, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	now, err := os.Stat(path)
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errRemade
+	case err != nil:
 		return err
-	}
-	if !os.SameFile(held, now) {
-		return fs.ErrNotExist
+	case !os.SameFile(held, now):
+		return errRemade
 	}
 	return nil
 }

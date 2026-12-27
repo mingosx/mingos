@@ -1,6 +1,7 @@
 // Package contract is the root's contract with the components: the format
 // of the manifest each component has in the components directory, where that
-// directory is, and the two variables the root sets when it starts a component. FORMAT.md beside this file describes the format in prose;
+// directory is, and the two variables the root sets when it starts a
+// component. FORMAT.md beside this file describes the format in prose;
 // components import this package instead of writing the format again.
 package contract
 

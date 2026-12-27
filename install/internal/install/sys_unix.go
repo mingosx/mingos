@@ -8,6 +8,9 @@ import "io/fs"
 // is running.
 const removesRunning = true
 
+// inUse reports whether err, of a removal, may be a program still running.
+func inUse(err error) bool { return false }
+
 // runnable reports whether the file info describes would run by name:
 // any execute bit set.
 func runnable(info fs.FileInfo) bool { return info.Mode().Perm()&0o111 != 0 }

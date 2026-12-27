@@ -16,7 +16,7 @@ import (
 func (todo changes) steps(c Config) []func() error {
 	var steps []func() error
 	for _, path := range []string{c.Places.Installer.Path, c.Places.Installer.Manifest, c.Places.Root.Path} {
-		steps = append(steps, clearing(path)...)
+		steps = append(steps, clearing(path, removeTemp, tryRemove)...)
 	}
 	for _, f := range todo {
 		steps = append(steps, making(filepath.Dir(f.path)))
@@ -40,19 +40,33 @@ func run(steps []func() error) error {
 	return nil
 }
 
-// clearing removes the fixed-name files an earlier run may have left beside
-// target — exactly those names, never a match by prefix — one a step.
-func clearing(target string) []func() error {
-	var steps []func() error
-	for _, p := range layout.Leftovers(target) {
-		steps = append(steps, func() error {
-			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return program.IOFailed("removing", p, err)
-			}
-			return nil
-		})
+// clearing takes away what earlier runs may have left beside target, one file
+// a step: its temporary file by temp, every old file moved aside by aside.
+func clearing(target string, temp, aside func(path string) error) []func() error {
+	steps := []func() error{func() error { return temp(layout.TempName(target)) }}
+	asides, err := layout.Asides(target)
+	if err != nil {
+		return append(steps, func() error { return program.IOFailed("listing", filepath.Dir(target), err) })
+	}
+	for _, p := range asides {
+		steps = append(steps, func() error { return aside(p) })
 	}
 	return steps
+}
+
+// removeTemp removes a temporary file, whose name the install needs.
+func removeTemp(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return program.IOFailed("removing", path, err)
+	}
+	return nil
+}
+
+// tryRemove removes an old file moved aside. One that stays is in no
+// install's way — its program still runs, mostly — and a later run tries again.
+func tryRemove(path string) error {
+	_ = os.Remove(path)
+	return nil
 }
 
 func making(dir string) func() error {

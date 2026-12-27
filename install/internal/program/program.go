@@ -23,7 +23,7 @@ var (
 		"--help lists the words and their options")
 	CodeBaseDirUnknown = Codes.Add("base_dir_unknown", "a base directory cannot be found: "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" or "+basedir.VarLocalAppData+") is unset or not an absolute path; nothing was written",
 		"set "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" and "+basedir.VarLocalAppData+") to an absolute path, then run "+SameCommand)
-	CodeNoSource = Codes.Add("no_source", "no release directory to install from: --from was not given, or what it names is not a directory; nothing was written",
+	CodeNoSource = Codes.Add("no_source", "no release directory to install from: what --from names is not a directory, or is relative and the working directory cannot be read; nothing was written",
 		"run "+InstallLine)
 	CodeReleaseTooNew = Codes.Add("release_too_new", "the release's FORMAT names a release format newer than this installer reads (details: format, the release's lowest reader version, and supported, this installer's); nothing else of the release was read, nothing was written",
 		"run "+InstallLine)
@@ -39,6 +39,8 @@ var (
 		"wait until the other install or uninstall has ended, then run "+SameCommand)
 	CodeSelfUninstall = Codes.Add("self_uninstall", "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"run "+UninstallLine)
+	CodeInUse = Codes.Add("in_use", "Windows only: an uninstall could not remove the files details.paths names, and removed all the rest of mingos; Windows says somebody has them open, or denies access, which it says of a program still running and of a missing permission alike",
+		"close every mingos that is still open, older ones too (.mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are those: an update moved them aside while they ran); only if none is open, see to the permissions of what details.paths names; then run "+UninstallLine)
 	CodeIOFailed = Codes.Add("io_failed", "reading or writing the file system failed (details: path, error); an install or uninstall that fails half way stops there and takes nothing back: the next run finishes it",
 		"fix what details.error says about details.path, then run "+SameCommand)
 )
