@@ -72,7 +72,7 @@ const (
 	missing fault = "answers 404"
 	cut     fault = "breaks off half way"
 	empty   fault = "is empty"
-	noexec  fault = "may not be run" // it ends as the shell does then
+	noexec  fault = "may not be run" // served whole: the test keeps the shell from starting it
 )
 
 type page struct {
@@ -132,8 +132,6 @@ func newPage(t *testing.T, files map[string][]byte, faults map[string]fault) *pa
 			rw.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler) // the connection closes with half still owed
 		case f == empty:
-		case f == noexec:
-			_, _ = rw.Write([]byte("#!/bin/sh\nexit 126\n"))
 		default:
 			_, _ = rw.Write(data)
 		}

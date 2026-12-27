@@ -33,7 +33,7 @@ const (
 // that is not there. Its zsh reads its files elsewhere, so that no line is
 // added in the home.
 func (w *world) shellEnv() []string {
-	return w.withPath("/usr/bin:/bin:/usr/sbin:/sbin", "SHELL=/bin/zsh", "ZDOTDIR="+filepath.Join(w.aux, "zsh"), "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
+	return w.withPath(w.aux+":/usr/bin:/bin:/usr/sbin:/sbin", "SHELL=/bin/zsh", "ZDOTDIR="+filepath.Join(w.aux, "zsh"), "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
 }
 
 // line runs one of README's lines against the page.
@@ -162,9 +162,7 @@ func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 // Intent 2026-12-26 测什么「下到一半断开、取不到脚本或文件 → 退非 0，家目录不变，已装的照跑，临时目录已删」, 怎么做
 // 「里层下载失败时管道退 0，会假装卸成」. Oracle: release A installed, then a line
 // run against a page of release B that fails one file one way: exit not 0,
-// the home unchanged to its directory times, A's root still answering. A
-// line whose own script does not come ends as the shell's pipe ends, 0 or
-// not (插件的 skill 那段「外层管道救不了」), so its exit code is not read.
+// the home unchanged to its directory times, A's root still answering.
 func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -184,18 +182,21 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 		rows = append(rows, row{installLine, file, missing}, row{installLine, file, cut})
 	}
 	for _, r := range rows {
-		own := strings.HasSuffix(r.line, "/"+r.file+" | sh")
 		t.Run(r.line[strings.LastIndex(r.line, "/")+1:]+", "+r.file+" "+string(r.fault), func(t *testing.T) {
 			w := w.with(t)
 			p := newPage(t, b.files, map[string]fault{r.file: r.fault})
+			if r.fault == noexec { // a chmod that does nothing: as on a disk mounted noexec, the shell may not start the file
+				w.writeFile(filepath.Join(w.aux, "chmod"), []byte("#!/bin/sh\n"), 0o755)
+				defer os.Remove(filepath.Join(w.aux, "chmod"))
+			}
 			res := w.line(p, r.line)
-			if res.code == 0 && !own {
+			if res.code == 0 {
 				t.Errorf("it exited 0\nstdout: %s\nstderr: %s", res.stdout, res.stderr)
 			}
 			// Intent 2026-12-27 贴一行就真装上 怎么做「下载断了说再贴一次刚才那行（卸载附件里也是这一句，不写死「装」）」「退
 			// 126）时说换个 `TMPDIR` 再贴」.
 			said := string(res.stderr)
-			if !own && r.line != oldUninstallLine && (!strings.Contains(said, "again") || regexp.MustCompile(`\binstall\b`).MatchString(said)) {
+			if r.line != oldUninstallLine && (!strings.Contains(said, "again") || regexp.MustCompile(`\binstall\b`).MatchString(said)) {
 				t.Errorf("stderr %q; want it to say to paste the same line again, whichever it was", said)
 			}
 			if r.fault == noexec && (!strings.Contains(said, "TMPDIR") || len(res.stdout) > 0) {
