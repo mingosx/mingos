@@ -7,7 +7,7 @@
 // is judged by its build information, without being run (stranger); anything
 // else in its place is never touched.
 //
-// An install is given a release already in memory, judged and tried
+// An install is given a release already in memory, checked and tried
 // (package release). It puts three files in place, all the same way, the
 // command last. An uninstall goes the other way round, the command first, so
 // that no word leads to a program already gone. An install also adds the
@@ -80,7 +80,7 @@ type Result struct {
 	Places          layout.Places `json:"places"`
 }
 
-// Install puts rel, a release already judged and tried, in place.
+// Install puts rel, a release already checked and tried, in place.
 func Install(c Config, rel release.Release) (Result, error) {
 	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit, Places: c.Places}
 	err := locked(c, func(*lock.Lock) error {
@@ -167,8 +167,7 @@ func (f file) inPlace() bool {
 // manifest is what registers p's words with the root.
 func manifest(p layout.Program) []byte {
 	data, err := json.Marshal(contract.Manifest{
-		MinReaderVersion: contract.FormatVersion, MinWriterVersion: contract.FormatVersion,
-		Program: p.Path, Words: p.Words,
+		MinReaderVersion: contract.FormatVersion, Program: p.Path, Words: p.Words,
 	})
 	if err != nil {
 		panic("install: " + err.Error()) // only a path that is not UTF-8 comes here

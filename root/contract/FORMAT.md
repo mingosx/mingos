@@ -23,16 +23,15 @@ both follow `^[a-z][a-z0-9]*$`: a lower-case letter, then lower-case
 letters and digits.
 
 ```json
-{"min_reader_version": 1, "min_writer_version": 1,
+{"min_reader_version": 1,
  "program": "/opt/example/bin/example",
  "words": [{"name": "example", "description": "one line saying what the word does"}]}
 ```
 
-- `min_reader_version`, `min_writer_version` (integers, both required): the
-  oldest format version that may read this manifest, and the version that
-  wrote it. Any change to the format raises the writer version; a change an
-  older reader would misread raises the reader version too. Widening the
-  set of names or words always raises `min_reader_version`.
+- `min_reader_version` (integer, required, at least 1): the oldest format
+  version that may read this manifest. A change an older reader would misread
+  raises it, widening the set of names or words among them; a field that an
+  older reader may ignore does not.
 - `program` (string): absolute path of the component's program; on Windows
   it ends in `.exe`. It is a stable path: an upgrade replaces the file at
   the same path.
@@ -43,39 +42,27 @@ not `program`.
 
 ## How the root judges a manifest
 
-In this order; a manifest set aside is listed by `mingos --help` with its
-problem, every other manifest is used as usual.
+A manifest set aside is listed by `mingos --help` with its problem and, in
+`detail`, what exactly is wrong; every other manifest is used as usual. The
+problems:
 
-1. `unparsable`: the file is not JSON (empty, cut short by an interrupted
-   install, a syntax error), or is JSON but not an object (a list, a
-   string, a number, `null`), or either version field is missing, `null` or
-   not an integer (a string, a fraction). Such a manifest stays set aside
-   until the component is installed again.
-2. `too_new`: `min_reader_version` above 1 — the versions decide before
-   anything else does, so nothing below is looked at.
-3. `unparsable`: any key appears twice in one object — at the top, in a
-   word, whichever key, whoever wrote the manifest (readers differ in
-   which copy they keep, so neither is trusted), or the text is not UTF-8.
-   A writer never repeats a key. Whether a repeated version field is
-   `too_new` or `unparsable` is not fixed by this format.
-4. `unparsable`: a field listed above holds a value of the wrong type —
-   `program` not a string, `words` not a list, a word not an object, a
-   word's `name` or `description` not a string. (`null` counts as empty
-   there: an empty `program` is not absolute, an empty name not a word.)
-5. `unknown_field`: a field not listed above, at the top or in a word, in a
-   manifest whose `min_writer_version` is not above 1. Written by a newer
-   version, the field is ignored.
-6. `program_not_absolute`: `program` not an absolute path; on Windows,
-   `program_not_exe`: it does not end in `.exe`.
-7. `invalid_word`: a word outside the rule above, or listed twice.
-8. `invalid_component_name`: the file name outside the rule.
+1. `unreadable`: the file cannot be read at all (a link to nothing, a
+   directory, no permission).
+2. `too_new`: `min_reader_version` is above 1; the other fields are then
+   not looked at.
+3. `unparsable`: anything else that is not as above — not a JSON object, cut
+   short, no `min_reader_version`, a value of the wrong type, a key twice in
+   one object (readers differ in which copy they keep), text that is not
+   UTF-8, a `program` that is not an absolute path or on Windows does not end
+   in `.exe`, a word outside the rule or listed twice, a file name outside it.
 
-A file that cannot be read at all (a link to nothing, a directory, no
-permission) is set aside as `unreadable`. The program the manifest points
-at is not looked at while manifests are read: when it cannot be started,
-forwarding fails with `component_start_failed` and the manifest stays as
-good as it was. Two manifests claiming the same word: that word is refused
-(`word_conflict`, naming both components), every other word works.
+A field not listed above is ignored.
+
+The program the manifest points at is not looked at while manifests are
+read: when it cannot be started, forwarding fails with
+`component_start_failed` and the manifest stays as good as it was. Two
+manifests claiming the same word: that word is refused (`word_conflict`,
+naming both components), every other word works.
 
 ## What the root hands a component
 

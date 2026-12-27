@@ -70,9 +70,9 @@ func Load(dir string) (*Registry, error) {
 		if !strings.HasSuffix(name, suffix) {
 			continue
 		}
-		words, b := read(dir, name)
-		if b != nil {
-			r.Broken = append(r.Broken, *b)
+		words, bad := read(dir, name)
+		if bad != nil {
+			r.Broken = append(r.Broken, Broken{name, bad.Problem, bad.Detail})
 			continue
 		}
 		for _, w := range words {
@@ -98,23 +98,19 @@ func Load(dir string) (*Registry, error) {
 
 // read judges one manifest file: the words it claims, or why it is set
 // aside.
-func read(dir, file string) ([]Word, *Broken) {
+func read(dir, file string) ([]Word, *contract.Error) {
 	data, err := os.ReadFile(filepath.Join(dir, file))
 	if err != nil {
-		return nil, &Broken{File: file, Problem: contract.ProblemUnreadable, Detail: err.Error()}
+		return nil, &contract.Error{Problem: contract.ProblemUnreadable, Detail: err.Error()}
 	}
-	m, err := contract.Decode(data)
-	var ce *contract.Error
-	switch {
-	case errors.As(err, &ce):
-		return nil, &Broken{File: file, Problem: ce.Problem, Detail: ce.Detail}
-	case err != nil:
-		panic(fmt.Sprintf("registry: contract.Decode returned %T, not a *contract.Error: %v", err, err))
-	}
+	m, bad := contract.Decode(data)
 	component := strings.TrimSuffix(file, suffix)
-	if !contract.ValidName(component) {
-		return nil, &Broken{File: file, Problem: contract.ProblemInvalidComponentName,
-			Detail: fmt.Sprintf("component name %q is not a lower-case letter followed by lower-case letters and digits", component)}
+	switch {
+	case bad != nil:
+		return nil, bad
+	case !contract.ValidName(component):
+		return nil, &contract.Error{Problem: contract.ProblemUnparsable,
+			Detail: fmt.Sprintf("the component's name, %q, is not a lower-case letter followed by lower-case letters and digits", component)}
 	}
 	words := make([]Word, len(m.Words))
 	for i, w := range m.Words {

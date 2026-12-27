@@ -6,11 +6,10 @@
 package contract
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -42,7 +41,6 @@ type Word struct {
 // directory.
 type Manifest struct {
 	MinReaderVersion int    `json:"min_reader_version"`
-	MinWriterVersion int    `json:"min_writer_version"`
 	Program          string `json:"program"`
 	Words            []Word `json:"words"`
 }
@@ -50,36 +48,11 @@ type Manifest struct {
 // Problem says why a manifest is not used.
 type Problem string
 
-// The problems a manifest can have; Problems describes each.
 const (
-	ProblemUnreadable           Problem = "unreadable"
-	ProblemTooNew               Problem = "too_new"
-	ProblemUnparsable           Problem = "unparsable"
-	ProblemUnknownField         Problem = "unknown_field"
-	ProblemProgramNotAbsolute   Problem = "program_not_absolute"
-	ProblemProgramNotExe        Problem = "program_not_exe"
-	ProblemInvalidWord          Problem = "invalid_word"
-	ProblemInvalidComponentName Problem = "invalid_component_name"
+	ProblemUnreadable Problem = "unreadable" // the file cannot be read at all
+	ProblemTooNew     Problem = "too_new"    // min_reader_version is above FormatVersion
+	ProblemUnparsable Problem = "unparsable" // anything else that is not as FORMAT.md has it
 )
-
-// ProblemInfo says when a manifest has a problem.
-type ProblemInfo struct {
-	Problem Problem `json:"problem"`
-	Meaning string  `json:"meaning"`
-}
-
-// Problems is the one table of the problems: of a manifest with several, the
-// first here is told. Too new is one whose two versions can be read.
-var Problems = []ProblemInfo{
-	{ProblemUnreadable, "the file cannot be read at all: a link to nothing, a directory, no permission"},
-	{ProblemTooNew, "min_reader_version is above the format version this reader knows"},
-	{ProblemUnparsable, "not a JSON object; a version field missing or not an integer; a key twice in one object; text that is not UTF-8; or a known field of the wrong type"},
-	{ProblemUnknownField, "a field this format version does not know, in a manifest not written by a newer version"},
-	{ProblemProgramNotAbsolute, "program is not an absolute path"},
-	{ProblemProgramNotExe, "on Windows, program does not end in .exe"},
-	{ProblemInvalidWord, "a word outside ^[a-z][a-z0-9]*$, or a word listed twice"},
-	{ProblemInvalidComponentName, "the component's name, the file name without .json, is outside ^[a-z][a-z0-9]*$"},
-}
 
 // Error is a manifest that is not used, and why.
 type Error struct {
@@ -89,58 +62,51 @@ type Error struct {
 
 func (e *Error) Error() string { return string(e.Problem) + ": " + e.Detail }
 
-func refuse(p Problem, format string, args ...any) error {
-	return &Error{Problem: p, Detail: fmt.Sprintf(format, args...)}
+func unparsable(format string, args ...any) *Error {
+	return &Error{ProblemUnparsable, fmt.Sprintf(format, args...)}
 }
 
-// Decode judges one manifest. A manifest that is not used comes back as a
-// *Error. The versions are judged before anything else (a manifest from a
-// newer format is too new, whatever else is in it). Then a key held twice in
-// any object makes the manifest unparsable, whoever wrote it — readers differ
-// in which copy they keep, so no copy is trusted — and so does text that is
-// not UTF-8. A field this version does not know, one spelled in another
-// letter case included, is refused unless a newer version wrote the manifest,
-// in which case it is ignored.
-func Decode(data []byte) (Manifest, error) {
-	type versions struct { // the name an error gives
-		Reader *int `json:"min_reader_version"`
-		Writer *int `json:"min_writer_version"`
+// Decode judges one manifest, its version before the other fields: a newer
+// format may have another shape. A field this version does not know is
+// ignored, so that one can be added without shutting older readers out. A key
+// held twice is refused, since readers differ in which copy they keep.
+func Decode(data []byte) (Manifest, *Error) {
+	type version struct { // the name an error gives
+		Reader int `json:"min_reader_version"`
 	}
-	var v versions
-	if err := json.Unmarshal(data, &v, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
-		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
-	}
-	if v.Reader == nil || v.Writer == nil {
-		return Manifest{}, refuse(ProblemUnparsable, "min_reader_version and min_writer_version must both be present")
-	}
-	if *v.Reader > FormatVersion {
-		return Manifest{}, refuse(ProblemTooNew, "min_reader_version %d is above %d, the version this reader knows", *v.Reader, FormatVersion)
+	var v version
+	err := json.Unmarshal(data, &v)
+	switch {
+	case err != nil:
+		return Manifest{}, unparsable("%v", err)
+	case v.Reader < 1:
+		return Manifest{}, unparsable("min_reader_version is missing or below 1")
+	case v.Reader > FormatVersion:
+		return Manifest{}, &Error{ProblemTooNew, fmt.Sprintf("min_reader_version %d is above %d, the version this reader knows", v.Reader, FormatVersion)}
 	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
-		return Manifest{}, refuse(ProblemUnparsable, "%v", err)
+		return Manifest{}, unparsable("%v", err)
 	}
-	if *v.Writer <= FormatVersion {
-		// Read again: nothing else is wrong with it.
-		err := json.Unmarshal(data, new(Manifest), json.RejectUnknownMembers(true))
-		if unknown, is := errors.AsType[*json.SemanticError](err); is {
-			return Manifest{}, refuse(ProblemUnknownField, "%s is not a field of format version %d", unknown.JSONPointer, FormatVersion)
-		}
-	}
-	if err := checkProgram(m.Program); err != nil {
-		return Manifest{}, err
-	}
-	return m, checkWords(m.Words)
+	return m, m.check()
 }
 
-func checkWords(words []Word) error {
+// check judges what the types leave open. Whether the program starts is known
+// only when the root starts it.
+func (m Manifest) check() *Error {
+	switch {
+	case !filepath.IsAbs(m.Program):
+		return unparsable("program %q is not an absolute path", m.Program)
+	case runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(m.Program), ".exe"): // all that a child process takes as it is
+		return unparsable("program %q does not end in .exe", m.Program)
+	}
 	seen := map[string]bool{}
-	for _, w := range words {
-		if !ValidName(w.Name) {
-			return refuse(ProblemInvalidWord, "word %q is not a lower-case letter followed by lower-case letters and digits", w.Name)
-		}
-		if seen[w.Name] {
-			return refuse(ProblemInvalidWord, "word %q is listed twice", w.Name)
+	for _, w := range m.Words {
+		switch {
+		case !ValidName(w.Name):
+			return unparsable("word %q is not a lower-case letter followed by lower-case letters and digits", w.Name)
+		case seen[w.Name]:
+			return unparsable("word %q is listed twice", w.Name)
 		}
 		seen[w.Name] = true
 	}
