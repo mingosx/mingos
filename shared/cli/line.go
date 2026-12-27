@@ -11,6 +11,7 @@ import (
 type Word struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
+	Argument    string   `json:"argument,omitempty"` // what the one argument it needs is called; "" when it takes none
 	Options     []Option `json:"options,omitempty"`
 }
 
@@ -30,6 +31,7 @@ var options = []Option{
 // Line is a command line read.
 type Line struct {
 	Word          string
+	Argument      string // the word's
 	Help, Version bool
 	Values        map[string]string // of the word's options, by name, those given
 	Rest          []string          // from the first argument on that is no option
