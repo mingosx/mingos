@@ -81,10 +81,10 @@ func TestAHomeThatCannotBeLockedIsInstalledInto(t *testing.T) {
 		return // no home is opened for the lock there
 	}
 	c := homeIn(t, t.TempDir())
-	if err := os.Chmod(c.Home, 0o311); err != nil {
+	if err := os.Chmod(c.Places.Home, 0o311); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(c.Home, 0o755) // or it could not be removed
+	defer os.Chmod(c.Places.Home, 0o755) // or it could not be removed
 	put(t, c, releaseOf("A"))
 	if _, err := Uninstall(c); err != nil {
 		t.Error(err)

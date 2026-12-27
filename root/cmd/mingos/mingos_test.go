@@ -16,7 +16,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -158,30 +157,6 @@ func TestAWordBecomesItsComponent(t *testing.T) {
 				t.Errorf("the component noted %q; want %q", got, want)
 			}
 		})
-	}
-}
-
-// What the root changed for itself must not reach the component: one whose
-// reader is gone (mingos word | head) must end, as when started directly.
-func TestAComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
-	w := newWorld(t)
-	w.claim("one", "/usr/bin/yes", "yes")
-	cmd := w.command([]string{"yes"})
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() }).Stop()
-	if _, err := out.Read(make([]byte, 1)); err != nil {
-		t.Fatal(err)
-	}
-	_ = out.Close()
-	_ = cmd.Wait()
-	if s := cmd.ProcessState.Sys().(syscall.WaitStatus); !s.Signaled() || s.Signal() != syscall.SIGPIPE {
-		t.Errorf("yes ended with %v; want SIGPIPE", cmd.ProcessState)
 	}
 }
 

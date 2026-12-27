@@ -6,7 +6,6 @@ package command_test
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -42,19 +41,6 @@ func newHome(t *testing.T) home {
 		t.Fatal(err)
 	}
 	return h
-}
-
-// command is the command's place, the last program an install puts there.
-func (h home) command() string { return h.places.Programs[len(h.places.Programs)-1].Path }
-
-func (h home) write(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
-		t.Fatal(err)
-	}
 }
 
 type failure struct {
@@ -130,20 +116,5 @@ func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 		if f.Code != "release_unusable" || f.exit != 3 || filepath.Base(f.Details.Source) != value {
 			t.Errorf("%s: exit %d, %s, source %q; want 3, release_unusable and %s", args, f.exit, f.Code, f.Details.Source, value)
 		}
-	}
-}
-
-// An uninstall that finds another program in the command's place must not
-// remove it, nor say that mingos is gone. Oracle: a script there: exit 3,
-// target_not_ours, details.path that script, which is left.
-func TestAnUninstallThatFindsAnotherProgramInItsPlaceFailsAndSaysWhereItIs(t *testing.T) {
-	h := newHome(t)
-	h.write(t, h.command(), "a script")
-	f := h.fails(t, "uninstall")
-	if f.exit != 3 || f.Code != "target_not_ours" || f.Details.Path != h.command() {
-		t.Errorf("exit %d, %+v; want 3, target_not_ours and %s", f.exit, f, h.command())
-	}
-	if data, err := os.ReadFile(h.command()); err != nil || string(data) != "a script" {
-		t.Errorf("the script was touched: %q, %v", data, err)
 	}
 }

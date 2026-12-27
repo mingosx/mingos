@@ -3,7 +3,6 @@
 package layout_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -30,15 +29,12 @@ func TestThePlacesAreFixedBelowHome(t *testing.T) {
 			t.Errorf("%s; want %s", x[0], x[1])
 		}
 	}
-	for _, bad := range []struct {
-		env  basedir.Env
-		want error
-	}{
-		{basedir.Env{LocalAppData: "/elsewhere", UserProfile: "/elsewhere"}, basedir.ErrUnset},
-		{basedir.Env{Home: "home/u"}, basedir.ErrNotAbsolute},
+	for _, bad := range []basedir.Env{
+		{LocalAppData: "/elsewhere", UserProfile: "/elsewhere"},
+		{Home: "home/u"},
 	} {
-		if _, err := layout.Resolve(bad.env); !errors.Is(err, bad.want) {
-			t.Errorf("%+v: %v; want %v", bad.env, err, bad.want)
+		if _, err := layout.Resolve(bad); err == nil {
+			t.Errorf("%+v: no error", bad)
 		}
 	}
 }

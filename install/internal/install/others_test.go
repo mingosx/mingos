@@ -98,9 +98,19 @@ func TestWhatIsNotMingosAtTheCommandsPlaceStopsAnInstall(t *testing.T) {
 // the uninstall must not end as if the command were gone.
 func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.T) {
 	withAStranger(t, func(t *testing.T, c Config, dir string, start map[string]entry) {
+		kept := filepath.Join(c.own(), "note", "a note")
+		write(t, kept, "its owner's")
 		before := tree(t, dir)
 		outcome, err := words["uninstall"](c, releaseOf("B"))
 		refusesTheCommand(t, c, outcome, err)
+		// He keeps that program, and sees this each time: it has to say that
+		// mingos is gone all the same, and where his data is.
+		if err != nil && !strings.Contains(err.Error(), c.own()) {
+			t.Errorf("%v; want it to name %s, which stays", err, c.own())
+		}
+		for p := kept; p != dir; p = filepath.Dir(p) {
+			start[p] = before[p]
+		}
 		for p := c.command(); p != dir; p = filepath.Dir(p) {
 			start[p] = before[p]
 		}

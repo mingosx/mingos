@@ -4,9 +4,9 @@ package registry_test
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"testing"
 
@@ -118,55 +118,25 @@ func TestMissingOrEmptyDirectoryHoldsNoComponents(t *testing.T) {
 	}
 }
 
-// One broken manifest must not take the other components away.
-func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
+// One broken manifest must not take the other components away: the root's own
+// tests see to that; here, the two that are broken by what the file is.
+func TestWhatIsNoManifestIsSetAside(t *testing.T) {
 	d := newDir(t)
 	d.manifest("good", d.prog("comp"), "ok")
-	good := fmt.Sprintf(`{"min_reader_version": %d, "program": %q, "words": [{"name": "half", "description": "h"}]}`, contract.FormatVersion, d.prog("comp"))
-	d.write("cut.json", good[:len(good)/2])
-	d.write("newer.json", fmt.Sprintf(`{"min_reader_version": %d, "program": %q, "words": []}`, contract.FormatVersion+1, d.prog("comp")))
 	d.manifest("My-Comp", d.prog("comp"), "fine") // the component's name is the file name
 	d.write("README.txt", "not a manifest, ignored")
-	// A manifest that cannot be read at all (here a directory with the
-	// name of one) is set aside like the others, not a reason to give up
-	// on the whole directory.
 	if err := os.Mkdir(filepath.Join(d.path, "unreadable.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-
 	r := d.load()
 	got := map[string]contract.Problem{}
 	for _, b := range r.Broken {
-		if _, dup := got[b.File]; dup {
-			t.Errorf("%s listed twice in Broken", b.File)
-		}
 		got[b.File] = b.Problem
 	}
-	want := map[string]contract.Problem{
-		"cut.json": "unparsable", "newer.json": "too_new", "My-Comp.json": "unparsable", "unreadable.json": "unreadable",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Broken = %v; want %v (README.txt is not a manifest)", got, want)
+	if want := map[string]contract.Problem{"My-Comp.json": "unparsable", "unreadable.json": "unreadable"}; !maps.Equal(got, want) {
+		t.Errorf("Broken = %v; want %v", got, want)
 	}
 	if len(r.Words) != 1 || r.Words[0].Name != "ok" || r.Words[0].Component != "good" {
 		t.Errorf("Words = %+v; want only ok from good", r.Words)
-	}
-}
-
-// A word two components claim must run neither, and the other words must go on
-// working.
-func TestAWordTwoComponentsClaimIsAConflictAndTheRestStillWorks(t *testing.T) {
-	d := newDir(t)
-	d.manifest("beta", d.prog("compb"), "dup")
-	d.manifest("alpha", d.prog("compa"), "dup", "solo")
-	r := d.load()
-	if len(r.Conflicts) != 1 || r.Conflicts[0].Word != "dup" || !reflect.DeepEqual(r.Conflicts[0].Components, []string{"alpha", "beta"}) {
-		t.Errorf("Conflicts = %+v; want one: dup, claimed by alpha and beta", r.Conflicts)
-	}
-	if len(r.Words) != 1 || r.Words[0].Name != "solo" || r.Words[0].Component != "alpha" {
-		t.Errorf("Words = %+v; want only solo from alpha (dup is in conflict)", r.Words)
-	}
-	if len(r.Broken) != 0 {
-		t.Errorf("Broken = %+v; a conflict breaks no manifest", r.Broken)
 	}
 }

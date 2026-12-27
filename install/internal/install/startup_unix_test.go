@@ -23,7 +23,7 @@ const pathLine = `export PATH="$PATH:$HOME/.local/bin" # mingos` + "\n"
 // startUp gives the home dir a zsh and its start-up file.
 func startUp(t *testing.T, dir string, c Config) Config {
 	t.Helper()
-	c.Home, c.Shell = dir, "/bin/zsh"
+	c.Shell = "/bin/zsh"
 	if p := filepath.Join(dir, startUpFile); len(ownersOf(t, dir)) == 0 {
 		write(t, p, "alias ll='ls -l'\n")
 	}
@@ -33,7 +33,7 @@ func startUp(t *testing.T, dir string, c Config) Config {
 // onPath is how many times the line stands in the start-up file.
 func (c Config) onPath(t *testing.T) int {
 	t.Helper()
-	return strings.Count(ownersOf(t, c.Home)[startUpFile], pathLine)
+	return strings.Count(ownersOf(t, c.Places.Home)[startUpFile], pathLine)
 }
 
 // files are what a home holds beside mingos, by path: a file's content, after
@@ -74,7 +74,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 	other := func(c *Config) { write(t, filepath.Join(filepath.Dir(c.command()), "agy"), "#!/bin/sh\n") }
 	rows := []row{
 		{"no file but bash's", "zsh", files{".bashrc": "a\n", ".profile": "b\n"}, files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": L}, files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": ""}, ".zshrc", nil},
-		{"ZDOTDIR the home itself", "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, nil, ".zshrc", func(c *Config) { c.ZDotDir = c.Home }},
+		{"ZDOTDIR the home itself", "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, nil, ".zshrc", func(c *Config) { c.ZDotDir = c.Places.Home }},
 		{"no newline at its end", "zsh", files{".zshrc": "a\nb"}, files{".zshrc": "a\nb\n" + L}, files{".zshrc": "a\nb\n"}, ".zshrc", nil},
 		{"CRLF", "zsh", files{".zshrc": "a\r\nb\r\n"}, files{".zshrc": "a\r\nb\r\n" + L}, nil, ".zshrc", nil},
 		{"the line in its middle", "zsh", files{".zshrc": "a\n" + L + "b\n"}, nil, files{".zshrc": "a\nb\n"}, ".zshrc", nil},
@@ -86,7 +86,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 		{"read-only", "zsh", files{".zshrc": "444 a\n"}, nil, nil, paste + ".zshrc", nil},
 		{"a link into a directory that is not there", "zsh", files{".zshrc": "-> gone/zshrc"}, nil, nil, paste + ".zshrc", nil},
 		{"a shell mingos does not know", "fish", files{".zshrc": "a\n"}, nil, nil, paste, nil},
-		{"ZDOTDIR elsewhere", "zsh", files{".zshrc": "a\n"}, nil, nil, paste, func(c *Config) { c.ZDotDir = c.Home + "/zsh" }},
+		{"ZDOTDIR elsewhere", "zsh", files{".zshrc": "a\n"}, nil, nil, paste, func(c *Config) { c.ZDotDir = c.Places.Home + "/zsh" }},
 	}
 	if runtime.GOOS == "darwin" { // its terminals start login shells
 		rows = append(rows,
@@ -101,9 +101,9 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			c := configOf(t, t.TempDir())
-			c.Home, c.Shell = filepath.Dir(c.own()), "/usr/bin/"+r.shell
+			c.Shell = "/usr/bin/" + r.shell
 			for name, content := range r.have {
-				p, mode := filepath.Join(c.Home, name), fs.FileMode(0o644)
+				p, mode := filepath.Join(c.Places.Home, name), fs.FileMode(0o644)
 				if target, link := strings.CutPrefix(content, "-> "); link {
 					if err := os.Symlink(target, p); err != nil {
 						t.Fatal(err)
@@ -122,7 +122,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 				r.more(&c)
 			}
 			if r.name == appendOnly {
-				flag := func(f string) { _ = exec.Command("/usr/bin/chflags", f, filepath.Join(c.Home, ".zshrc")).Run() }
+				flag := func(f string) { _ = exec.Command("/usr/bin/chflags", f, filepath.Join(c.Places.Home, ".zshrc")).Run() }
 				flag("uappnd")
 				t.Cleanup(func() { flag("nouappnd") })
 			}
@@ -131,13 +131,13 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 				if want == nil {
 					want = r.have
 				}
-				if got := ownersOf(t, c.Home); !maps.Equal(got, want) {
+				if got := ownersOf(t, c.Places.Home); !maps.Equal(got, want) {
 					t.Errorf("after the %s the home holds %q; want %q", when, got, want)
 				}
 			}
 			for i, want := range []Outcome{Installed, AlreadyInstalled, AlreadyInstalled} {
 				if i == 2 && r.installed[r.hint] == L {
-					_ = os.Remove(filepath.Join(c.Home, r.hint))
+					_ = os.Remove(filepath.Join(c.Places.Home, r.hint))
 				}
 				got, err := Install(c.of("A"), releaseOf("A"))
 				if err != nil || got.Outcome != want {
@@ -148,6 +148,11 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 				if strings.Contains(got.PathHint, strings.TrimSpace(L)) != toPaste || (got.PathHint == "") != (r.hint == "") ||
 					file != "" && !strings.Contains(got.PathHint, "/"+file) || toPaste && strings.HasPrefix(strings.ToLower(got.PathHint), "added") {
 					t.Errorf("the install's path_hint is %q; want %q", got.PathHint, r.hint)
+				}
+				// Said again of a line that is there, "open a new window" helps nobody
+				// whose shell reads another file.
+				if there := i > 0 && file != "" && !toPaste && got.PathHint != ""; there && r.installed[r.hint] != L && !strings.Contains(got.PathHint, "another start-up file") {
+					t.Errorf("the line was there before: %q does not say what if a new window does not find mingos", got.PathHint)
 				}
 			}
 			c.Shell = "/usr/bin/fish"

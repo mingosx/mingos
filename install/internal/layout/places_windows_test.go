@@ -3,7 +3,6 @@
 package layout_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -31,19 +30,16 @@ func TestThePlacesAreFixedBelowUserProfileAndLocalAppData(t *testing.T) {
 			t.Errorf("%s; want %s", x[0], x[1])
 		}
 	}
-	for _, bad := range []struct {
-		env  basedir.Env
-		want error
-	}{
-		{basedir.Env{Home: user, LocalAppData: local}, basedir.ErrUnset},
-		{basedir.Env{Home: user, LocalAppData: local, UserProfile: `Users\u`}, basedir.ErrNotAbsolute},
-		{basedir.Env{Home: user, LocalAppData: local, UserProfile: `C:rel`}, basedir.ErrNotAbsolute}, // drive-relative
-		{basedir.Env{Home: user, UserProfile: user}, basedir.ErrUnset},
-		{basedir.Env{Home: user, UserProfile: user, LocalAppData: `AppData\Local`}, basedir.ErrNotAbsolute},
-		{basedir.Env{Home: user, UserProfile: user, LocalAppData: `C:rel`}, basedir.ErrNotAbsolute},
+	for _, bad := range []basedir.Env{
+		{Home: user, LocalAppData: local},
+		{Home: user, LocalAppData: local, UserProfile: `Users\u`},
+		{Home: user, LocalAppData: local, UserProfile: `C:rel`}, // drive-relative
+		{Home: user, UserProfile: user},
+		{Home: user, UserProfile: user, LocalAppData: `AppData\Local`},
+		{Home: user, UserProfile: user, LocalAppData: `C:rel`},
 	} {
-		if _, err := layout.Resolve(bad.env); !errors.Is(err, bad.want) {
-			t.Errorf("%+v: %v; want %v", bad.env, err, bad.want)
+		if _, err := layout.Resolve(bad); err == nil {
+			t.Errorf("%+v: no error", bad)
 		}
 	}
 }

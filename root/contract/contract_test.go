@@ -67,7 +67,7 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 		{"an empty word", manifestJSON(known, program, "", ""), "unparsable"},
 		{"a word twice", manifestJSON(known, program, "", "context", "a1", "context"), "unparsable"},
 	} {
-		if _, bad := contract.Decode([]byte(r.data)); !strings.HasPrefix(fmt.Sprint(bad), string(r.want)+": ") {
+		if _, bad := contract.Decode([]byte(r.data)); bad == nil || bad.Problem != r.want {
 			t.Errorf("%s: %v; want %s\n%s", r.name, bad, r.want, r.data)
 		}
 	}
