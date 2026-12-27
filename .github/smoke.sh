@@ -7,9 +7,7 @@
 #
 #   bash .github/smoke.sh page <dir>
 #                        the draft stage: the public release first, by the
-#                        line as it is (0.2.0 is uninstalled again: it kept
-#                        its files elsewhere, and what comes after does not
-#                        know them); then, over it, the lines with their
+#                        line as it is; then, over it, the lines with their
 #                        address replaced by a local server's, which serves
 #                        the release in <dir>, the run's own files, its
 #                        scripts among them
@@ -23,7 +21,6 @@ set -euo pipefail
 
 mode=$1
 : "${COMMIT:?COMMIT names the commit of the release}"
-main=https://raw.githubusercontent.com/mingosx/mingos/main/
 latest=https://github.com/mingosx/mingos/releases/latest/download/
 home=$RUNNER_TEMP/smoke-home
 tmp=$RUNNER_TEMP/smoke-tmp # %TEMP% of the lines on Windows
@@ -37,7 +34,7 @@ fi
 
 # local_page serves the release in directory $1 on this machine, its scripts
 # with that address in place of latest, and sets served, the address the lines
-# get in place of main.
+# get in place of latest.
 local_page() {
 	local www=$RUNNER_TEMP/smoke-www page=http://127.0.0.1:8711 py=python3 name
 	if [ "$RUNNER_OS" = Windows ]; then
@@ -57,8 +54,8 @@ local_page() {
 # run runs README's line for script $1, as a person on this system pastes it.
 run() {
 	local line
-	line=$(grep -F "$main$1 " README.md)
-	line=${line//"$main"/"$served"}
+	line=$(grep -F "$latest$1 " README.md)
+	line=${line//"$latest"/"$served"}
 	echo "$line"
 	case "$RUNNER_OS" in
 	Windows) USERPROFILE=$(cygpath -w "$home") LOCALAPPDATA=$(cygpath -w "$home") TEMP=$(cygpath -w "$tmp") TMP=$(cygpath -w "$tmp") powershell.exe -NoProfile -NonInteractive -Command "$line" ;;
@@ -77,22 +74,13 @@ window() {
 	esac
 }
 
-served=$main
+served=$latest
 case "$mode" in
 page)
 	# The line ends well even when its script did not come (the shell's
 	# pipe): only the root's answer says the public release is there.
 	run "$install"
-	public=$("$root" --version)
-	echo "$public"
-	# To be deleted once a later version is the public one.
-	if [[ $public == *'"version":"0.2.0"'* ]]; then
-		run "$uninstall"
-		if [ -e "$root" ]; then
-			echo "::error::the public release's uninstall line did nothing (its script did not come?); run this again"
-			exit 1
-		fi
-	fi
+	"$root" --version
 	local_page "$2"
 	;;
 latest) ;;

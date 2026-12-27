@@ -1,10 +1,10 @@
 package main
 
 // What the tests of the four scripts share on every system: the lines, and the
-// page that stands in for the two addresses they and the scripts read. It
-// serves the checkout's scripts and a release's files, its scripts among them,
-// the two addresses in them replaced by its own — so a script spells both out in
-// full. The release's it serves the way GitHub does: by a redirect, as
+// page that stands in for the two addresses the lines read. It serves the
+// checkout's scripts and a release's files, its scripts among them, those
+// addresses in them replaced by its own — so a script spells one out in full. The
+// release's it serves the way GitHub does: by a redirect, as
 // application/octet-stream, and with the other systems' programs beside this
 // one's (whole). The scripts run by a shell are in script_unix_test.go, by
 // Windows PowerShell 5.1 in script_windows_test.go.
@@ -22,7 +22,7 @@ import (
 	"testing"
 )
 
-// The two addresses the lines and the scripts read.
+// The two addresses the lines read, an older line's first.
 const (
 	mainPage    = "https://raw.githubusercontent.com/mingosx/mingos/main/"
 	releasePage = "https://github.com/mingosx/mingos/releases/latest/download/"
@@ -122,19 +122,9 @@ func whole(files map[string][]byte) map[string][]byte {
 	return out
 }
 
-// asPublic is a release as 0.2.0 is, which the old lines install until 0.3.0
-// is public: no scripts, and a file FORMAT its installer cannot do without.
-func asPublic(files map[string][]byte) map[string][]byte {
-	out := maps.Clone(files)
-	maps.DeleteFunc(out, func(name string, _ []byte) bool { return !strings.HasPrefix(name, rootProg) })
-	out["FORMAT"] = []byte("1\n")
-	sums := ""
-	for _, name := range slices.Sorted(maps.Keys(out)) {
-		sums += sha(out[name]) + "  " + name + "\n"
-	}
-	out[sumsName] = []byte(sums)
-	return out
-}
+// old is a line as an older README or skill has it: main's own scripts, by the
+// names they have there.
+func old(line string) string { return strings.Replace(line, releasePage, mainPage, 1) }
 
 // onlyOwn checks the page was asked for no program built for another system.
 func (p *page) onlyOwn(t *testing.T) {

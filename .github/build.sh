@@ -42,15 +42,7 @@ if [ $# -gt 0 ]; then
 			fi
 		done
 	done
-	cp install.sh install.ps1 "$out"
-	# A release's uninstall scripts take the install script beside them. The ones
-	# at the root take main's until 0.3.0 is public: 0.2.0 has none beside it.
-	# Then they get this address too, and these lines go.
-	main=https://raw.githubusercontent.com/mingosx/mingos/main/
-	latest=https://github.com/mingosx/mingos/releases/latest/download/
-	for script in uninstall.sh uninstall.ps1; do
-		sed "s|$main|$latest|" "$script" >"$out/$script"
-	done
+	cp install.sh install.ps1 uninstall.sh uninstall.ps1 "$out"
 	sums=$(cd "$out" && sha256sum -- * | sed 's/ \*/  /') # Git Bash marks every file with a *
 	echo "$sums" >"$out/SHA256SUMS"
 fi

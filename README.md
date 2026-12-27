@@ -9,13 +9,13 @@ A working environment for AI coding tools.
 macOS (Apple silicon) and Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh
+curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh
 ```
 
 Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex
+irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex
 ```
 
 In Claude Code, just say: install mingos, the plugin is in mingosx/mingos.
@@ -29,13 +29,13 @@ Run the install line again.
 macOS and Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh
+curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh
 ```
 
 Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex
+irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex
 ```
 
 ## License

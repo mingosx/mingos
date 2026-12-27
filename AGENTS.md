@@ -87,17 +87,10 @@ README、skill、版本号都不用动。
 
 ## 装卸脚本与插件
 
-- 装（也是更新）与卸载各一行命令，在两份 README（`README.md`、`README.zh-CN.md`）与 skill 里逐字相同。
-- 那几行起的是仓库根的四份脚本：`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`。脚本合进主干就等于发布。
-- 四份脚本不改名、不挪：已装出去的 skill 永远起主干上这几个名字。
-- 每一版发布的附件里也得有这四个名字：程序自己的提示（`shared/cli` 的 `InstallLine`、`UninstallLine`）指的是那里。
+- 装（也是更新）与卸载各一行命令，四处是同一行：程序自己说的（`shared/cli` 的 `InstallLine`、`UninstallLine`）、两份 README（`README.md`、`README.zh-CN.md`）、skill。仓库根有测试守着，每个系统守自己的两行。
+- 那几行取的是最新发布附件里的四份脚本：`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`，所以每一版的附件里都得有这四个名字；`build.sh` 把仓库根的原样拷进去。
+- 主干上那四份，只有旧 README 与旧 skill 还在取：不改名、不挪；合进主干，就等于对他们发布，装的是已公开的那一版，而同一份又是下一版的附件。所以要改发布里有什么、清单怎么列时，先把装的脚本写成新旧两版都装得上，合进去，新版公开之后再删旧的那一支；反过来，照旧 README 贴的人当场装不上。
 - 装的脚本也被卸的脚本拿去用，所以它说给人的话，装与卸都要说得通。
-- 0.3.0 公开之后要改的：
-	- 根目录的两份卸载脚本改取发布附件，`build.sh` 换地址那几行删掉。
-	- 两份装的脚本里为 0.2.0 下裸名文件的那一支删掉。
-	- 两份 README 与 skill 里的四行改指发布附件，`repo_test.go` 的 `installLines` 与 `.github/smoke.sh` 找那几行用的地址跟着改；这一节与「发版」里讲脚本从哪取的话也跟着改。
-	- `.github/smoke.sh` 里先卸 0.2.0 的那一支删掉，连同下面「装着 0.2.0 的，先用它自己卸掉」那一条。
-	- `script_test.go` 的 `asPublic` 删掉，连同查 `FORMAT` 的两处；用它的旧两行（`oldInstallLine`、`oldUninstallLine`）改试普通的发布，不删：旧 README 与旧 skill 还在用。
 - 往用户 PATH 加的那一行（`install/internal/install/startup_unix.go` 的 `exportLine`）字面不许改：卸载按整行认它，以后每一版都要认得老机器上的。
 - 这个仓同时是 Claude Code 的插件市场 `mingosx`：清单在 `.claude-plugin/marketplace.json`，唯一的插件 `luban` 在 `plugins/luban/`。
 - 改了 `plugins/luban/` 里任何一个字节，就照 0.x 抬 `plugins/luban/.claude-plugin/plugin.json` 的 `version`：漏抬了，装过的人晚收到更新。第三方市场默认不自动更新。
@@ -156,7 +149,7 @@ README、skill、版本号都不用动。
 
 红了：
 
-- 取脚本偶尔回 503（raw.githubusercontent.com）：`gh run rerun <运行号> --failed`，重跑红的那几台。
+- 下载断了、派不出机器一类：`gh run rerun <运行号> --failed`，重跑红的那几台。
 - 这个版本公开过之后，旧的起草稿那趟不再重跑：`--failed` 不会再查标签用没用过。
 - 公开那一步红了：原样重跑。已经公开的只读回，什么都不写。
 - 草稿的提交与主干头之间改过 `.github/workflows/`：GitHub 不许这趟运行公开它，重起一次草稿。
@@ -167,7 +160,6 @@ README、skill、版本号都不用动。
 - 安装程序不联网、不记来源。四份脚本把最新发布里这个系统的文件下到临时目录，起其中的安装程序（装是 `install --from <那个目录>`，卸是 `uninstall`），再删掉那个目录。
 - 照那一行更新，干活的是新发布自己的安装程序。直接敲 `mingos install --from <目录>`，干活的是已装的旧代码。
 - 不保留前一版，也不自动退回。新版出了毛病，往前再发一版，各台机器再贴那一行；不把「最新」指回更早的发布。
-- 装着 0.2.0 的，先用它自己卸掉，再装新的：它的文件放在别处，新版不认识，直接盖上去就没人收。
 - 装了什么看盘，不另记账。`~/.mingos/bin` 里按文件名认，坏了直接换、直接删。
 - 命令在各家共用的文件夹里，要读它的构建信息，主包路径是根的才算自己的。不是的，装就拒绝，卸就把其余的卸净再报错。
 - 所以 `root/contract` 的 `Package` 是对外约定。改了它，那一版与之后每一版都要新旧两条都认，直到没有老机器；理由在它的注释里。
