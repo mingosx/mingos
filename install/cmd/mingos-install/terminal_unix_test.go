@@ -40,6 +40,7 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version"}},
 		{"version", w.rootPath(), []string{"--version"}, 0, version, nil},
 		{"help", w.rootPath(), []string{"--help"}, 0, "", []string{installLine}},
+		{"the installer's help", installer, []string{"uninstall", "--help"}, 0, "", []string{"install", "uninstall"}},
 		{"bare", w.rootPath(), nil, 2, "", nil},
 		{"a wrong word", w.rootPath(), []string{"frob"}, 2, "✗ ", []string{"fatal: ", "frob", "hint: ", "word_not_found"}},
 		{"a wrong word to the installer", installer, []string{"frob"}, 2, "✗ ", []string{"fatal: ", "frob", "hint: ", "usage"}},

@@ -40,8 +40,7 @@ func configOf(t *testing.T, dir string) Config {
 	return Config{Places: places}
 }
 
-// homeIn is the home dir with the shared directories, there or not before,
-// and a place where its user's PATH is set (startUp, in a file per system).
+// homeIn is configOf's with the shared directories and a user's PATH (startUp).
 func homeIn(t *testing.T, dir string) Config {
 	t.Helper()
 	for _, d := range shared() {
@@ -52,8 +51,7 @@ func homeIn(t *testing.T, dir string) Config {
 	return startUp(t, dir, configOf(t, dir))
 }
 
-// onlyShared checks that dir holds the shared directories and nothing else
-// but the start-up file.
+// onlyShared checks that dir holds the shared directories, startUpFile, no more.
 func onlyShared(t *testing.T, dir string) {
 	t.Helper()
 	var want []string
@@ -147,8 +145,7 @@ type entry struct {
 }
 
 // same says nothing was done to it; a directory's time tells of what is in
-// it, and is not looked at, nor is the start-up file's, which gets a line and
-// loses it again.
+// it, and is not looked at, nor is that of startUpFile, which an install edits.
 func (e entry) same(o entry) bool {
 	return e.info.Mode() == o.info.Mode() && e.content == o.content &&
 		(e.info.IsDir() || e.info.Name() == startUpFile || e.info.ModTime().Equal(o.info.ModTime()))

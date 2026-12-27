@@ -4,6 +4,7 @@ package command_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"strings"
@@ -33,9 +34,7 @@ func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			h := newHome(t)
 			own := h.env.Home
-			if r.home != "" {
-				h.env.Home = r.home
-			}
+			h.env.Home = cmp.Or(r.home, own)
 			var out bytes.Buffer
 			code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: strings.Fields(r.word), Base: h.env, Cwd: h.env.Home, Euid: r.euid, SudoUser: r.sudoUser})
 			var f failure

@@ -460,8 +460,8 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	}
 	w.throws(newPage(t, a.files, nil), uninstallLine)
 	w.nothingLeft()
-	if got, err := os.ReadFile(w.root()); err != nil || !bytes.Equal(got, other) {
-		w.bad("the program in the root's place holds %q (%v); want it untouched", got, err)
+	if got, err := os.ReadFile(w.root()); err != nil || !bytes.Equal(got, other) || strings.Contains(w.out, "again") { // no download broke
+		w.bad("the program in the root's place holds %q (%v); want it untouched, and nobody told to paste the line again", got, err)
 	}
 	if _, err := os.Stat(w.installer()); err == nil {
 		w.bad("%s is left, though it is the installer's", w.installer())

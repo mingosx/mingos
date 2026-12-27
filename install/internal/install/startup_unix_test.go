@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -62,13 +63,11 @@ func ownersOf(t *testing.T, home string) files {
 // 字」「写不进不算装失败」「空了才撤」. Oracle: by hand per row, all the home holds beside mingos:
 // before; after each of three installs; and after an uninstall from another
 // shell, where nothing said is what was there before. The hint of an install
-// names the file that got the line, or could not take it; it holds the line
-// itself, to be pasted, only when none did, and does not begin as if one had;
-// it is empty when the PATH was right before. That of an uninstall names the
-// file when the line stays. With only the line gone, an install that puts it
-// back still says already_installed.
+// names the file that got the line, or could not take it, and only then holds
+// the line, to be pasted; it is empty when the PATH was right before. That of
+// an uninstall names the file when the line stays.
 func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
-	const paste, L = "paste", pathLine
+	const paste, L, appendOnly = "paste", pathLine, "a file macOS lets nobody write but at its end, nor replace"
 	type row struct {
 		name, shell          string
 		have, installed, end files  // installed and end nil: as before
@@ -77,7 +76,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 	}
 	other := func(c *Config) { write(t, filepath.Join(filepath.Dir(c.Places.Root.Path), "agy"), "#!/bin/sh\n") }
 	rows := []row{
-		{"no file", "zsh", files{}, files{".zshrc": L}, files{".zshrc": ""}, ".zshrc", nil},
+		{"no file but bash's", "zsh", files{".bashrc": "a\n", ".profile": "b\n"}, files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": L}, files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": ""}, ".zshrc", nil},
 		{"ZDOTDIR the home itself", "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, nil, ".zshrc", func(c *Config) { c.ZDotDir = c.Home }},
 		{"no newline at its end", "zsh", files{".zshrc": "a\nb"}, files{".zshrc": "a\nb\n" + L}, files{".zshrc": "a\nb\n"}, ".zshrc", nil},
 		{"CRLF", "zsh", files{".zshrc": "a\r\nb\r\n"}, files{".zshrc": "a\r\nb\r\n" + L}, nil, ".zshrc", nil},
@@ -97,6 +96,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 			row{"bash, .bash_profile before all", "bash", files{".bash_profile": "a\n", ".bash_login": "b\n", ".profile": "c\n"}, files{".bash_profile": "a\n" + L, ".bash_login": "b\n", ".profile": "c\n"}, nil, ".bash_profile", nil},
 			row{"bash, .bash_login before .profile", "bash", files{".bash_login": "b\n", ".profile": "c\n"}, files{".bash_login": "b\n" + L, ".profile": "c\n"}, nil, ".bash_login", nil},
 			row{"bash, .profile", "bash", files{".profile": "c\n"}, files{".profile": "c\n" + L}, nil, ".profile", nil},
+			row{appendOnly, "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, files{".zshrc": "a\n" + L}, ".zshrc", nil},
 			row{"bash, .bashrc alone", "bash", files{".bashrc": "a\n"}, files{".bashrc": "a\n", ".bash_profile": L}, files{".bashrc": "a\n", ".bash_profile": ""}, ".bash_profile", nil})
 	} else {
 		rows = append(rows, row{"bash", "bash", files{".bashrc": "a\n", ".profile": "a\n"}, files{".bashrc": "a\n" + L, ".profile": "a\n"}, nil, ".bashrc", nil})
@@ -124,6 +124,11 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 			if r.more != nil {
 				r.more(&c)
 			}
+			if r.name == appendOnly {
+				flag := func(f string) { _ = exec.Command("/usr/bin/chflags", f, filepath.Join(c.Home, ".zshrc")).Run() }
+				flag("uappnd")
+				t.Cleanup(func() { flag("nouappnd") })
+			}
 			holds := func(when string, want files) {
 				t.Helper()
 				if want == nil {
@@ -134,7 +139,7 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 				}
 			}
 			for i, want := range []Outcome{Installed, AlreadyInstalled, AlreadyInstalled} {
-				if i == 2 && len(r.have) == 0 {
+				if i == 2 && r.installed[r.hint] == L {
 					_ = os.Remove(filepath.Join(c.Home, r.hint))
 				}
 				got, err := Install(c.of("A"), releaseOf("A"))
