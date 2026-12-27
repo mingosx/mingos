@@ -495,7 +495,7 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 							}
 						}
 					}
-					if do == "update" { // the other way both programs it replaces run too
+					if do == "update" { // the other way the programs it replaces run too
 						w.adds(empty, len(running), files...)
 					}
 				case "the same again":
