@@ -57,7 +57,11 @@ func (l *Lock) Release() { _ = l.f.Close() } // nothing was written to it: closi
 // is a lock there. Anything else, "not there" too, may be a directory going
 // away, which each system words its own way, or a place that never holds a
 // lock; only how often it is said in a row tells them apart. What was waited
-// before counts for nothing.
+// before counts for nothing: the two seconds begin with the first refusal of
+// the row, not with the wait. Counted from the start of the wait, two sessions
+// at work at the same time would fail for no reason: an install that waited
+// longer than that for an uninstall would give up at the first refusal, which
+// is only the uninstall's directories going away.
 func retry(until time.Time, try func() (*os.File, error)) (*os.File, error) {
 	for refused := 0; ; time.Sleep(poll) {
 		f, err := try()
