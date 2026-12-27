@@ -14,6 +14,9 @@ const Name = "mingos-install"
 // SameCommand is, in a hint, the command the caller typed.
 const SameCommand = "the same command"
 
+// MoveAway is, in a hint, what to do about a stranger in the command's place.
+const MoveAway = "move that away, or remove it if it is not needed (mingos neither replaces nor removes what it does not know)"
+
 // Codes are the installer's error codes, beside cli.Internal: split by what
 // the caller does next.
 var Codes cli.Codes
@@ -36,13 +39,13 @@ var (
 	CodeReleaseWontStart = Codes.Add("release_wont_start", "the release's root does not start: run where it lies with --version, it does not end by itself with 0 within the limit (details: path); nothing was installed",
 		"run "+cli.InstallLine)
 	CodeTargetNotOurs = Codes.Add("target_not_ours", "what is in the place of the command mingos is not mingos (details: path and kind) and was left as it is: an install wrote nothing but the lock, an uninstall removed all the rest of mingos",
-		"move that away, or remove it if it is not needed (mingos neither replaces nor removes what it does not know), then run "+SameCommand)
+		MoveAway+", then run "+SameCommand)
 	CodeBusy = Codes.Add("busy", "another install or uninstall holds the lock and did not end within the wait (details: lock and wait); nothing was written",
 		"wait until the other install or uninstall has ended, then run "+SameCommand)
 	CodeSelfUninstall = Codes.Add("self_uninstall", "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"run "+cli.UninstallLine)
-	CodeNotRemoved = Codes.Add("not_removed", "an uninstall could not remove the files details.files names, each with its path and what the system said (error); it removed all the rest of mingos. If what is in the place of the command is not mingos either, details.command has its path and kind",
-		"if one of them is in use, first close the program that uses it (on Windows, .mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are older mingos programs, which an update moved aside: one that stays is mostly a mingos still open); else fix what its error says; then run "+cli.UninstallLine)
+	CodeNotRemoved = Codes.Add("not_removed", "an uninstall could not remove the files details.files names, each with its path and what the system said (error); it removed all the rest of mingos. On Windows, .mingos.exe.replaced.<number> and .mingos-install.exe.replaced.<number> are older mingos programs, which an update moved aside: one that stays is mostly a mingos still open. If what is in the place of the command is not mingos either, details.command has its path and kind",
+		"if one of them is in use, first close the program that uses it; else fix what its error says; then run "+cli.UninstallLine)
 	CodeIOFailed = Codes.Add("io_failed", "reading or writing the file system failed (details: path, error); an install or uninstall that fails half way stops there and takes nothing back: the next run finishes it",
 		"fix what the system said about that path, then run "+SameCommand)
 )

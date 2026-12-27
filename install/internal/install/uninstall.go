@@ -31,13 +31,11 @@ type leftFile struct {
 
 // Uninstall removes the three files an install puts in place, the lock file
 // and mingos's own directories, those while they are empty, and what an
-// install added to the user's PATH. It needs no release directory. When
-// something else is in the command's place, it is left there, the rest goes,
-// and then the uninstall fails, saying where it is. So it does with every file
-// the system does not remove, and it tells of both at once.
-//
-// The installed installer cannot do this on a system that removes no
-// running program: it refuses before it touches anything.
+// install added to the user's PATH. It needs no release directory. Something
+// else in the command's place, and a file the system does not remove, are left
+// there; the rest goes, and then the uninstall fails, telling of both at once.
+// The installed installer cannot do this on a system that removes no running
+// program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
 	if !removesRunning && sameFile(c.Program, c.Places.Installer.Path) {
 		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Places.Installer.Path},
@@ -53,11 +51,10 @@ func Uninstall(c Config) (UninstallResult, error) {
 	}
 	details := map[string]any{"files": r.left}
 	e := program.CodeNotRemoved.Fail(details, "%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
-	var other *cli.Error
-	if errors.As(r.notOurs, &other) {
+	if other, is := errors.AsType[*cli.Error](r.notOurs); is {
 		details["command"] = other.Details
 		e.Message = other.Message + "; " + e.Message
-		e.Hint = "move " + c.Places.Root.Path + " away, or remove it if it is not needed; and of mingos's own files, " + e.Hint
+		e.Hint = "what is in the command's place: " + program.MoveAway + "; mingos's own files: " + e.Hint
 	}
 	return r, e
 }
