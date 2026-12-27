@@ -40,7 +40,8 @@ func configOf(t *testing.T, dir string) Config {
 	return Config{Places: places}
 }
 
-// homeIn is the home dir with the shared directories, there or not before.
+// homeIn is the home dir with the shared directories, there or not before,
+// and a place where its user's PATH is set (startUp, in a file per system).
 func homeIn(t *testing.T, dir string) Config {
 	t.Helper()
 	for _, d := range shared() {
@@ -48,10 +49,11 @@ func homeIn(t *testing.T, dir string) Config {
 			t.Fatal(err)
 		}
 	}
-	return configOf(t, dir)
+	return startUp(t, dir, configOf(t, dir))
 }
 
-// onlyShared checks that dir holds the shared directories and nothing else.
+// onlyShared checks that dir holds the shared directories and nothing else
+// but the start-up file.
 func onlyShared(t *testing.T, dir string) {
 	t.Helper()
 	var want []string
@@ -59,13 +61,18 @@ func onlyShared(t *testing.T, dir string) {
 		want = append(want, filepath.Join(dir, d))
 	}
 	slices.Sort(want)
-	if got := slices.Sorted(maps.Keys(tree(t, dir))); !slices.Equal(got, want) {
+	all := tree(t, dir)
+	delete(all, filepath.Join(dir, startUpFile))
+	if got := slices.Sorted(maps.Keys(all)); !slices.Equal(got, want) {
 		t.Errorf("the home holds %q; want %q", got, want)
 	}
 }
 
 // own is the directory that holds everything of mingos but the command.
 func (c Config) own() string { return filepath.Dir(filepath.Dir(c.Places.Installer.Path)) }
+
+// startUpFile is the start-up file of the homes here, on Unix.
+const startUpFile = ".zshrc"
 
 // files are the three files an install puts in place.
 func (c Config) files() []string {
@@ -140,9 +147,11 @@ type entry struct {
 }
 
 // same says nothing was done to it; a directory's time tells of what is in
-// it, and is not looked at.
+// it, and is not looked at, nor is the start-up file's, which gets a line and
+// loses it again.
 func (e entry) same(o entry) bool {
-	return e.info.Mode() == o.info.Mode() && e.content == o.content && (e.info.IsDir() || e.info.ModTime().Equal(o.info.ModTime()))
+	return e.info.Mode() == o.info.Mode() && e.content == o.content &&
+		(e.info.IsDir() || e.info.Name() == startUpFile || e.info.ModTime().Equal(o.info.ModTime()))
 }
 
 // tree is dir and everything below it by its path.

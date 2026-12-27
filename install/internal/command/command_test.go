@@ -6,6 +6,7 @@ package command_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,16 @@ func newHome(t *testing.T) home {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// entries are the names at the top of the home.
+func (h home) entries(t *testing.T) string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(filepath.Dir(filepath.Dir(h.places.Installer.Path))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprint(entries)
 }
 
 func (h home) write(t *testing.T, path, content string) {

@@ -50,6 +50,13 @@ type Config struct {
 	Places   layout.Places
 	PathList string // PATH, to say whether the root is found by name
 	Program  string // this process's own file
+
+	// What says where the user's PATH is set: on Unix, for the start-up file.
+	Home    string
+	Shell   string // SHELL
+	ZDotDir string // ZDOTDIR
+	// On Windows, the key below HKEY_CURRENT_USER that holds the user's Path.
+	PathKey string
 }
 
 // Outcome is how an install or uninstall ended.

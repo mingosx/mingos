@@ -16,6 +16,7 @@ type UninstallResult struct {
 	Outcome  Outcome  `json:"outcome"`
 	Removed  []string `json:"removed"`   // files and directories removed, the lock and what earlier runs left not among them
 	KeptDirs []string `json:"kept_dirs"` // mingos's own directories that are still there
+	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why; "" when it is nowhere
 
 	left    []leftFile // files the system did not remove
 	notOurs error      // what is in the command's place is not mingos

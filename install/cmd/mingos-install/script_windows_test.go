@@ -367,6 +367,48 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	}
 }
 
+// Intent 2026-12-27 贴一行就真装上 他要什么「装完新开窗口就能敲」; 测什么「Windows 用注册表里的 Path 起新进程」. The one test
+// that looks at the real Path of the user, and so the one that is not
+// parallel: the others add to it and take away from it as well, each its own
+// directory. Oracle: a process started with the environment Windows gives a
+// new one, which it makes of the registry (env), finds mingos by name, by its
+// commit; after the uninstall it does not, and the rest of the PATH is as it
+// was.
+func TestANewWindowFindsTheInstalledCommandOnWindows(t *testing.T) {
+	a := built(t, "A")
+	w := newWinWorld(t)
+	path := func() string {
+		for _, kv := range w.env() {
+			if k, v, _ := strings.Cut(kv, "="); strings.EqualFold(k, "Path") {
+				return strings.Trim(v, ";")
+			}
+		}
+		return ""
+	}
+	window := func() int {
+		w.script = "mingos --version, by name"
+		return w.run(&w.out, filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mingos", "--version")
+	}
+	before := path()
+	if code := window(); code == 0 {
+		w.bad("control: before the install a new window finds a mingos")
+	}
+	for _, step := range []struct {
+		args []string
+		runs bool
+	}{{[]string{"install", "--from", a.dir}, true}, {[]string{"uninstall"}, false}} {
+		if code := w.run(&w.out, filepath.Join(a.dir, relName(installerProg)), step.args...); code != 0 {
+			w.bad("%s exited %d; want 0", step.args[0], code)
+		}
+		if code := window(); (code == 0 && strings.Contains(w.out, a.commit)) != step.runs {
+			w.bad("after the %s, mingos in a new window exited %d; want it found: %v", step.args[0], code, step.runs)
+		}
+	}
+	if after := path(); after != before {
+		w.bad("the PATH was %q, is %q", before, after)
+	}
+}
+
 // Intent 2026-12-26 测什么「下到一半断开、取不到脚本或文件 → 退非 0，家目录不变，已装的照跑，临时目录已删」「任一程序换一
 // 个字节 → 拒装，除空锁文件外家目录不变」; 怎么做「不改调用方窗口的设置，失败用 `throw` 不用 `exit`（会关掉人家的
 // 窗口）」. Oracle: release A installed, then a line against a page of B

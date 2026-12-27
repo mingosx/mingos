@@ -25,6 +25,11 @@ type Input struct {
 	PathList string      // PATH
 	Child    []string    // the environment, the root's two variables taken out, for the trial run of a release's root
 	Self     string      // this program's absolute path; "" when it could not be read
+	Shell    string      // SHELL
+	ZDotDir  string      // ZDOTDIR
+	PathKey  string      // on Windows, the key below HKEY_CURRENT_USER that holds the user's Path
+	Euid     int         // the effective user id; -1 on Windows
+	SudoUser string      // SUDO_USER
 }
 
 // Run carries out one call and returns its exit code.
