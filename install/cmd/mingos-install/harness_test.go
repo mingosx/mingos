@@ -52,7 +52,6 @@ func (w *world) bin() string           { return filepath.Join(w.home, ".local/bi
 func (w *world) rootPath() string      { return filepath.Join(w.bin(), "mingos") }
 func (w *world) installerPath() string { return filepath.Join(w.home, ".mingos/bin/mingos-install") }
 func (w *world) manifestPath() string  { return filepath.Join(w.home, ".mingos/bin/install.json") }
-func (w *world) lockPath() string      { return filepath.Join(w.home, ".mingos/bin/install.lock") }
 
 // furnish puts other programs' files into the home: beside where the command
 // goes, one under a name that begins with the installer's temporary one, and

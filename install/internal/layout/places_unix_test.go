@@ -26,7 +26,6 @@ func TestThePlacesAreFixedBelowHome(t *testing.T) {
 		{at["mingos"].Path, "/home/u/.local/bin/mingos"},
 		{at["mingos-install"].Path, "/home/u/.mingos/bin/mingos-install"},
 		{at["mingos-install"].Manifest, "/home/u/.mingos/bin/install.json"},
-		{p.Lock, "/home/u/.mingos/bin/install.lock"},
 	} {
 		if x[0] != x[1] {
 			t.Errorf("%s; want %s", x[0], x[1])

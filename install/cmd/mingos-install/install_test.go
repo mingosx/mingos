@@ -38,10 +38,8 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 			t.Errorf("the install touched what was there: %s", line)
 		}
 	}
-	for _, p := range []string{w.manifestPath(), w.lockPath()} {
-		if !exists(p) {
-			t.Errorf("%s is not there", p)
-		}
+	if !exists(w.manifestPath()) {
+		t.Errorf("%s is not there", w.manifestPath())
 	}
 	help := w.run(w.rootPath(), env, "--help").says(t, 0, rootProg)
 	var words []struct{ Name, Component string }

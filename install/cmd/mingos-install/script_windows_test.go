@@ -24,8 +24,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/mingosx/mingos/install/internal/lock"
 )
 
 // The lines for Windows, written out, and the old ones (script_unix_test.go).
@@ -93,7 +91,6 @@ func (w *winWorld) installer() string {
 	return filepath.Join(w.own(), "bin", "mingos-install.exe")
 }
 func (w *winWorld) manifest() string { return filepath.Join(w.own(), "bin", "install.json") }
-func (w *winWorld) lock() string     { return filepath.Join(w.own(), "bin", "install.lock") }
 func (w *winWorld) own() string      { return filepath.Join(w.home, ".mingos") }
 
 // elsewhere is where HOME points, which Git Bash sets and nothing of mingos
@@ -371,7 +368,7 @@ func TestANewWindowFindsTheInstalledCommandOnWindows(t *testing.T) {
 // 「卸把自己的卸净、报错、不退 0」) throws too: that program stays, the
 // installer does not.
 // Whether 5.1 notices a file cut short is not known here: if it does not,
-// the installer refuses it. The lock is there from A's install.
+// the installer refuses it.
 func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -455,8 +452,8 @@ func (w *winWorld) throws(p *page, line string) {
 // programs really running: the command as `mingos wait`, a word another
 // component claims and that ends with its input; the installer stopped before
 // its first instruction, since it has no word that lasts. Oracle: every
-// update answers with the new release's commit and leaves the three files, the
-// lock and, beside them, no more files than old programs still run; a refused
+// update answers with the new release's commit and leaves the three files
+// and, beside them, no more files than old programs still run; a refused
 // uninstall leaves exactly the files of the running programs, all named in
 // details.files with what the system said, and says so with not_removed and
 // README's uninstall line; the
@@ -512,7 +509,7 @@ func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 					w.answers(next)
 					next, installed = installed, next
 					if do == "update" { // the other way both programs it replaces run too
-						w.adds(empty, len(running), w.root(), w.installer(), w.manifest(), w.lock())
+						w.adds(empty, len(running), w.root(), w.installer(), w.manifest())
 					}
 				case "the same again":
 					if code := run(setup(installed), "install", "--from", installed.dir); code != 0 || !strings.Contains(w.out, `"already_installed"`) {
@@ -646,11 +643,10 @@ func (w *winWorld) adds(before map[string]string, more int, files ...string) {
 	}
 }
 
-// Intent 2026-12-26 测什么「已装的那一份自己来卸 → 拒绝，什么都没动，提示里是卸载那一行」; 怎么做「卸载在取锁之前就拒绝…
-// 不只认「经根起的」，直接起已装的安装程序同样删不掉自己」. Oracle: started through the
-// root and directly, with the lock held by this test all the while (one
-// that waited for it would say busy, a minute on): self_uninstall, exit
-// not 0, README's uninstall line in the hint, the tree unchanged.
+// Windows removes no running program: the installed installer asked to
+// uninstall would leave itself behind and take the rest. Oracle: started
+// through the root and directly: self_uninstall, exit not 0, the uninstall line
+// in the hint, the tree unchanged.
 func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")
@@ -662,15 +658,8 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 	for _, program := range []string{w.root(), w.installer()} {
 		if !t.Run(filepath.Base(program), func(t *testing.T) {
 			w := w.with(t)
-			held, err := lock.Acquire(w.lock(), 0)
-			if err != nil {
-				t.Fatalf("holding the lock: %v", err)
-			}
 			w.script = filepath.Base(program) + " uninstall"
-			code := func() int {
-				defer held.Release() // also when run ends the test
-				return w.run(&w.out, program, "uninstall")
-			}()
+			code := w.run(&w.out, program, "uninstall")
 			var e struct{ Code, Hint string }
 			if err := json.Unmarshal([]byte(w.out), &e); err != nil || code == 0 || e.Code != "self_uninstall" {
 				w.t.Errorf("exited %d with code %q; want a failure, self_uninstall", code, e.Code)

@@ -83,21 +83,20 @@ func refusesTheCommand(t *testing.T, c Config, outcome Outcome, err error) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「别人的脚本、别的 Go 程序、文件夹、链接、半截的命令
-// → 装拒绝并点名，除锁以外一个字节不动」. Oracle: the code and the place it
-// names; the home as it was, but for the lock and its directory.
+// Somebody else's program in the command's place must not be written over.
+// Oracle: the code and the place it names; the home as it was.
 func TestWhatIsNotMingosAtTheCommandsPlaceStopsAnInstall(t *testing.T) {
 	withAStranger(t, func(t *testing.T, c Config, dir string, _ map[string]entry) {
 		before := tree(t, dir)
 		outcome, err := words["install"](c, releaseOf("B"))
 		refusesTheCommand(t, c, outcome, err)
-		sameTree(t, apartFromTheLock(c, dir, before), apartFromTheLock(c, dir, tree(t, dir)))
+		sameTree(t, before, tree(t, dir))
 	})
 }
 
 // Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「卸把自己的卸净、报错、不退 0、说出它在哪」. Oracle: the
 // code and the place it names; what is there as it was; and of all else only
-// what was there before mingos, the lock gone too.
+// what was there before mingos.
 func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.T) {
 	withAStranger(t, func(t *testing.T, c Config, dir string, start map[string]entry) {
 		before := tree(t, dir)

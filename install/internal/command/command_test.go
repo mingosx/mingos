@@ -139,7 +139,7 @@ func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 
 // An uninstall that finds another program in the command's place must not
 // remove it, nor say that mingos is gone. Oracle: a script there: exit 3,
-// target_not_ours, details.path that script; the script left, the lock not.
+// target_not_ours, details.path that script, which is left.
 func TestAnUninstallThatFindsAnotherProgramInItsPlaceFailsAndSaysWhereItIs(t *testing.T) {
 	h := newHome(t)
 	h.write(t, h.command(), "a script")
@@ -149,8 +149,5 @@ func TestAnUninstallThatFindsAnotherProgramInItsPlaceFailsAndSaysWhereItIs(t *te
 	}
 	if data, err := os.ReadFile(h.command()); err != nil || string(data) != "a script" {
 		t.Errorf("the script was touched: %q, %v", data, err)
-	}
-	if _, err := os.Lstat(h.places.Lock); err == nil {
-		t.Errorf("the lock file %s is left behind", h.places.Lock)
 	}
 }

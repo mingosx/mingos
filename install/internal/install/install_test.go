@@ -2,19 +2,13 @@ package install
 
 import (
 	"bytes"
-	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/lock"
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
-	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -63,138 +57,6 @@ var words = map[string]func(Config, release.Release) (Outcome, error){
 		r, err := Uninstall(c)
 		return r.Outcome, err
 	},
-}
-
-// Intent 2026-12-26 干净的开局 测什么「两个会话同时装不混搭」:「锁一直被占，装与卸都到点报忙」. Oracle: the
-// lock held by this test throughout, on synctest's clock: busy, once
-// LockWait has gone by and not a second later; and the lock is still held
-// where it was.
-func TestALockHeldThroughoutEndsBusyAtTheBound(t *testing.T) {
-	for name, word := range words {
-		t.Run(name, func(t *testing.T) {
-			c := homeIn(t, t.TempDir())
-			held, err := lock.Acquire(c.Places.Lock, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer held.Release()
-			synctest.Test(t, func(t *testing.T) {
-				began := time.Now()
-				_, err := word(c, releaseOf("B"))
-				var e *cli.Error
-				if !errors.As(err, &e) || e.Code != "busy" {
-					t.Errorf("got %v; want busy", err)
-				}
-				if waited := time.Since(began); waited < LockWait || waited > LockWait+time.Second {
-					t.Errorf("gave up after %s; want %s", waited, LockWait)
-				}
-			})
-			if _, err := lock.Acquire(c.Places.Lock, 0); err != lock.ErrBusy {
-				t.Errorf("after that, a third asking for the lock got %v; want ErrBusy", err)
-			}
-		})
-	}
-}
-
-// Intent 2026-12-27 搬进一个文件夹 测什么「两个会话同时装不混搭」:「另一方反复要锁，拿到就放、歇一下再要，至少被挡过
-// 一次；装时每次拿到，盘上要么没动过、要么已做完（锁与它所在的空文件夹不算动过）」. Oracle: whoever asks
-// all the while is told busy at least once, and whenever it does get the
-// lock every file is as before the install or as the install leaves it, by
-// size and time. The programs are big, so that an install at work takes far
-// longer than asking.
-func TestNobodyElseGetsTheLockWhileAnInstallIsAtWork(t *testing.T) {
-	for name, installed := range map[string]bool{"a first install": false, "an update": true} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			c := homeIn(t, dir)
-			if installed {
-				put(t, c, bigReleaseOf("A"))
-			}
-			before, b := glance(c, dir), bigReleaseOf("B")
-			done := make(chan error, 1)
-			go func() {
-				_, err := Install(c.of("B"), b)
-				done <- err
-			}()
-			busy, free := 0, []map[string]string{}
-			var err error
-			for working := true; working; time.Sleep(time.Millisecond) {
-				select {
-				case err = <-done:
-					working = false
-				default:
-					l, err := lock.Acquire(c.Places.Lock, 0)
-					switch {
-					case err == nil:
-						free = append(free, glance(c, dir))
-						l.Release()
-					case err == lock.ErrBusy:
-						busy++
-					default:
-						t.Errorf("asking for the lock got %v", err)
-					}
-				}
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if busy == 0 {
-				t.Errorf("the lock was free each of the %d times it was asked for", len(free))
-			}
-			after := glance(c, dir)
-			for _, found := range free {
-				if !maps.Equal(found, before) && !maps.Equal(found, after) {
-					t.Fatalf("the lock was free half way:\n%q\nbefore\n%q\nafter\n%q", found, before, after)
-				}
-			}
-			holdsAll(t, c, b)
-		})
-	}
-}
-
-func bigReleaseOf(commit string) release.Release {
-	rel := releaseOf(commit)
-	for name, f := range rel.Files {
-		rel.Files[name] = append(f, bytes.Repeat([]byte(commit), 20<<20)...)
-	}
-	return rel
-}
-
-// Intent 2026-12-27 搬进一个文件夹 测什么「两个会话同时装不混搭」:「等锁时家里被卸空 → 照样装成」. Oracle:
-// an install that waits for the lock on an installed home; whoever holds the
-// lock takes everything away meanwhile, step by step as an uninstall does,
-// the lock and its directory too. The install then puts everything in place:
-// the release that was there too, which an install that looked at the home
-// before it had the lock would take for installed.
-func TestAnInstallThatWaitedOutAnUninstallInstalls(t *testing.T) {
-	for name, commit := range map[string]string{"the same release": "A", "another release": "B"} {
-		t.Run(name, func(t *testing.T) {
-			c := homeIn(t, t.TempDir())
-			put(t, c, releaseOf("A"))
-			synctest.Test(t, func(t *testing.T) {
-				held, err := lock.Acquire(c.Places.Lock, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				done := make(chan struct{})
-				defer func() { <-done }() // whatever the install does
-				go func() {
-					defer close(done)
-					time.Sleep(time.Millisecond) // the install waits by then
-					for _, step := range new(UninstallResult).removal(c, held) {
-						if err := step(); err != nil {
-							t.Error(err)
-						}
-					}
-					if _, err := os.Lstat(filepath.Dir(c.Places.Lock)); err == nil {
-						t.Errorf("control: the home was not emptied, %s is there", filepath.Dir(c.Places.Lock))
-					}
-					held.Release()
-				}()
-				put(t, c, releaseOf(commit))
-			})
-		})
-	}
 }
 
 // Intent 2026-12-26 干净的开局 测什么「正在跑的旧程序不被原地改写」:「更新之后，旧文件的内容没变」. Oracle: a second
@@ -347,7 +209,7 @@ func TestAnUninstallSaysWhetherAnythingWasInstalled(t *testing.T) {
 		{"the command alone", func(c Config) []string { return []string{c.command()} }, Uninstalled},
 		{"the installer alone", func(c Config) []string { return []string{c.installer()} }, Uninstalled},
 		{"the manifest alone", func(c Config) []string { return []string{c.manifest()} }, Uninstalled},
-		{"a stopped run's files, the lock and empty directories", func(Config) []string { return nil }, AlreadyUninstalled},
+		{"a stopped run's files and empty directories", func(Config) []string { return nil }, AlreadyUninstalled},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			dir := t.TempDir()

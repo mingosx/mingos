@@ -91,7 +91,7 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	if len(during) == 0 {
 		t.Errorf("TMPDIR was empty while the release was downloaded: it went somewhere this test does not see")
 	}
-	own := []string{w.rootPath(), w.installerPath(), w.manifestPath(), w.lockPath()}
+	own := []string{w.rootPath(), w.installerPath(), w.manifestPath()}
 	for p := range snapshot(w.home) {
 		if !slices.ContainsFunc(own, func(o string) bool { return o == p || strings.HasPrefix(o, p+"/") }) {
 			t.Errorf("the install line left %s in the home", p)

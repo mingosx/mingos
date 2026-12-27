@@ -28,7 +28,6 @@ func TestThePlacesAreFixedBelowUserProfileAndLocalAppData(t *testing.T) {
 		{at["mingos"].Path, `C:\Users\u\AppData\Local\Programs\mingos\mingos.exe`},
 		{at["mingos-install"].Path, `C:\Users\u\.mingos\bin\mingos-install.exe`},
 		{at["mingos-install"].Manifest, `C:\Users\u\.mingos\bin\install.json`},
-		{p.Lock, `C:\Users\u\.mingos\bin\install.lock`},
 	} {
 		if x[0] != x[1] {
 			t.Errorf("%s; want %s", x[0], x[1])

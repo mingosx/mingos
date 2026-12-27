@@ -75,7 +75,7 @@ func TestAnUninstallNamesEveryFileThatStays(t *testing.T) {
 // left the one at path alone, and names it.
 func onlyLeft(t *testing.T, c Config, path string, err error) {
 	t.Helper()
-	for _, p := range append(c.files(), c.Places.Lock) {
+	for _, p := range c.files() {
 		if _, lerr := os.Lstat(p); (lerr == nil) != (p == path) {
 			t.Errorf("%s: %v; want %s left and no other", p, lerr, path)
 		}

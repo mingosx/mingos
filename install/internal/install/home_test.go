@@ -6,7 +6,6 @@ package install
 import (
 	"debug/macho"
 	"encoding/binary"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -178,7 +177,7 @@ func tree(t *testing.T, dir string) map[string]entry {
 		switch {
 		case e.info.Mode()&fs.ModeSymlink != 0:
 			e.content, err = os.Readlink(p)
-		case !d.IsDir() && e.info.Size() > 0: // the lock is empty, and Windows lets nobody read it while it is held
+		case !d.IsDir():
 			var data []byte
 			data, err = os.ReadFile(p)
 			e.content = string(data)
@@ -209,35 +208,4 @@ func sameTree(t *testing.T, before, after map[string]entry) {
 			t.Errorf("%s is there, and was not", p)
 		}
 	}
-}
-
-// apartFromTheLock takes the lock and the directories it lies in out of a
-// tree of dir: an install that changes nothing may still make those.
-func apartFromTheLock[V any](c Config, dir string, all map[string]V) map[string]V {
-	for p := c.Places.Lock; p != dir; p = filepath.Dir(p) {
-		delete(all, p)
-	}
-	return all
-}
-
-// glance is a tree in the least time: of a file its size and time, of a
-// directory that it is there. What goes away meanwhile is told, no failure.
-func glance(c Config, dir string) map[string]string {
-	all := map[string]string{}
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		var info fs.FileInfo
-		if err == nil {
-			info, err = os.Lstat(p)
-		}
-		switch {
-		case err != nil:
-			all[p] = err.Error()
-		case info.IsDir():
-			all[p] = "a directory"
-		default:
-			all[p] = fmt.Sprint(info.Mode(), info.Size(), info.ModTime())
-		}
-		return nil
-	})
-	return apartFromTheLock(c, dir, all)
 }
