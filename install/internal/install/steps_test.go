@@ -1,12 +1,9 @@
 package install
 
 import (
-	"encoding/json"
-	"io/fs"
-	"maps"
+	"bytes"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,78 +12,47 @@ import (
 )
 
 // job is one way a home changes: the word that does it, what that word
-// answers once it is done, and its steps, the home brought to where it begins.
+// answers once it is done, the release whose files are there together, and its
+// steps, the home brought to where it begins, with what a kill does to the
+// process that takes them.
 type job struct {
-	word  string
-	done  Outcome
-	steps func(*testing.T, Config) []func() error
+	word    string
+	done    Outcome
+	release string
+	steps   func(*testing.T, Config) (steps []func() error, kill func())
 }
 
 var jobs = map[string]job{
-	"a first install": {"install", AlreadyInstalled, func(t *testing.T, c Config) []func() error {
+	"a first install": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) ([]func() error, func()) {
 		return installSteps(t, c, "B")
 	}},
-	"an update": {"install", AlreadyInstalled, func(t *testing.T, c Config) []func() error {
+	"an update": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) ([]func() error, func()) {
 		put(t, c, releaseOf("A"))
 		return installSteps(t, c, "B")
 	}},
-	// Intent 2026-12-26 干净的开局 测什么「多一个程序不必再改格式」:「记录里多一个文件 → 直接卸、再装一次再卸，都卸净」.
-	"an update of an install with one program more": {"install", AlreadyInstalled, func(t *testing.T, c Config) []func() error {
+	"an uninstall": {"uninstall", AlreadyUninstalled, "A", func(t *testing.T, c Config) ([]func() error, func()) {
 		put(t, c, releaseOf("A"))
-		more := filepath.Join(filepath.Dir(c.Places.Installer.Path), "mingos-more")
-		if err := os.WriteFile(more, []byte("one program more\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		recordAs020(t, c, more)
-		return installSteps(t, c, "B")
-	}},
-	"an uninstall": {"uninstall", AlreadyUninstalled, func(t *testing.T, c Config) []func() error {
-		put(t, c, releaseOf("A"))
-		record, _, err := c.record()
+		held, err := lock.Acquire(c.Places.Lock, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return new(UninstallResult).steps(c, record)
+		return new(UninstallResult).removal(c, held), held.Release
 	}},
 }
 
-// recordAs020 writes the record of what c has installed as 0.2.0 did, with
-// fields this version does not know, and more among the files.
-func recordAs020(t *testing.T, c Config, more string) {
+// installSteps are the steps of an install of the release commit, which is
+// killed with nothing but its lock file left behind.
+func installSteps(t *testing.T, c Config, commit string) ([]func() error, func()) {
 	t.Helper()
-	now, _, err := c.record()
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := []map[string]string{}
-	for _, f := range [][2]string{{"installer", c.Places.Installer.Path}, {"manifest", c.Places.Installer.Manifest}, {"root", c.Places.Root.Path}, {"more", more}} {
-		data, err := os.ReadFile(f[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, map[string]string{"role": f[0], "path": f[1], "sha256": fingerprint(data)})
-	}
-	record, err := json.Marshal(map[string]any{"min_reader_version": 1, "min_writer_version": 1, "source": "", "commit": "A",
-		"files": files, "dirs": now.Dirs, "pending": nil})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(c.Places.Receipt, record, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func installSteps(t *testing.T, c Config, commit string) []func() error {
 	held, err := lock.Acquire(c.Places.Lock, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	held.Release() // let go and its file left, as by a kill
 	s, err := look(c.of(commit), releaseOf(commit))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.steps(c.of(commit))
+	return s.steps(c.of(commit)), held.Release
 }
 
 // lines are what may be pasted next, before the uninstall that ends it all.
@@ -94,31 +60,18 @@ var lines = map[string]func(*testing.T, Config){
 	"an uninstall":     func(*testing.T, Config) {},
 	"the same release": func(t *testing.T, c Config) { put(t, c, releaseOf("B")) },
 	"another release":  func(t *testing.T, c Config) { put(t, c, releaseOf("C")) },
-	// Stopped where what the first stop left is known from the new record only.
-	"another release, stopped once its record is in, and a third": func(t *testing.T, c Config) {
-		before, _ := os.ReadFile(c.Places.Receipt) // none yet: ""
-		for _, step := range installSteps(t, c, "C") {
-			if err := step(); err != nil {
-				t.Fatal(err)
-			}
-			if now, _ := os.ReadFile(c.Places.Receipt); string(now) != string(before) {
-				break
-			}
-		}
-		put(t, c, releaseOf("D"))
-	},
 }
 
-// Intent 2026-12-26 干净的开局 测什么「再贴一次那一行救得回」:「首装、更新停在任一步，临时文件完整或截断 → 再装同版、再装
-// 另一版都成」「首装、更新、卸载停在任一步 → 直接卸，自己的文件一个不剩；首装在记下在途之前停的只许剩空目录，写了一
-// 半的记录临时文件由卸载清掉」「上面每种状态，组件目录里没有坏登记」.
+// Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「首装、更新停在任一步，写出的文件完整或截短 → 盘上没有写了
+// 一半的登记；再装同版、再装另一版都成」「首装、更新、卸载停在任一步 → 直接卸，自己的一个不剩」; 怎么做「命令最后换上」
+// 「倒着来，命令最先」.
 // Oracle: each job stopped after each of its steps, nothing taken back; and
 // once more with the file that step wrote, whatever its name, cut short. No
-// step is seen to change more than one thing, which would hide another place
-// to stop. No manifest is broken then; the line pasted next puts its release in place;
-// and an uninstall leaves the home as it was before the job, but for empty
-// directories where a stop left no record. After its last step the job is
-// done: its word says so.
+// step is seen to change more than one file, which would hide another place
+// to stop. No manifest is broken then, and the command is there only with the
+// rest of its release; the line pasted next puts its release in place; and an
+// uninstall leaves the home as it was before the job. After its last step the
+// job is done: its word says so.
 func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 	for name, job := range jobs {
 		for line, paste := range lines {
@@ -147,7 +100,8 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 	dir := t.TempDir()
 	c := homeIn(t, dir)
 	before := tree(t, dir)
-	steps := j.steps(t, c)
+	steps, kill := j.steps(t, c)
+	defer kill()
 	all = len(steps)
 	file := ""
 	for i, step := range steps[:n] {
@@ -162,6 +116,7 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 			file = oneChange(t, was, tree(t, dir))
 		}
 	}
+	kill()
 	if cut {
 		info, err := os.Stat(file)
 		if err != nil {
@@ -172,8 +127,9 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 		}
 	}
 	noBrokenManifest(t, c)
-	_, err := os.Lstat(c.Places.Receipt)
-	recorded := err == nil
+	if root, _ := os.ReadFile(c.Places.Root.Path); bytes.Equal(root, releaseOf(j.release).Files["mingos"]) {
+		holdsAll(t, c, releaseOf(j.release))
+	}
 	if n == all {
 		if got, err := words[j.word](c, releaseOf("B")); got != j.done {
 			t.Errorf("every step taken, %s says %q, %v; want %q", j.word, got, err, j.done)
@@ -183,81 +139,32 @@ func (j job) stopped(t *testing.T, n int, cut bool, paste func(*testing.T, Confi
 	if _, err := Uninstall(c); err != nil {
 		t.Fatal(err)
 	}
-	after := tree(t, dir)
-	if !recorded {
-		maps.DeleteFunc(after, func(p string, e entry) bool { return e.info.IsDir() && before[p].info == nil })
-	}
-	sameTree(t, before, after)
+	sameTree(t, before, tree(t, dir))
 	return all, file != ""
 }
 
-// entry is one thing below a directory: what it is, and a file's content or a
-// link's target.
-type entry struct {
-	info    fs.FileInfo
-	content string
-}
-
-func (e entry) same(o entry) bool { return e.info.Mode() == o.info.Mode() && e.content == o.content }
-
-// tree is everything below dir by its path.
-func tree(t *testing.T, dir string) map[string]entry {
-	t.Helper()
-	all := map[string]entry{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		e := entry{}
-		if e.info, err = os.Lstat(p); err != nil {
-			return err
-		}
-		os.SameFile(e.info, e.info) // Windows looks up which file it is only when asked
-		switch {
-		case e.info.Mode()&fs.ModeSymlink != 0:
-			e.content, err = os.Readlink(p)
-		case !d.IsDir():
-			var data []byte
-			data, err = os.ReadFile(p)
-			e.content = string(data)
-		}
-		all[p] = e
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return all
-}
-
-func sameTree(t *testing.T, before, after map[string]entry) {
-	t.Helper()
-	if !maps.EqualFunc(before, after, entry.same) {
-		t.Errorf("before %q, after %q", slices.Sorted(maps.Keys(before)), slices.Sorted(maps.Keys(after)))
-	}
-}
-
 // oneChange fails the test when a step that led from was to is changed more
-// than one thing — a file written, a file or directory made or removed, or a
-// file renamed — and returns the file it wrote, "" when it wrote none.
+// than one file — written, made, removed or renamed — and returns the file it
+// wrote, "" when it wrote none. Directories do not count: an empty one more
+// or less is all a stop between two of them leaves.
 func oneChange(t *testing.T, was, is map[string]entry) (wrote string) {
 	t.Helper()
 	var gone, changed []string
-	for p := range was {
-		if _, there := is[p]; !there {
+	for p, e := range was {
+		if _, there := is[p]; !there && !e.info.IsDir() {
 			gone = append(gone, p)
 		}
 	}
 	for p, e := range is {
-		if old, there := was[p]; !there || !old.same(e) {
+		if old, there := was[p]; !e.info.IsDir() && (!there || !old.same(e)) {
 			changed = append(changed, p)
 		}
 	}
 	renamed := len(gone) == 1 && len(changed) == 1 && os.SameFile(was[gone[0]].info, is[changed[0]].info)
 	if len(gone)+len(changed) > 1 && !renamed {
-		t.Errorf("one step changed more than one thing, so a stop within it is not seen here: gone %q, new or changed %q", gone, changed)
+		t.Errorf("one step changed more than one file, so a stop within it is not seen here: gone %q, new or changed %q", gone, changed)
 	}
-	if len(gone) == 0 && len(changed) == 1 && !is[changed[0]].info.IsDir() {
+	if len(gone) == 0 && len(changed) == 1 {
 		return changed[0]
 	}
 	return ""

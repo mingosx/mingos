@@ -158,3 +158,8 @@ func (r *UninstallResult) remove(path string) error {
 	r.Removed = append(r.Removed, path)
 	return nil
 }
+
+// removal is what an uninstall does while it holds the lock, in order, the
+// lock and the directories with it, each step changing at most one file on
+// disk.
+func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error { return nil }

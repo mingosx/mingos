@@ -22,7 +22,6 @@ func TestThePlacesAreFixedBelowHome(t *testing.T) {
 		{p.Root.Path, "/home/u/.local/bin/mingos"},
 		{p.Installer.Path, "/home/u/.local/share/mingos/programs/mingos-install"},
 		{p.Installer.Manifest, "/home/u/.local/share/mingos/components/install.json"},
-		{p.Receipt, "/home/u/.local/share/mingos/install/receipt.json"},
 		{p.Lock, "/home/u/.cache/mingos/install.lock"},
 	} {
 		if x[0] != x[1] {

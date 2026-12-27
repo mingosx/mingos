@@ -125,58 +125,35 @@ func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 测什么「没有记录、根还在 → 报失败，说出程序在哪」, 他要什么「程序还在盘上，卸载就不许报「早就卸了」」.
-// Oracle: no record, and one of the two programs in its place — the root,
-// or the installer alone, as when the root was deleted by hand:
-// record_missing, details.path that program, which is left; the lock is
-// not (怎么做「卸载删锁文件挂在拿到锁之后的每一条返回路上」).
-func TestAnUninstallThatFindsAProgramAndNoRecordFailsAndSaysWhereItIs(t *testing.T) {
-	for name, at := range map[string]func(layout.Places) string{
-		"the root":      func(p layout.Places) string { return p.Root.Path },
-		"the installer": func(p layout.Places) string { return p.Installer.Path },
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHome(t)
-			program := at(h.places)
-			h.write(t, program, "a program")
-			f := h.fails(t, "uninstall")
-			if f.Code != "record_missing" || f.Details.Path != program {
-				t.Errorf("code %q, details.path %q; want record_missing and %q", f.Code, f.Details.Path, program)
-			}
-			if data, err := os.ReadFile(program); err != nil || string(data) != "a program" {
-				t.Errorf("the program was touched: %q, %v", data, err)
-			}
-			h.noLock(t)
-		})
+// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「卸把自己的卸净、报错、不退 0、说出它在哪」; intent
+// 2026-12-26 怎么做「卸载的失败一律指向卸载那一行」. Oracle: a script at the root's place:
+// exit 3, target_not_ours, details.path that script, README's uninstall line
+// in the hint; the script left, the lock not.
+func TestAnUninstallThatFindsAnotherProgramInItsPlaceFailsAndSaysWhereItIs(t *testing.T) {
+	h := newHome(t)
+	h.write(t, h.places.Root.Path, "a script")
+	f := h.fails(t, "uninstall")
+	if f.exit != 3 || f.Code != "target_not_ours" || f.Details.Path != h.places.Root.Path || !strings.Contains(f.Hint, uninstallLine) {
+		t.Errorf("exit %d, %+v; want 3, target_not_ours, %s and README's uninstall line %q", f.exit, f, h.places.Root.Path, uninstallLine)
 	}
-}
-
-// Intent 2026-12-26 怎么做「卸载的失败一律指向卸载那一行」「卸载删锁文件挂在拿到锁之后的每一条返回路上」. Oracle:
-// a record that cannot be used, two ways, by hand: its code, README's
-// uninstall line in the hint, the record left, the lock not.
-func TestAnUninstallThatCannotUseTheRecordHintsTheUninstallLine(t *testing.T) {
-	for code, record := range map[string]string{
-		"record_unreadable": "not json",
-		"record_too_new":    `{"min_reader_version":99,"min_writer_version":99}`,
-	} {
-		t.Run(code, func(t *testing.T) {
-			h := newHome(t)
-			h.write(t, h.places.Receipt, record)
-			f := h.fails(t, "uninstall")
-			if f.Code != code || !strings.Contains(f.Hint, uninstallLine) {
-				t.Errorf("code %q, hint %q; want %s and README's uninstall line %q", f.Code, f.Hint, code, uninstallLine)
-			}
-			if data, err := os.ReadFile(h.places.Receipt); err != nil || string(data) != record {
-				t.Errorf("the record was touched: %q, %v", data, err)
-			}
-			h.noLock(t)
-		})
+	if data, err := os.ReadFile(h.places.Root.Path); err != nil || string(data) != "a script" {
+		t.Errorf("the script was touched: %q, %v", data, err)
 	}
-}
-
-func (h home) noLock(t *testing.T) {
-	t.Helper()
 	if _, err := os.Lstat(h.places.Lock); err == nil {
 		t.Errorf("the lock file %s is left behind", h.places.Lock)
+	}
+}
+
+// Intent 2026-12-27 搬进一个文件夹 怎么做「输出里恒空的 `kept` 随之删掉」. Oracle: what an uninstall of
+// an empty home prints: its outcome, and no kept.
+func TestAnUninstallPrintsNoListOfKeptFiles(t *testing.T) {
+	var out bytes.Buffer
+	code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: []string{"uninstall"}, Base: newHome(t).env})
+	var answer map[string]any
+	if err := json.Unmarshal(out.Bytes(), &answer); err != nil || code != 0 || answer["outcome"] != "already_uninstalled" {
+		t.Errorf("exit %d, %s; want 0 and already_uninstalled", code, out.Bytes())
+	}
+	if kept, there := answer["kept"]; there {
+		t.Errorf("it prints kept: %v", kept)
 	}
 }

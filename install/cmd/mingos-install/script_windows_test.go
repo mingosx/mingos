@@ -102,7 +102,8 @@ func newWinWorld(t *testing.T) *winWorld {
 	t.Helper()
 	base := t.TempDir()
 	w := &winWorld{t: t, home: filepath.Join(base, "home"), local: filepath.Join(base, "local"), tmp: filepath.Join(base, "tmp"), cwd: filepath.Join(base, "cwd")}
-	for _, d := range []string{w.home, w.local, w.tmp, w.cwd} {
+	// Programs is every program's: an uninstall leaves it, empty too.
+	for _, d := range []string{w.home, filepath.Join(w.local, "Programs"), w.tmp, w.cwd} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -346,8 +347,10 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 // 窗口）」. Oracle: release A installed, then a line against a page of B
 // that fails: the line, wrapped in try as its caller, throws; the window
 // goes on, its settings as they were; the tree and A's root as before.
-// Last, the uninstall line where the installer itself fails (the record
-// gone, the root there: 「没有记录、根还在 → 报失败」) throws too.
+// Last, the uninstall line where the installer itself fails (another
+// program in the root's place, intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:
+// 「卸把自己的卸净、报错、不退 0」) throws too: that program stays, the
+// installer does not.
 // Whether 5.1 notices a file cut short is not known here: if it does not,
 // the installer refuses it. The lock is there from A's install.
 func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
@@ -393,12 +396,18 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 			return
 		}
 	}
-	if err := os.Remove(filepath.Join(w.local, "mingos", "install", "receipt.json")); err != nil {
+	other := []byte("another program's\n")
+	if err := os.WriteFile(w.root(), other, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	w.throws(newPage(t, a.files, nil), uninstallLine)
 	w.nothingLeft()
-	w.answers(a)
+	if got, err := os.ReadFile(w.root()); err != nil || !bytes.Equal(got, other) {
+		w.bad("the program in the root's place holds %q (%v); want it untouched", got, err)
+	}
+	if _, err := os.Stat(w.installer()); err == nil {
+		w.bad("%s is left, though it is the installer's", w.installer())
+	}
 	w.end()
 }
 
