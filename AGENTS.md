@@ -122,7 +122,7 @@ try "$out/mingos-install_darwin_arm64" uninstall
 			git worktree remove "$tmp/scan"
 		done)
 		```
-	- 扫文字。把分支名、`git log --format='%an <%ae>%n%cn <%ce>%n%B' origin/main..HEAD`（每个提交的作者、提交者与说明）、PR 标题与正文写进检出根下的一个文件，`git add` 它（不提交），再在检出根下跑 `MINGOS_FORBIDDEN_WORDS_FILE=<词表的绝对路径> bash .github/test.sh -run '^TestNoTrackedFileContainsForbiddenWords$' .`。文件放根下、不放 `docs/` 下：词表里带 ` !docs` 的词在 `docs/` 下不查。用完 `git restore --staged <文件>`，再删掉它。
+	- 扫文字。把分支名、`git log --format='%an <%ae>%n%cn <%ce>%n%B' origin/main..HEAD`（每个提交的作者、提交者与说明）、PR 标题与正文写进检出根下的一个文件，`git add` 它（不提交），再在检出根下跑 `MINGOS_FORBIDDEN_WORDS_FILE=<词表的绝对路径> bash .github/test.sh -run '^TestNoTrackedFileContainsForbiddenWords$' .`。用完 `git restore --staged <文件>`，再删掉它。
 3. 推分支、开 PR，都用工作室机器号 `mupenzibosco-glitch`。
 	- `git push`：本地配置的凭证助手会拿机器号的令牌，取不到就推不上去。
 	- `gh`：不给令牌、或 `GH_TOKEN` 为空时，它落回本机默认登录号、照样成功，用的就不是机器号了。所以每一条 `gh` 写命令都这样起：`t="$(gh auth token -h github.com -u mupenzibosco-glitch)" && [ -n "$t" ] && GH_TOKEN="$t" gh <命令>`。
