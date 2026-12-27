@@ -11,7 +11,7 @@
 - `shared/` 是每个程序都用的：`cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`testseal`（测试碰不到真家目录）。仓库根只放测试。
 - 引用方向：别的组件只经它的 `contract/` 引用；`contract/` 不引用任何组件的 `internal/`、`cmd/`；`shared/` 不引用组件。
 - 根的 `contract` 引用时用原名，组件的一律起别名 `<组件名>contract`（如 `installcontract`）。
-- 错误码：不止一个程序会报的在 `shared/cli`；组件自己的放它的 `command` 包，跟根一样。更里层的包也要报时才单开 `internal/codes`，今天只有 `install` 是这样。
+- 错误码：哪个程序都用得上的在 `shared/cli`；组件自己的放它的 `command` 包，跟根一样。更里层的包也要报时才单开 `internal/codes`，今天只有 `install` 是这样。
 - 环境（环境变量、家目录、当前目录、临时目录）只在 `main.go` 里读，`shared/testseal` 除外。经标准库间接读的也算，如 `os.MkdirTemp("")`、`exec.LookPath`。
 - 系统路径片段（`.local/bin`、`Programs` 一类）与 `.mingos` 这个名字只写在 `shared/basedir`。
 - 登记的格式、根交给组件什么、组件该做什么：`root/contract/FORMAT.md`。代码靠着的 Go 与系统的事实：`docs/go-stack.md`，每条带实测版本。
@@ -22,12 +22,11 @@
 
 1. `note/contract/contract.go`：程序名 `Name` 与每个词（`contract.Word`：名字、一句说明）。照 `install/contract`。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
 2. `note/internal/command/command.go`：`words` 表，每个词带它的选项，以及 `--help` 说的话。照 `install/internal/command`。词要收一个参数，就在它的定义里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。
-3. `note/internal/command/run.go`：`Run` 先用 `cli.Parse` 读命令行，再做每个词的事。结果是一个内嵌 `cli.Identity` 的结构：机读是它的 JSON，人读是它的 `Human()`。
+3. `note/internal/command/run.go`：`Run` 先用 `cli.Parse` 读命令行，再做每个词的事。结果是一个内嵌 `cli.Identity` 的结构：机读是它的 JSON，人读是它的 `Human()`。`Human()` 里，做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
 4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。目录名就是程序名，发布里的文件名照它起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。
 6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。
-7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`（带 `//go:build ignore` 的不算），两个的目录名也不能相同。
-8. 引用了 `shared/cli` 的 Windows 程序都自动带一份清单，说自己不要管理员：名字里有 install、setup、update 也不会弹管理员确认。`build.sh` 会核它在不在。
+7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`（带 `//go:build ignore` 的不算），两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。
 
@@ -75,7 +74,6 @@ try "$out/mingos-install_darwin_arm64" uninstall
 
 - 再贴一次那一行、重跑一次就好的。取不到脚本不算：那一行自己没跑起来，管道照样退 0，再贴不一定好。
 - 有这个仓库写权限的账号存心作恶；发布文件不另做签名。
-- 看帮助、看版本时，下游提前不读，程序照样报成功。
 - 只在 macOS 26 或 27 上坏的：合并队列只有 15，发版前才看见。
 - 上面引用方向、环境、路径片段、switch、toolchain 行这五条规矩，以及插件版本漏抬，都没有机器守。
 
