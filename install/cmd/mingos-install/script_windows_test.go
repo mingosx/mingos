@@ -120,9 +120,14 @@ func scriptOf(line string) string {
 // The installer's places, written out.
 func (w *winWorld) root() string { return filepath.Join(w.local, "Programs", "mingos", "mingos.exe") }
 func (w *winWorld) installer() string {
-	return filepath.Join(w.local, "mingos", "programs", "mingos-install.exe")
+	return filepath.Join(w.own(), "bin", "mingos-install.exe")
 }
-func (w *winWorld) lock() string { return filepath.Join(w.local, "mingos", "install.lock") }
+func (w *winWorld) lock() string { return filepath.Join(w.own(), "bin", "install.lock") }
+func (w *winWorld) own() string  { return filepath.Join(w.home, ".mingos") }
+
+// elsewhere is where HOME points, which Git Bash sets and nothing of mingos
+// may follow.
+func (w *winWorld) elsewhere() string { return filepath.Join(filepath.Dir(w.home), "elsewhere") }
 
 // env is the environment Windows gives a new process of this user — asked
 // of Windows, not of this process, which the sealing module strips — with
@@ -144,7 +149,7 @@ func (w *winWorld) env() []string {
 	// looked for below is only in the default one.
 	all := (&exec.Cmd{SysProcAttr: &syscall.SysProcAttr{Token: token}}).Environ()
 	drive := filepath.VolumeName(w.home)
-	own := []string{"USERPROFILE=" + w.home, "HOMEDRIVE=" + drive, "HOMEPATH=" + strings.TrimPrefix(w.home, drive), // PowerShell 5.1's $HOME is the last two
+	own := []string{"USERPROFILE=" + w.home, "HOME=" + w.elsewhere(), "HOMEDRIVE=" + drive, "HOMEPATH=" + strings.TrimPrefix(w.home, drive), // PowerShell 5.1's $HOME is the last two
 		"LOCALAPPDATA=" + w.local, "APPDATA=" + filepath.Join(w.home, "roaming"), "TEMP=" + w.tmp, "TMP=" + w.tmp}
 	named := func(env []string, name string) bool {
 		return slices.ContainsFunc(env, func(kv string) bool {
@@ -214,30 +219,43 @@ func (w *winWorld) done(p *page, line, when string) {
 }
 
 // nothingLeft checks the temporary and the working directory and the
-// profile hold nothing but what Windows itself puts there.
+// profile hold nothing but what Windows itself puts there and mingos's own
+// directory, which tree looks into; and that nothing is where HOME points.
 func (w *winWorld) nothingLeft() {
 	w.t.Helper()
-	windowsOwn := []string{"roaming", "AppData", "half.txt"} // half.txt: this file's own
+	known := []string{"roaming", "AppData", "half.txt", ".mingos"} // half.txt: this file's own
 	for _, dir := range []string{w.tmp, w.cwd, w.home} {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if !slices.Contains(windowsOwn, e.Name()) && !strings.HasPrefix(e.Name(), "__PSScriptPolicyTest_") {
+			if !slices.Contains(known, e.Name()) && !strings.HasPrefix(e.Name(), "__PSScriptPolicyTest_") {
 				w.bad("%s is left in the test's %s", e.Name(), filepath.Base(dir))
 			}
 		}
 	}
+	if _, err := os.Lstat(w.elsewhere()); err == nil {
+		w.bad("%s was made: HOME was followed", w.elsewhere())
+	}
 }
 
-// tree is every entry below %LOCALAPPDATA% but Windows' and PowerShell's
-// own (Microsoft, Temp): a file with its time and fingerprint.
+// tree is mingos's directory, if it is there, and every entry below it and
+// below %LOCALAPPDATA% but Windows' and PowerShell's own (Microsoft, Temp): a
+// file with its time and fingerprint.
 func (w *winWorld) tree() map[string]string {
 	s := map[string]string{}
-	_ = filepath.WalkDir(w.local, func(p string, d fs.DirEntry, err error) error {
-		rel, _ := filepath.Rel(w.local, p)
+	w.look(s, w.local)
+	if _, err := os.Lstat(w.own()); err == nil {
+		w.look(s, w.own())
+	}
+	return s
+}
+
+func (w *winWorld) look(s map[string]string, dir string) {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(filepath.Dir(w.home), p)
 		switch {
 		case err != nil:
 			s[rel] = err.Error()
-		case rel == "Microsoft" || rel == "Temp":
+		case p == filepath.Join(w.local, "Microsoft") || p == filepath.Join(w.local, "Temp"):
 			return fs.SkipDir
 		case d.IsDir():
 			s[rel] = "directory"
@@ -248,7 +266,6 @@ func (w *winWorld) tree() map[string]string {
 		}
 		return nil
 	})
-	return s
 }
 
 func (w *winWorld) same(before map[string]string) {
@@ -282,10 +299,10 @@ func (w *winWorld) answers(rel release) {
 }
 
 // others puts other programs' files beside where mingos goes, one of them
-// in the directory that holds its data and its lock.
+// in its own directory and one in the command's.
 func (w *winWorld) others() {
 	w.t.Helper()
-	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt"), filepath.Join(w.local, "mingos", "test", "record.json")} {
+	for _, p := range []string{filepath.Join(w.local, "Programs", "agy", "agy.exe"), filepath.Join(w.local, "otherapp", "data.txt"), filepath.Join(w.own(), "settings.json"), filepath.Join(filepath.Dir(w.root()), "notes.txt")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			w.t.Fatal(err)
 		}
@@ -324,8 +341,8 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	w.answers(b)
 	w.end()
 	for _, when := range []string{"over an install, others' files beside it", "over an install", "with nothing installed"} {
-		if when == "over an install" { // nobody else's file beside the lock: its directory goes too
-			if err := os.RemoveAll(filepath.Join(w.local, "mingos")); err != nil {
+		if when == "over an install" { // nobody else's file in the two directories: they go too
+			if err := errors.Join(os.RemoveAll(w.own()), os.RemoveAll(filepath.Dir(w.root()))); err != nil {
 				t.Fatal(err)
 			}
 			empty = w.tree()

@@ -35,7 +35,7 @@ type home struct {
 func newHome(t *testing.T) home {
 	t.Helper()
 	dir := t.TempDir()
-	h := home{env: basedir.Env{Home: dir, LocalAppData: dir}}
+	h := home{env: basedir.Env{Home: dir, LocalAppData: dir, UserProfile: dir}}
 	var err error
 	if h.places, err = layout.Resolve(h.env); err != nil {
 		t.Fatal(err)
@@ -155,5 +155,25 @@ func TestAnUninstallPrintsNoListOfKeptFiles(t *testing.T) {
 	}
 	if kept, there := answer["kept"]; there {
 		t.Errorf("it prints kept: %v", kept)
+	}
+}
+
+// Intent 2026-12-27 搬进一个文件夹 怎么做「缺了或不是绝对路径就报错、不猜，根与安装程序叫人去设 `LOCALAPPDATA` 的提示同批改对」. Oracle:
+// each variable this system's places are built on in turn unset, the others
+// as they are: base_dir_unknown, with that variable named in the hint.
+func TestAMissingVariableIsNamedInTheHint(t *testing.T) {
+	unset := map[string]func(*basedir.Env){"HOME": func(e *basedir.Env) { e.Home = "" }}
+	if runtime.GOOS == "windows" {
+		unset = map[string]func(*basedir.Env){
+			"USERPROFILE":  func(e *basedir.Env) { e.UserProfile = "" },
+			"LOCALAPPDATA": func(e *basedir.Env) { e.LocalAppData = "" },
+		}
+	}
+	for name, take := range unset {
+		h := newHome(t)
+		take(&h.env)
+		if f := h.fails(t, "uninstall"); f.exit != 3 || f.Code != "base_dir_unknown" || !strings.Contains(f.Hint, name) {
+			t.Errorf("without %s: exit %d, %+v; want 3, base_dir_unknown and %s in the hint", name, f.exit, f, name)
+		}
 	}
 }

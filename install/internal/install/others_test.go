@@ -162,3 +162,35 @@ func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	}
 	sameTree(t, want, tree(t, dir))
 }
+
+// Intent 2026-12-27 搬进一个文件夹 测什么「自己文件夹里别人放的文件」:「`~/.mingos` 是链接、那头有东西 → 链接与内容都在」; 怎么做
+// 「`~/.mingos` 是用户自己做的链接时不删链接」. Oracle: a home whose directory of mingos is a link to a
+// directory elsewhere, with a file in it or empty: through an install and an
+// uninstall both, and what the link leads to, are as they were.
+func TestALinkInTheDirectorysPlaceStays(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return // making a link takes a right of its own there
+	}
+	for name, file := range map[string]string{"with a file in it": "notes.txt", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			dir, elsewhere := t.TempDir(), t.TempDir()
+			c := homeIn(t, dir)
+			if file != "" {
+				write(t, filepath.Join(elsewhere, file), "its owner's")
+			}
+			if err := os.Symlink(elsewhere, filepath.Join(dir, ".mingos")); err != nil {
+				t.Fatal(err)
+			}
+			home, there := tree(t, dir), tree(t, elsewhere)
+			put(t, c, releaseOf("A"))
+			if _, err := os.Stat(filepath.Join(elsewhere, "bin", "install.json")); err != nil {
+				t.Errorf("control: the install did not go through the link: %v", err)
+			}
+			if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
+				t.Errorf("got %q, %v; want %q", r.Outcome, err, Uninstalled)
+			}
+			sameTree(t, home, tree(t, dir))
+			sameTree(t, there, tree(t, elsewhere))
+		})
+	}
+}

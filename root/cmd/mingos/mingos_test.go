@@ -83,7 +83,7 @@ func (w world) write(path, content string, mode os.FileMode) {
 	}
 }
 
-func (w world) components() string { return filepath.Join(w.home, ".local/share/mingos/components") }
+func (w world) components() string { return filepath.Join(w.home, ".mingos/bin") }
 
 // claim registers component for the words, program starting it.
 func (w world) claim(component, program string, words ...string) {

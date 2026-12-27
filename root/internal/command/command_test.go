@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/root/contract"
+	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
@@ -34,6 +36,24 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 				t.Errorf("%q; want unknown option", e.Message)
 			}
 		})
+	}
+}
+
+// Intent 2026-12-27 搬进一个文件夹 怎么做「根与安装程序叫人去设 `LOCALAPPDATA` 的提示同批改对」. Oracle: a word
+// typed where the variable the components directory is built on is not set,
+// every other one is: components_dir_unreadable, with that variable named in
+// the hint.
+func TestWithoutAHomeTheHintNamesTheVariable(t *testing.T) {
+	here := t.TempDir()
+	name, base := "HOME", basedir.Env{UserProfile: here, LocalAppData: here}
+	if runtime.GOOS == "windows" {
+		name, base = "USERPROFILE", basedir.Env{Home: here, LocalAppData: here}
+	}
+	var out bytes.Buffer
+	code := Run(cli.Output{Stdout: &out}, Input{Args: []string{"word"}, Base: base})
+	var e struct{ Code, Hint string }
+	if err := json.Unmarshal(out.Bytes(), &e); err != nil || code != 3 || e.Code != "components_dir_unreadable" || !strings.Contains(e.Hint, name) {
+		t.Errorf("exit %d, %s; want 3, components_dir_unreadable and %s in the hint", code, out.Bytes(), name)
 	}
 }
 

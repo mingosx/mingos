@@ -19,6 +19,7 @@ import (
 const (
 	VarHome         = "HOME"
 	VarLocalAppData = "LOCALAPPDATA"
+	VarUserProfile  = "USERPROFILE"
 )
 
 // Env holds the values the entry read; an empty string means the variable
@@ -26,6 +27,7 @@ const (
 type Env struct {
 	Home         string
 	LocalAppData string
+	UserProfile  string
 }
 
 // Errors Data, Cache and Programs report, matched with errors.Is.

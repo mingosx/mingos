@@ -278,7 +278,7 @@ func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 	}
 	for name, harm := range map[string]func(Config) error{
 		"everything but the command gone": func(c Config) error {
-			return errors.Join(os.RemoveAll(c.own()), os.RemoveAll(filepath.Dir(c.Places.Lock)))
+			return os.RemoveAll(c.own())
 		},
 		"the installer cut short": func(c Config) error { return half(c.Places.Installer.Path) },
 		"the manifest cut short":  func(c Config) error { return half(c.Places.Installer.Manifest) },

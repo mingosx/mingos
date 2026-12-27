@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// Intent 测什么「他终端里敲 `mingos --help`、`mingos --version` 有反应」「卸掉只删它自己装的东西」; intent 2026-12-26 干净的开局
-// 测什么「固定放在家目录下同一个位置」:「设了两个 XDG 变量 → 装、更新、卸都在原处，变量指的目录不出现」. Oracle: a home
-// with other programs' files and another component; the release's own bytes and
+// Intent 测什么「他终端里敲 `mingos --help`、`mingos --version` 有反应」「卸掉只删它自己装的东西」; intent 2026-12-27 搬进一个文件夹
+// 测什么「盘上最后的样子」:「设了 XDG 变量 → 不变」. Oracle: a home
+// with other programs' files; the release's own bytes and
 // commit at the places the harness writes out, and nothing there before
 // touched; the root's help, which names the component claiming each word; the
 // home as it was once `mingos uninstall` is done.
@@ -52,7 +52,7 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 	for _, word := range words {
 		claimed[word.Name] = word.Component
 	}
-	if want := map[string]string{"install": "install", "uninstall": "install", "other": "other"}; !maps.Equal(claimed, want) {
+	if want := map[string]string{"install": "install", "uninstall": "install"}; !maps.Equal(claimed, want) {
 		t.Errorf("mingos --help says who claims what: %v; want %v", claimed, want)
 	}
 	if string(help["broken"]) != "[]" {

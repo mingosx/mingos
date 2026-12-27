@@ -27,13 +27,13 @@ func shared() []string {
 	if runtime.GOOS == "windows" {
 		return []string{"Programs"}
 	}
-	return []string{".local", ".local/bin", ".local/share", ".cache"}
+	return []string{".local", ".local/bin"}
 }
 
 // configOf is the home dir, as it is.
 func configOf(t *testing.T, dir string) Config {
 	t.Helper()
-	places, err := layout.Resolve(basedir.Env{Home: dir, LocalAppData: dir})
+	places, err := layout.Resolve(basedir.Env{Home: dir, LocalAppData: dir, UserProfile: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,8 +64,7 @@ func onlyShared(t *testing.T, dir string) {
 	}
 }
 
-// own is the directory that holds everything of mingos but the command and,
-// on macOS and Linux, the lock.
+// own is the directory that holds everything of mingos but the command.
 func (c Config) own() string { return filepath.Dir(filepath.Dir(c.Places.Installer.Path)) }
 
 // files are the three files an install puts in place.
