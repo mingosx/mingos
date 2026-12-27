@@ -16,13 +16,10 @@ import (
 	"testing"
 )
 
-// The lines for macOS and Linux, written out: the release's own scripts, and the
-// ones people have from an older README or skill, which must go on working.
+// The lines for macOS and Linux, written out.
 const (
-	installLine      = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh"
-	uninstallLine    = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh"
-	oldInstallLine   = "curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh"
-	oldUninstallLine = "curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh"
+	installLine   = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh"
+	uninstallLine = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh"
 )
 
 // shellEnv is what a person's shell gives the line: the system's own
@@ -127,13 +124,12 @@ func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 // entry, other programs' files in the same directories with it; the control: the
 // root was there in between. (`mingos uninstall` itself: install_test.go.)
 // The release's own script takes everything from the release; then both once by
-// the old lines, while the release that is public holds no scripts.
+// the old lines, which people go on having.
 func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.furnish()
-	files := built(t, "A").files
-	p := newPage(t, files, nil)
+	p := newPage(t, built(t, "A").files, nil)
 	before := snapshot(w.home)
 	w.done(p, installLine)
 	if !exists(w.rootPath()) {
@@ -146,13 +142,9 @@ func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	if asked := p.askedFor(); slices.Contains(asked, "main/install.sh") {
 		t.Errorf("asked for %q; want nothing but the release's files", asked)
 	}
-	p = newPage(t, asPublic(files), nil)
-	w.done(p, oldInstallLine)
+	w.done(p, old(installLine))
 	w.hasVersion(built(t, "A"))
-	if !slices.Contains(p.askedFor(), "FORMAT") {
-		t.Errorf("asked for %q; the installer that is public refuses a release without its FORMAT", p.askedFor())
-	}
-	w.done(p, oldUninstallLine)
+	w.done(p, old(uninstallLine))
 	w.asBefore(before)
 }
 

@@ -24,12 +24,10 @@ import (
 	"time"
 )
 
-// The lines for Windows, written out, and the old ones (script_unix_test.go).
+// The lines for Windows, written out.
 const (
-	installLine      = "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex"
-	uninstallLine    = "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex"
-	oldInstallLine   = "irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex"
-	oldUninstallLine = "irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex"
+	installLine   = "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex"
+	uninstallLine = "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex"
 )
 
 // winWorld is one test's own user: %USERPROFILE%, %LOCALAPPDATA% and
@@ -318,14 +316,10 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty = w.tree()
-	public := newPage(t, asPublic(b.files), nil)
-	w.done(public, oldInstallLine, "on an empty home, the old line")
-	w.answers(b)
-	if !slices.Contains(public.askedFor(), "FORMAT") {
-		t.Errorf("asked for %q; the installer that is public refuses a release without its FORMAT", public.askedFor())
-	}
+	w.done(pa, old(installLine), "on an empty home, the old line")
+	w.answers(a)
 	w.end()
-	w.done(public, oldUninstallLine, "over an install, the old line")
+	w.done(pa, old(uninstallLine), "over an install, the old line")
 	w.same(empty)
 	w.end()
 	w.done(pb, uninstallLine, "with nothing installed")

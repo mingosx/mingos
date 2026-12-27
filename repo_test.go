@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -241,19 +242,10 @@ func TestTheMergeQueueRunsOnFourMachinesAndTheGateWaitsForThem(t *testing.T) {
 	}
 }
 
-// installLines are the four one-line commands: install on macOS and Linux, on
-// Windows; uninstall on macOS and Linux, on Windows.
-var installLines = []string{
-	"curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh",
-	"irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex",
-	"curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh",
-	"irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex",
-}
-
-// Whoever copies the line from one of the three texts must get the one that
-// works, not an older spelling or a second way: each holds the four lines as they
-// are, and no other address of the repository's raw files or of a release's.
-func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T) {
+// Whoever copies a line from one of the three texts must get the one that works,
+// not an older spelling or a second way: each holds the lines the programs give,
+// this system's here, and no address of a script but the four lines'.
+func TestBothReadmesAndTheSkillGiveTheProgramsOwnLines(t *testing.T) {
 	for _, f := range []string{"README.md", "README.zh-CN.md", "plugins/luban/skills/mingos/SKILL.md"} {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -261,16 +253,13 @@ func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T)
 			continue
 		}
 		text := string(data)
-		for _, l := range installLines {
-			if !strings.Contains(text, l) {
+		for _, l := range []string{cli.InstallLine, cli.UninstallLine} {
+			if !strings.Contains(text, "\n"+l+"\n") {
 				t.Errorf("%s does not hold %q", f, l)
 			}
-			text = strings.ReplaceAll(text, l, "")
 		}
-		for _, addr := range []string{"raw.githubusercontent.com/mingosx/mingos", "releases/latest/download"} {
-			if strings.Contains(text, addr) {
-				t.Errorf("%s holds %s outside the four lines", f, addr)
-			}
+		if n := strings.Count(text, "releases/latest/download"); n != 4 || strings.Contains(text, "raw.githubusercontent.com") {
+			t.Errorf("%s names the release's files %d times; want the four lines alone, and no other address", f, n)
 		}
 	}
 }
