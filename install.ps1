@@ -8,16 +8,20 @@ param([string]$MingosWord) & {
     # them in place. With the argument uninstall (uninstall.ps1) the installer
     # takes mingos away instead; the uninstall.ps1 of a release is this script
     # with one line replaced (.github/build.sh), so what it says must fit both.
-    # Everything is in this one block, closed on the
-    # last line: a script cut short runs nothing. What it sets ends with the
-    # block, and it fails with throw: exit would close the caller's window.
+    # Everything is in this one block, closed on the last line: a script cut
+    # short runs nothing. What it sets ends with the block, and it fails with
+    # throw: exit would close the caller's window. A computer under a policy may
+    # hold it to PowerShell's constrained language, where a method of most .NET
+    # types cannot be called: it needs none.
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # Windows PowerShell 5.1 downloads many times slower while it draws the bar
     $page = 'https://github.com/mingosx/mingos/releases/latest/download/'
-    $dir = Join-Path ([IO.Path]::GetTempPath()) ('mingos.' + [IO.Path]::GetRandomFileName())
+    $dir = Join-Path $env:TEMP "mingos-$(New-Guid)"
+    # On stderr, since stdout is the installer's; where that cannot be, unsaid.
+    function say($text) { try { [Console]::Error.WriteLine($text) } catch { } }
     New-Item -ItemType Directory -Path $dir | Out-Null
     try {
-        [Console]::Error.WriteLine('Downloading mingos, about 10 MB')
+        say 'Downloading mingos, about 10 MB'
         try {
             Invoke-WebRequest -UseBasicParsing -Uri ($page + 'SHA256SUMS') -OutFile "$dir\SHA256SUMS"
             $names = @('FORMAT')
@@ -28,7 +32,7 @@ param([string]$MingosWord) & {
                 Invoke-WebRequest -UseBasicParsing -Uri ($page + $name) -OutFile "$dir\$name"
             }
         } catch {
-            [Console]::Error.WriteLine('The download broke off. Paste the same line again.')
+            say 'The download broke off. Paste the same line again.'
             throw
         }
         $words = @('install', '--from', $dir)

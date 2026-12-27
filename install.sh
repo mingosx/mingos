@@ -46,8 +46,9 @@ main() {
 
 	[ $# -gt 0 ] || set -- install --from "$dir"
 	chmod +x "$dir/mingos-install_$system"
-	code=0
-	"$dir/mingos-install_$system" "$@" || code=$?
+	set +e # under -e, the sh of macOS makes 1 of the 126 of a program it cannot start
+	"$dir/mingos-install_$system" "$@"
+	code=$?
 	if [ $code -eq 126 ]; then
 		echo "Programs may not run in $dir. Set TMPDIR to a directory where they may (export TMPDIR=...), then paste the same line again." >&2
 	fi
