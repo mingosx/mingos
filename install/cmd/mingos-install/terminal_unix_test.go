@@ -16,10 +16,10 @@ import (
 // A person at a terminal must be told how it ended, and what to do. Oracle: both
 // programs with the system's own pseudo-terminal (script) as standard output
 // alone, in one home with another program's command, a component's data and a
-// manifest cut short in it, another mingos first on the PATH of the second install: by hand per call,
-// the exit code, how the last line begins and what else is there; never JSON,
-// never a colour; the bare root says what --help says. Into a pipe: every other
-// test here.
+// manifest cut short in it, another mingos first on the PATH of the second
+// install: by hand per call, the exit code, how the last line begins and what
+// else is there; never JSON, never a colour; the bare root says what --help
+// says. Into a pipe: every other test here.
 func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")

@@ -16,8 +16,8 @@ import (
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/release"
-	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // shared are the directories of a home that belong to every program, not to
@@ -93,7 +93,7 @@ func (c Config) files() (files []string) {
 // are its own.
 func (c Config) of(commit string) Config {
 	c.Places.Programs = slices.Clone(c.Places.Programs)
-	c.program("mingos-install").Words = []contract.Word{{Name: "install", Description: wordOf(commit)}}
+	c.program("mingos-install").Words = []cli.Word{{Name: "install", Description: wordOf(commit)}}
 	return c
 }
 

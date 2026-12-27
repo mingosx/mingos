@@ -30,9 +30,9 @@ func TestTheTableHasEveryProgramOfTheRepositoryAndNoWordTwice(t *testing.T) {
 			words = append(words, word.Name)
 		}
 	}
-	made, _ := filepath.Glob("../../../*/cmd/*")
+	made, _ := filepath.Glob("../../../*/cmd/*/main.go")
 	for i := range made {
-		made[i] = filepath.Base(made[i])
+		made[i] = filepath.Base(filepath.Dir(made[i]))
 	}
 	slices.Sort(programs)
 	slices.Sort(made)

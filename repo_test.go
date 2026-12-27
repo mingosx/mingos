@@ -299,13 +299,10 @@ func TestTheSkillGivesTheRootsPlaces(t *testing.T) {
 // go test runs a package that forgot the seal like any other, with the real home
 // in reach.
 func TestEveryTestPackageGoesThroughTheSeal(t *testing.T) {
-	files, read := tracked(t, repoRoot(t))
-	sealed := map[string]bool{}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			text, _ := read(f)
-			sealed[path.Dir(f)] = sealed[path.Dir(f)] || bytes.Contains(text, []byte("\nfunc TestMain(")) && bytes.Contains(text, []byte("testseal."))
-		}
+	root, sealed := repoRoot(t), map[string]bool{}
+	for _, f := range strings.Fields(git(t, root, "ls-files", "-co", "--exclude-standard", "*_test.go")) { // not yet added ones too
+		text, _ := os.ReadFile(filepath.Join(root, f))
+		sealed[path.Dir(f)] = sealed[path.Dir(f)] || bytes.Contains(text, []byte("\nfunc TestMain(")) && bytes.Contains(text, []byte("testseal."))
 	}
 	for dir, is := range sealed {
 		if !is {
