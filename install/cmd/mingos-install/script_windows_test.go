@@ -486,31 +486,6 @@ func (w *winWorld) throws(p *page, line string) {
 	}
 }
 
-// Intent 2026-12-26 干净的开局 怎么做「Windows 换程序是两次改名」, 不许弄坏的「正在跑的旧程序不被原地改写」. Oracle:
-// `mingos install --from` through the installed root, so that both programs
-// it replaces are running: exit 0, release B's commit; and an uninstall takes
-// the old files moved aside with the rest.
-func TestTheInstalledProgramsAreReplacedWhileTheyRunOnWindows(t *testing.T) {
-	t.Parallel()
-	a, b := built(t, "A"), built(t, "B")
-	w := newWinWorld(t)
-	empty := w.tree()
-	must := func(program string, args ...string) {
-		t.Helper()
-		w.script = filepath.Base(program) + " " + strings.Join(args, " ")
-		if code := w.run(&w.out, program, args...); code != 0 {
-			w.bad("exited %d; want 0", code)
-			w.end()
-		}
-	}
-	must(filepath.Join(a.dir, relName(installerProg)), "install", "--from", a.dir)
-	must(w.root(), "install", "--from", b.dir)
-	w.answers(b)
-	must(filepath.Join(b.dir, relName(installerProg)), "uninstall")
-	w.same(empty)
-	w.end()
-}
-
 // Intent 2026-12-27 搬进一个文件夹 [补]「Windows 上有 `mingos <词>` 一直开着时，更新一次、两次、再多次都要成；挪开的旧文件还被占
 // 着、清不掉，不算失败，等它关了，下一次更新或卸载清掉。卸载时还开着、删不掉的，照实报错，说清先关掉哪一个，关掉再卸就
 // 净」. Each row is what is done, one after another, with the installed
