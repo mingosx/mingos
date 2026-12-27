@@ -218,7 +218,8 @@ func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
 }
 
 // Intent 2026-12-27 搬进一个文件夹 测什么「已是最新的再贴一次」:「一个字节不写」; 怎么做「三个内容都相同就答已装好、什么都
-// 不写」「Windows 上挪开的旧文件，已装好时不清」. Oracle: already_installed, and nothing below the home
+// 不写」 (the old files Windows moves aside: script_windows_test.go in
+// cmd/mingos-install). Oracle: already_installed, and nothing below the home
 // written, removed or made: every file the same one, every time as it was,
 // a directory's too, which a file put there and taken away again moves.
 // Files only their owner may run, as a umask of 077 leaves them, lost
@@ -236,9 +237,7 @@ func TestTheSameReleaseAgainWritesNothing(t *testing.T) {
 			}
 		},
 		"beside what a stopped run left": func(t *testing.T, path string) {
-			for _, p := range layout.Leftovers(path) {
-				write(t, p, "half a fi")
-			}
+			write(t, layout.TempName(path), "half a fi")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -363,9 +362,7 @@ func TestAnUninstallSaysWhetherAnythingWasInstalled(t *testing.T) {
 					}
 				}
 				if len(left) == 0 {
-					for _, p := range layout.Leftovers(path) {
-						write(t, p, "half a fi")
-					}
+					write(t, layout.TempName(path), "half a fi")
 				}
 			}
 			for _, want := range []Outcome{r.want, AlreadyUninstalled} { // and once more, with nothing there

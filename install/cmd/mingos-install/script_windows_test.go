@@ -122,8 +122,9 @@ func (w *winWorld) root() string { return filepath.Join(w.local, "Programs", "mi
 func (w *winWorld) installer() string {
 	return filepath.Join(w.own(), "bin", "mingos-install.exe")
 }
-func (w *winWorld) lock() string { return filepath.Join(w.own(), "bin", "install.lock") }
-func (w *winWorld) own() string  { return filepath.Join(w.home, ".mingos") }
+func (w *winWorld) manifest() string { return filepath.Join(w.own(), "bin", "install.json") }
+func (w *winWorld) lock() string     { return filepath.Join(w.own(), "bin", "install.lock") }
+func (w *winWorld) own() string      { return filepath.Join(w.home, ".mingos") }
 
 // elsewhere is where HOME points, which Git Bash sets and nothing of mingos
 // may follow.
@@ -337,6 +338,12 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	}
 	w.same(before)
 	w.end()
+	// Intent 2026-12-27 搬进一个文件夹 [补]「不给 `--from` 是用法错，退 2」, through the root.
+	w.script = "mingos.exe install"
+	if code := w.run(&w.out, w.root(), "install"); code != 2 || !strings.Contains(w.out, `"usage"`) {
+		w.bad("exited %d; want 2 and usage", code)
+	}
+	w.end()
 	w.done(pb, installLine, "over an older release")
 	w.answers(b)
 	w.end()
@@ -468,6 +475,195 @@ func TestTheInstalledProgramsAreReplacedWhileTheyRunOnWindows(t *testing.T) {
 	must(filepath.Join(b.dir, relName(installerProg)), "uninstall")
 	w.same(empty)
 	w.end()
+}
+
+// Intent 2026-12-27 搬进一个文件夹 [补]「Windows 上有 `mingos <词>` 一直开着时，更新一次、两次、再多次都要成；挪开的旧文件还被占
+// 着、清不掉，不算失败，等它关了，下一次更新或卸载清掉。卸载时还开着、删不掉的，照实报错，说清先关掉哪一个，关掉再卸就
+// 净」. Each row is what is done, one after another, with the installed
+// programs really running: the command as `mingos wait`, a word another
+// component claims and that ends with its input; the installer stopped before
+// its first instruction, since it has no word that lasts. Oracle: every
+// update answers with the new release's commit, and once nothing runs it
+// leaves the three files, the lock and nothing beside them; a refused
+// uninstall leaves exactly the files of the running programs, all named in
+// details.paths, and says so with in_use and README's uninstall line; the
+// last uninstall leaves the tree as it was, files of others with names like
+// the installer's own in it.
+func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
+	t.Parallel()
+	built(t, "A") // before the rows, which all want it
+	built(t, "B")
+	for name, row := range map[string]string{
+		"the first command, through three updates": "open command, update, update through the command, update, close all, update, uninstall",
+		"a command of each release":                "open command, update, open command, update, open command, update, close first, update, close all, uninstall",
+		"the first installer, through three":       "open installer, update, update, update, close all, update, uninstall",
+		"both, and an uninstall meanwhile":         "open command, open installer, update, update, uninstall refused, close first, uninstall refused, close all, uninstall",
+		"the installed command":                    "open command, uninstall refused, close all, uninstall",
+		"the installed installer":                  "open installer, uninstall refused, close all, uninstall",
+		"closed, then the same release again":      "open command, update, close all, the same again, uninstall",
+		"an install after a refused uninstall":     "open command, update, uninstall refused, update, close all, uninstall",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWinWorld(t)
+			w.waits()
+			empty := w.tree()
+			next, installed := built(t, "A"), built(t, "B")
+			var running []func()
+			run := func(program string, args ...string) (code int) {
+				w.script = filepath.Base(program) + " " + strings.Join(args, " ")
+				return w.run(&w.out, program, args...)
+			}
+			setup := func(rel release) string { return filepath.Join(rel.dir, relName(installerProg)) }
+			for i, do := range append([]string{"update"}, strings.Split(row, ", ")...) {
+				before := w.tree()
+				switch do {
+				case "open command":
+					running = append(running, w.open(w.root(), "wait"))
+				case "open installer":
+					running = append(running, w.open(w.installer()))
+				case "close first":
+					running[0]()
+					running = running[1:]
+				case "close all":
+					for _, end := range running {
+						end()
+					}
+					running = nil
+				case "update", "update through the command":
+					program := setup(next)
+					if do != "update" {
+						program = w.root()
+					}
+					if code := run(program, "install", "--from", next.dir); code != 0 {
+						w.bad("exited %d; want 0", code)
+					}
+					w.answers(next)
+					next, installed = installed, next
+					if len(running) == 0 && do == "update" {
+						w.adds(empty, w.root(), w.installer(), w.manifest(), w.lock())
+					}
+				case "the same again":
+					if code := run(setup(installed), "install", "--from", installed.dir); code != 0 || !strings.Contains(w.out, `"already_installed"`) {
+						w.bad("exited %d; want 0 and already_installed", code)
+					}
+					w.same(before)
+				case "uninstall refused":
+					code := run(setup(installed), "uninstall")
+					var e struct {
+						Code, Hint string
+						Details    struct{ Paths []string }
+					}
+					if err := json.Unmarshal([]byte(w.out), &e); err != nil || code != 3 || e.Code != "in_use" || !strings.Contains(e.Hint, uninstallLine) {
+						w.bad("exited %d with code %q and hint %q; want 3, in_use and %s", code, e.Code, e.Hint, uninstallLine)
+					}
+					if len(e.Details.Paths) != len(running) {
+						w.bad("it names %q; %d programs run", e.Details.Paths, len(running))
+					}
+					w.adds(empty, e.Details.Paths...)
+				case "uninstall":
+					if code := run(setup(installed), "uninstall"); code != 0 {
+						w.bad("exited %d; want 0", code)
+					}
+					w.same(empty)
+				default:
+					t.Fatalf("no such thing to do: %s", do)
+				}
+				if t.Failed() {
+					t.Fatalf("at %d, %s, of: %s", i, do, row)
+				}
+			}
+		})
+	}
+}
+
+// waits puts into the home a component whose word wait ends with its input,
+// and files of others with names like those the installer moves its old
+// programs to.
+func (w *winWorld) waits() {
+	w.t.Helper()
+	manifest, err := json.Marshal(map[string]any{"min_reader_version": 1, "min_writer_version": 1,
+		"program": filepath.Join(os.Getenv("SystemRoot"), "System32", "findstr.exe"), // findstr wait: the lines of its input with wait in them
+		"words":   []map[string]string{{"name": "wait", "description": "wait for the end of the input"}}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	bin, programs := filepath.Dir(w.installer()), filepath.Dir(w.root())
+	files := map[string][]byte{filepath.Join(bin, "wait.json"): manifest}
+	for _, p := range []string{
+		filepath.Join(programs, ".mingos.exe.replaced.agy"), filepath.Join(programs, "mingos.exe.replaced"), filepath.Join(programs, ".agy.exe.replaced"),
+		filepath.Join(bin, ".mingos-install.exe.replaced.agy"), filepath.Join(bin, ".agy.exe.replaced"),
+	} {
+		files[p] = []byte("another program's\n")
+	}
+	for p, data := range files {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, data, 0o644)); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+// open starts an installed program and leaves it running until close is
+// called: with the arguments given, or, given none, stopped before its first
+// instruction. close checks that it ran until then.
+func (w *winWorld) open(program string, args ...string) (close func()) {
+	w.t.Helper()
+	cmd := exec.Command(program, args...)
+	cmd.Dir, cmd.Env = os.Getenv("SystemRoot"), w.env() // its own directory would not go while it runs
+	if len(args) == 0 {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x4 /* CREATE_SUSPENDED */}
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		w.t.Fatalf("start %s: %v", filepath.Base(program), err)
+	}
+	ended := false
+	end := func() {
+		if ended {
+			return
+		}
+		ended = true
+		_ = stdin.Close()
+		if len(args) == 0 {
+			_ = cmd.Process.Kill()
+		}
+		defer time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() }).Stop()
+		_ = cmd.Wait() // how it ended is looked at below
+	}
+	w.t.Cleanup(end) // before the test's directory goes
+	return func() {
+		w.t.Helper()
+		end()
+		if code := cmd.ProcessState.ExitCode(); code != 1 { // findstr's when no line matched, and a kill's
+			w.bad("control: %s, left running, exited %d; want 1, once it was closed", filepath.Base(program), code)
+		}
+	}
+}
+
+// adds checks that the tree is that of before with the files given added, and
+// no other.
+func (w *winWorld) adds(before map[string]string, files ...string) {
+	w.t.Helper()
+	after := w.tree()
+	for _, p := range files {
+		rel, _ := filepath.Rel(filepath.Dir(w.home), p)
+		if _, there := after[rel]; !there {
+			w.bad("%s is not there", p)
+		}
+		delete(after, rel)
+	}
+	for k, v := range before {
+		if after[k] != v {
+			w.bad("%s was %q, is %q", k, v, after[k])
+		}
+		delete(after, k)
+	}
+	for k := range after {
+		w.bad("%s is there too", k)
+	}
 }
 
 // Intent 2026-12-26 测什么「已装的那一份自己来卸 → 拒绝，什么都没动，提示里是卸载那一行」; 怎么做「卸载在取锁之前就拒绝…

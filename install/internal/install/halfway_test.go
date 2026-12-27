@@ -4,6 +4,7 @@ package install
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/cli"
@@ -13,7 +14,8 @@ import (
 // 成」. The steps test walks the steps itself; this is the words' own way
 // through them. Oracle: each installed file in turn can be neither replaced
 // nor removed (pin), so that a word fails there, whatever it did before:
-// io_failed. Let go, the line pasted next puts its release in
+// io_failed, or in_use where Windows will not remove a file someone holds
+// open. Let go, the line pasted next puts its release in
 // place, and an uninstall leaves the home as it was. On macOS and Windows
 // only: an ordinary user of Linux can pin no file.
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
@@ -32,8 +34,12 @@ func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 					unpin := pin(t, place(c))
 					outcome, err := word(c, releaseOf("B"))
 					var e *cli.Error
-					if !errors.As(err, &e) || e.Code != "io_failed" {
-						t.Errorf("got %q, %v; want io_failed", outcome, err)
+					want := "io_failed"
+					if runtime.GOOS == "windows" && name == "uninstall" {
+						want = "in_use"
+					}
+					if !errors.As(err, &e) || e.Code != want {
+						t.Errorf("got %q, %v; want %s", outcome, err, want)
 					}
 					unpin()
 					paste(t, c)

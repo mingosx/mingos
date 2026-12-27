@@ -59,6 +59,10 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 		t.Errorf("mingos --help finds broken %s", help["broken"])
 	}
 
+	// Intent 2026-12-27 搬进一个文件夹 [补]「不给 `--from` 是用法错，退 2」, through the root.
+	if e := w.run(w.rootPath(), env, "install").says(t, 2, installerProg); str(t, e, "code") != "usage" {
+		t.Errorf("mingos install said %s; want usage", e)
+	}
 	w.run(w.rootPath(), env, "install", "--from", next).outcome(t, "installed")
 	w.hasVersion(b)
 	w.run(w.rootPath(), env, "uninstall").outcome(t, "uninstalled")
@@ -92,21 +96,22 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 	}
 	for _, r := range []struct {
 		name, code string
+		exit       int
 		args       func(w *world) []string
 	}{
-		{"no --from", "no_source", func(*world) []string { return nil }},
-		{"--from a directory that is not there", "no_source", func(w *world) []string { return []string{"--from", filepath.Join(w.aux, "none")} }},
-		{"a byte changed", "release_damaged", from(release{files: withFile(a.files, root, flipLast(a.files[root]))})},
-		{"no root for this system", "release_unexpected", listed(func(files map[string][]byte) { delete(files, root) })},
-		{"no installer for this system", "release_unexpected", listed(func(files map[string][]byte) { delete(files, installer) })},
-		{"another program under the root's name", "release_unexpected", listed(func(files map[string][]byte) { files[root] = files[installer] })},
-		{"a root that does not start", "release_wont_start", from(built(t, "root-exit"))},
+		{"no --from", "usage", 2, func(*world) []string { return nil }},
+		{"--from a directory that is not there", "no_source", 3, func(w *world) []string { return []string{"--from", filepath.Join(w.aux, "none")} }},
+		{"a byte changed", "release_damaged", 3, from(release{files: withFile(a.files, root, flipLast(a.files[root]))})},
+		{"no root for this system", "release_unexpected", 3, listed(func(files map[string][]byte) { delete(files, root) })},
+		{"no installer for this system", "release_unexpected", 3, listed(func(files map[string][]byte) { delete(files, installer) })},
+		{"another program under the root's name", "release_unexpected", 3, listed(func(files map[string][]byte) { files[root] = files[installer] })},
+		{"a root that does not start", "release_wont_start", 3, from(built(t, "root-exit"))},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			w := newWorld(t)
 			args := append([]string{"install"}, r.args(w)...)
 			before := w.strict()
-			e := w.run(filepath.Join(a.dir, installer), w.env(), args...).says(t, 3, installerProg)
+			e := w.run(filepath.Join(a.dir, installer), w.env(), args...).says(t, r.exit, installerProg)
 			if str(t, e, "type") != "error" || str(t, e, "code") != r.code || !strings.Contains(str(t, e, "hint"), installLine) {
 				t.Errorf("%s; want the error %s and README's install line %q", e, r.code, installLine)
 			}

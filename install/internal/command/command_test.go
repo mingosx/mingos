@@ -101,6 +101,16 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 	}
 }
 
+// Intent 2026-12-27 搬进一个文件夹 [补]「`mingos install` 不给 `--from` 是用法错，退 2，不退 3」; intent 2026-12-26 怎么做「不带
+// `--from`…的提示指向安装那一行」. Oracle: exit 2, usage, README's install line
+// in the hint.
+func TestAnInstallWithoutFromIsAUsageError(t *testing.T) {
+	f := newHome(t).fails(t, "install")
+	if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, strings.ReplaceAll(uninstallLine, "uninstall", "install")) {
+		t.Errorf("exit %d, %+v; want 2, usage and README's install line in the hint", f.exit, f)
+	}
+}
+
 // 开发标准「3.5」「3.6」. Oracle: --help and --version, where the command takes them,
 // are answered with 0 before anything is looked at, a home not even named;
 // where --from takes its value they are that value, and = and a last -- change
