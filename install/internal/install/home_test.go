@@ -82,9 +82,8 @@ func (c Config) of(commit string) Config {
 func wordOf(commit string) string { return "the word of " + commit }
 
 // rootPackage is the main package of the root, written out and not taken
-// from the code under test: the installers people have know their command by
-// it, so another path here would have each of them refuse every update
-// (intent 2026-12-27 搬进一个文件夹 怎么做「测试样本里的路径按字面写、不引用它，一改就红」).
+// from the code under test: the commands people have installed carry it, so an
+// installer that knows only another path refuses every one of them (intent 2026-12-27 搬进一个文件夹 怎么做「测试样本里的路径按字面写、不引用它，一改就红」).
 const rootPackage = "github.com/mingosx/mingos/root/cmd/mingos"
 
 // releaseOf is a judged release: a root that is only its build information,
