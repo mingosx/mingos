@@ -30,9 +30,10 @@ const (
 // shellEnv is what a person's shell gives the line: the system's own
 // command directories, and no ~/.local/bin (a clean Mac has none on PATH).
 // An address left as it is would leave this machine: https goes to a proxy
-// that is not there.
+// that is not there. Its zsh reads its files elsewhere, so that no line is
+// added in the home.
 func (w *world) shellEnv() []string {
-	return w.withPath("/usr/bin:/bin:/usr/sbin:/sbin", "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
+	return w.withPath("/usr/bin:/bin:/usr/sbin:/sbin", "SHELL=/bin/zsh", "ZDOTDIR="+filepath.Join(w.aux, "zsh"), "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
 }
 
 // line runs one of README's lines against the page.

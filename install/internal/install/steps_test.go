@@ -157,7 +157,7 @@ func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote
 	if n := c.onPath(t); n != 0 {
 		t.Errorf("after the uninstall the command's directory is still %d times on the user's PATH", n)
 	}
-	return all, file != "" && filepath.Base(file) != startUpFile // one short write at its end, which nothing cuts
+	return all, file != "" && filepath.Base(file) != startUpFile // oneChange saw a line added to it, a write nothing cuts
 }
 
 // oneChange fails the test when a step that led from was to is changed more
@@ -175,6 +175,11 @@ func oneChange(t *testing.T, was, is map[string]entry) (wrote string) {
 	for p, e := range is {
 		if old, there := was[p]; !e.info.IsDir() && (!there || !old.same(e)) {
 			changed = append(changed, p)
+		}
+	}
+	for _, p := range changed { // the owner's text is written beside it and renamed, or only added to
+		if old := was[p]; filepath.Base(p) == startUpFile && old.info != nil && os.SameFile(old.info, is[p].info) && !strings.HasPrefix(is[p].content, old.content) {
+			t.Errorf("%s was written over where it lies: a stop half way loses what its owner wrote", p)
 		}
 	}
 	renamed := len(gone) == 1 && len(changed) == 1 && os.SameFile(was[gone[0]].info, is[changed[0]].info)

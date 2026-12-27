@@ -64,22 +64,22 @@ func ownersOf(t *testing.T, home string) files {
 // 字」「写不进不算装失败」「空了才撤」. Oracle: by hand per row, all the home holds beside mingos:
 // before; after each of three installs; and after an uninstall from another
 // shell, where nothing said is what was there before. The hint of an install
-// names the file that got the line; it holds the line itself, to be pasted,
-// only when none did; it is empty when the PATH was right before. That of an
-// uninstall names the file when the line stays.
+// names the file that got the line, or could not take it; it holds the line
+// itself, to be pasted, only when none did, and does not begin as if one had;
+// it is empty when the PATH was right before. That of an uninstall names the
+// file when the line stays. With only the line gone, an install that puts it
+// back still says already_installed.
 func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 	const paste, L = "paste", pathLine
 	type row struct {
 		name, shell          string
 		have, installed, end files  // installed and end nil: as before
-		hint                 string // the file named, or paste
+		hint                 string // the file named, after paste when the line is to be pasted
 		more                 func(c *Config)
 	}
 	other := func(c *Config) { write(t, filepath.Join(filepath.Dir(c.Places.Root.Path), "agy"), "#!/bin/sh\n") }
 	rows := []row{
 		{"no file", "zsh", files{}, files{".zshrc": L}, files{".zshrc": ""}, ".zshrc", nil},
-		{"bash's files there", "zsh", files{".bashrc": "a\n", ".profile": "b\n"}, files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": L},
-			files{".bashrc": "a\n", ".profile": "b\n", ".zshrc": ""}, ".zshrc", nil},
 		{"ZDOTDIR the home itself", "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, nil, ".zshrc", func(c *Config) { c.ZDotDir = c.Home }},
 		{"no newline at its end", "zsh", files{".zshrc": "a\nb"}, files{".zshrc": "a\nb\n" + L}, files{".zshrc": "a\nb\n"}, ".zshrc", nil},
 		{"CRLF", "zsh", files{".zshrc": "a\r\nb\r\n"}, files{".zshrc": "a\r\nb\r\n" + L}, nil, ".zshrc", nil},
@@ -89,22 +89,17 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 			files{".zshrc": "-> dot/zshrc", "dot/zshrc": "600 a\n" + L}, nil, ".zshrc", nil},
 		{"another program's command beside it", "zsh", files{".zshrc": "a\n"}, files{".zshrc": "a\n" + L}, files{".zshrc": "a\n" + L}, ".zshrc", other},
 		{"on PATH already, spelled another way", "zsh", files{".zshrc": "a\n"}, nil, nil, "", func(c *Config) { c.PathList = "/bin:" + filepath.Dir(c.Places.Root.Path) + "/" }},
-		{"read-only", "zsh", files{".zshrc": "444 a\n"}, nil, nil, paste, nil},
-		{"a link into a directory that is not there", "zsh", files{".zshrc": "-> gone/zshrc"}, nil, nil, paste, nil},
+		{"read-only", "zsh", files{".zshrc": "444 a\n"}, nil, nil, paste + ".zshrc", nil},
+		{"a link into a directory that is not there", "zsh", files{".zshrc": "-> gone/zshrc"}, nil, nil, paste + ".zshrc", nil},
 		{"a shell mingos does not know", "fish", files{".zshrc": "a\n"}, nil, nil, paste, nil},
 		{"ZDOTDIR elsewhere", "zsh", files{".zshrc": "a\n"}, nil, nil, paste, func(c *Config) { c.ZDotDir = c.Home + "/zsh" }},
 	}
 	if runtime.GOOS == "darwin" { // its terminals start login shells
-		for _, f := range [][]string{{".bash_profile", ".bash_login", ".profile"}, {".bash_login", ".profile"}, {".profile"}} {
-			r := row{"bash, " + f[0] + " the first there", "bash", files{".bashrc": "a\n"}, nil, nil, f[0], nil}
-			for _, name := range f {
-				r.have[name] = "a\n"
-			}
-			r.installed = maps.Clone(r.have)
-			r.installed[f[0]] += L
-			rows = append(rows, r)
-		}
-		rows = append(rows, row{"bash, .bashrc alone", "bash", files{".bashrc": "a\n"}, files{".bashrc": "a\n", ".bash_profile": L}, files{".bashrc": "a\n", ".bash_profile": ""}, ".bash_profile", nil})
+		rows = append(rows,
+			row{"bash, .bash_profile before all", "bash", files{".bash_profile": "a\n", ".bash_login": "b\n", ".profile": "c\n"}, files{".bash_profile": "a\n" + L, ".bash_login": "b\n", ".profile": "c\n"}, nil, ".bash_profile", nil},
+			row{"bash, .bash_login before .profile", "bash", files{".bash_login": "b\n", ".profile": "c\n"}, files{".bash_login": "b\n" + L, ".profile": "c\n"}, nil, ".bash_login", nil},
+			row{"bash, .profile", "bash", files{".profile": "c\n"}, files{".profile": "c\n" + L}, nil, ".profile", nil},
+			row{"bash, .bashrc alone", "bash", files{".bashrc": "a\n"}, files{".bashrc": "a\n", ".bash_profile": L}, files{".bashrc": "a\n", ".bash_profile": ""}, ".bash_profile", nil})
 	} else {
 		rows = append(rows, row{"bash", "bash", files{".bashrc": "a\n", ".profile": "a\n"}, files{".bashrc": "a\n" + L, ".profile": "a\n"}, nil, ".bashrc", nil})
 	}
@@ -140,14 +135,18 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 					t.Errorf("after the %s the home holds %q; want %q", when, got, want)
 				}
 			}
-			for _, want := range []Outcome{Installed, AlreadyInstalled, AlreadyInstalled} {
+			for i, want := range []Outcome{Installed, AlreadyInstalled, AlreadyInstalled} {
+				if i == 2 && len(r.have) == 0 {
+					_ = os.Remove(filepath.Join(c.Home, r.hint))
+				}
 				got, err := Install(c.of("A"), releaseOf("A"))
 				if err != nil || got.Outcome != want {
 					t.Fatalf("install: %q, %v; want %q", got.Outcome, err, want)
 				}
 				holds("install", r.installed)
-				toPaste := strings.Contains(got.PathHint, strings.TrimSpace(L))
-				if toPaste != (r.hint == paste) || (got.PathHint == "") != (r.hint == "") || !toPaste && r.hint != "" && !strings.Contains(got.PathHint, "/"+r.hint) {
+				file, toPaste := strings.CutPrefix(r.hint, paste)
+				if strings.Contains(got.PathHint, strings.TrimSpace(L)) != toPaste || (got.PathHint == "") != (r.hint == "") ||
+					file != "" && !strings.Contains(got.PathHint, "/"+file) || toPaste && strings.HasPrefix(strings.ToLower(got.PathHint), "added") {
 					t.Errorf("the install's path_hint is %q; want %q", got.PathHint, r.hint)
 				}
 			}

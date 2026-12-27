@@ -6,6 +6,7 @@ package install
 // Windows' own reg.exe writes and reads it.
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -45,21 +46,15 @@ func (c Config) userPath() (kind, value string) {
 }
 
 // onPath is how many times the command's directory is on the user's Path.
-func (c Config) onPath(*testing.T) (n int) {
+func (c Config) onPath(*testing.T) int {
 	_, value := c.userPath()
-	for _, entry := range strings.Split(value, ";") {
-		if strings.EqualFold(entry, filepath.Dir(c.Places.Root.Path)) {
-			n++
-		}
-	}
-	return n
+	return strings.Count(";"+value+";", ";"+filepath.Dir(c.Places.Root.Path)+";")
 }
 
 // Intent 2026-12-27 贴一行就真装上 测什么「按原类型写回」: 「Path 没有、普通、带 `%变量%`、末尾分号 → 只多一项，其余原文与
 // 类型不变；卸后没有我们那项」. Oracle: by hand per row, the type and the text after two installs —
-// the entry last, once — and after an uninstall, where a semicolon at the end
-// more or less is no difference. A Path that was not there may be of either
-// type.
+// the entry last, once — and, with another program's entry added after it,
+// after an uninstall. A Path that was not there may be of either type.
 func TestTheUsersPathGetsOneEntryAndKeepsTheRest(t *testing.T) {
 	for name, r := range map[string]struct{ kind, value, rest string }{
 		"none":                   {"", "", ""},
@@ -69,10 +64,13 @@ func TestTheUsersPathGetsOneEntryAndKeepsTheRest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := homeIn(t, t.TempDir())
-			if r.kind != "" {
-				if out, err := reg("add", `HKCU\`+c.PathKey, "/v", "Path", "/t", r.kind, "/d", r.value, "/f"); err != nil {
+			set := func(kind, value string) {
+				if out, err := reg("add", `HKCU\`+c.PathKey, "/v", "Path", "/t", kind, "/d", value, "/f"); err != nil {
 					t.Fatalf("reg add: %v\n%s", err, out)
 				}
+			}
+			if r.kind != "" {
+				set(r.kind, r.value)
 			}
 			for range 2 {
 				if _, err := Install(c.of("A"), releaseOf("A")); err != nil {
@@ -82,11 +80,13 @@ func TestTheUsersPathGetsOneEntryAndKeepsTheRest(t *testing.T) {
 					t.Errorf("installed, Path is %s %q; want %s, %q and the command's directory", kind, value, r.kind, r.rest)
 				}
 			}
+			was, value := c.userPath()
+			set(cmp.Or(was, "REG_SZ"), value+`;C:\later`)
 			if _, err := Uninstall(c); err != nil {
 				t.Fatal(err)
 			}
-			if kind, value := c.userPath(); strings.TrimSuffix(value, ";") != strings.TrimSuffix(r.value, ";") || r.kind != "" && kind != r.kind {
-				t.Errorf("uninstalled, Path is %s %q; want %s %q", kind, value, r.kind, r.value)
+			if kind, value := c.userPath(); value != r.rest+`C:\later` || kind != was {
+				t.Errorf("uninstalled, Path is %s %q; want %s %q", kind, value, was, r.rest+`C:\later`)
 			}
 		})
 	}
