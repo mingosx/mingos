@@ -56,8 +56,8 @@ at: no two of one release do, but one that an older release left may.
 
 - It keeps its words in its own `contract` package. The installer writes the
   manifest from there; a component never writes one.
-- It keeps the user's data in `~/.mingos/<component>/<file>`, one directory for
-  each component, never in `bin`. `shared/basedir` gives `~/.mingos`. The
+- It keeps the user's data in `~/.mingos/<component>/<name>.jsonl`, one directory
+  for each component, never in `bin`. `shared/basedir` gives `~/.mingos`. The
   directory has the mode 0755, the file 0600: what it holds is the user's own.
 - A data file holds one JSON object on each line, never a bare value, so that a
   field can be added later. A new line goes to the end of the file in one write:

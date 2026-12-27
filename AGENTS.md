@@ -6,8 +6,8 @@
 - 组件是各自独立的程序，装在 `~/.mingos/bin`，不在 PATH 上，每个旁边有一张登记写明它认领哪些词。`install` 组件管装、更新、卸载，也是新组件照着抄的样板。
 - 一个组件一个顶层目录：
 	- `cmd/<程序名>/`：只有 `main.go`，把环境读一次，往下传。
-	- `internal/command/`：它的 `--help`、每个词做什么。
-	- `contract/`：别的组件能引用的全部，至少有程序名与词。
+	- `internal/command/`：它的 `--help`、每个词做什么。代码先放 `run.go`，大到一个文件看不完再另开包。
+	- `contract/`：别的组件能引用的全部，至少有组件名与一份词的清单。
 - `shared/` 是每个程序都用的：`cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
 - 引用方向：别的组件只经它的 `contract/` 引用；`contract/` 不引用任何组件的 `internal/`、`cmd/`；`shared/` 不引用组件。
 - 根的 `contract` 引用时用原名，组件的一律起别名 `<组件名>contract`（如 `installcontract`）。
@@ -20,19 +20,19 @@
 
 以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。
 
-1. `note/contract/contract.go`：程序名 `Name` 与每个词（`cli.Word`：名字、一句说明、它的选项）。照 `install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
-2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来。
-3. `note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里一个词一项，写它做什么；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
+1. `note/contract/contract.go`：只给两样，组件名 `Name`（`"note"`）与词的清单 `Words`（每个是 `cli.Word`：名字、一句说明、它的选项）。照 `install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
+2. `note/internal/command/command.go`：`--help` 说的话，词不用再写。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来：`h.Places = map[string]string{"notes": path}`。
+3. `note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里按词名写它做什么（漏了的词，敲到时报 `internal`）；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
 	- 结果是一个内嵌 `cli.Identity` 的结构，机读是它的 JSON：回显做成了什么，结果不止一种的才有 `outcome`。
 	- 人读是它的 `Human()`：做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
 	- 列出来是空的：机读给空数组（Go 的 nil 切片会印成 `null`），对人说一句还没有。
-	- 做不成就返回错误：参数给得不对用 `cli.WrongLine("mingos note", "哪里不对")`，家目录找不到用 `cli.BaseDirUnknown`，读写文件不成用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列。
-4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。目录名就是程序名，发布里的文件名照它起。
+	- 做不成就返回错误：参数给得不对用 `cli.WrongLine("mingos note", "哪里不对")`，家目录找不到用 `cli.BaseDirUnknown`，读写文件不成用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列；只用公用的就写 `ErrorCodes: cli.Codes{cli.CodeBaseDirUnknown, cli.CodeIOFailed}`。
+4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。程序名从 `contract.ProgramOf(notecontract.Name)` 取，目录名跟它一样，发布里的文件名照目录名起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。一个词测三样：做成了什么、做不成怎么报、人看见的字；命令行写错不重测，`shared/cli` 测过了。
-6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一项，填 `Name`、`Path`、`Words`（列第 1 步的词）、`Manifest`（`<组件名>.json`）。`Package` 不填：它是给放在别家程序旁边、要看构建信息认的那一个用的，只有根是。`install/` 别处一行不用动。漏了这一项，或跟别的组件抢同一个词，`install/internal/layout` 的测试红。
+6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名由它算。`install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`install/internal/layout` 的测试红。
 7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`，两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
-组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。
+组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。数据文件夹的名字就用 `notecontract.Name`，不另写一遍。
 
 组件先不改名、不退役。新版不带的组件，更新与卸载都不删它的程序与登记，更新后旧词照样敲得到。改了组件名而词不变的更糟：两张登记都认这个词，老文件名排在前面时，敲它一直起旧程序，再贴一次也救不回。今天的表放不下「只删不装」的名字；第一次有组件要改名或退役的那张单，先把它加上，再改名。
 
@@ -47,6 +47,8 @@ try mingos --help
 try mingos note hello
 try "$out/mingos-install_darwin_arm64" uninstall
 ```
+
+README、skill、版本号都不用动。
 
 ## 改代码与测试的规矩
 
@@ -94,7 +96,7 @@ try "$out/mingos-install_darwin_arm64" uninstall
 	- 根目录的两份卸载脚本改取发布附件，`build.sh` 换地址那几行删掉。
 	- 两份装的脚本里为 0.2.0 下裸名文件的那一支删掉。
 	- 两份 README 与 skill 里的四行改指发布附件，`repo_test.go` 的 `installLines` 与 `.github/smoke.sh` 找那几行用的地址跟着改；这一节与「发版」里讲脚本从哪取的话也跟着改。
-	- `.github/smoke.sh` 里先卸 0.2.0 的那一支删掉。
+	- `.github/smoke.sh` 里先卸 0.2.0 的那一支删掉，连同下面「装着 0.2.0 的，先用它自己卸掉」那一条。
 	- `script_test.go` 的 `asPublic` 删掉，连同查 `FORMAT` 的两处；用它的旧两行（`oldInstallLine`、`oldUninstallLine`）改试普通的发布，不删：旧 README 与旧 skill 还在用。
 - 往用户 PATH 加的那一行（`install/internal/install/startup_unix.go` 的 `exportLine`）字面不许改：卸载按整行认它，以后每一版都要认得老机器上的。
 - 这个仓同时是 Claude Code 的插件市场 `mingosx`：清单在 `.claude-plugin/marketplace.json`，唯一的插件 `luban` 在 `plugins/luban/`。

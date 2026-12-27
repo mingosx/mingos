@@ -1,6 +1,6 @@
 // Package contract is what the install component is known by outside itself: its
 // name and its words, from which package layout makes its entry in the table of
-// the programs. Every component has just these two here.
+// the programs. Every component has these two here.
 //
 // It is imported as installcontract, the root's as contract.
 package contract

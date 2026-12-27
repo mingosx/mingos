@@ -12,7 +12,7 @@ before trusting a line.
 
 ## Build and environment
 
-- File names are not build constraints: `x_unix.go` builds on Windows too; every system-only file carries a `//go:build` line (Go 1.27.4, measured 2026-12-14).
+- A file name that ends in a system or an architecture Go knows is a build constraint by itself: `x_windows.go`, `x_darwin_test.go` and `x_linux.go` need no `//go:build` line. `_unix` is no such ending: `x_unix.go` builds on Windows too, unless it carries `//go:build unix` (Go 1.27.4, measured 2026-12-27).
 - Without `HOME` and without `GOCACHE` the go command refuses to start (`GOCACHE is not defined and $HOME is not defined`); without `HOME` and without `GOMODCACHE` it takes every directory for the immutable module cache, and one `GOCACHE` shared by runs with and without `HOME` then serves stale results — give go children a home or a `GOMODCACHE` (Go 1.27.4, measured 2026-12-14).
 - Version stamping runs `git status` in the repository (rewriting its index); without git on PATH `go build` silently records no commit, while `-buildvcs=true` fails loudly — the root's tests build with `-buildvcs=false`, `.github/build.sh`, which builds the installer's test releases too, with `-buildvcs=true` (Go 1.27.4, measured 2026-12-14).
 - The build information also carries a version of the main module made of the git tags at and before the commit: the same commit builds to other bytes once it is tagged, or in a checkout without the tags — `release.yml` builds with the whole history (Go 1.27.4, measured 2026-12-26: v0.2.0's commit built without its tag gives the public `SHA256SUMS` byte for byte, with it not).
