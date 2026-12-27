@@ -59,10 +59,12 @@ at: no two of one release do, but one that an older release left may.
 - It keeps the user's data in `~/.mingos/<component>/<file>`, one directory for
   each component, never in `bin`. `shared/basedir` gives `~/.mingos`. The
   directory has the mode 0755, the file 0600: what it holds is the user's own.
-- A data file holds one JSON value on each line, read and written with
-  `encoding/json/v2`, which takes no text that is not UTF-8: a component given
-  such text to keep answers `usage`. A file whose content it cannot understand
-  is `io_failed`, as one that cannot be read is.
+- A data file holds one JSON object on each line, never a bare value, so that a
+  field can be added later. A new line goes to the end of the file in one write:
+  were the whole file read and written again, two windows at once could lose
+  one. The JSON is that of `encoding/json/v2`, which takes no text that is not
+  UTF-8: a component given such text to keep answers `usage`. A file whose
+  content it cannot understand is `io_failed`, as one that cannot be read is.
 - It leaves that data to the user. An uninstall removes the programs and the
   manifests, leaves the data, and says where: on the screen, and in `kept_dirs`.
   Such a directory is not a leftover: nobody deletes `~/.mingos` whole to tidy
