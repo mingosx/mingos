@@ -9,13 +9,13 @@
 macOS（Apple 芯片）与 Linux：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh
+curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh
 ```
 
 Windows，在 PowerShell 里：
 
 ```powershell
-irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex
+irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex
 ```
 
 用 Claude Code 的，直接对它说：装 mingos，插件在 mingosx/mingos。
@@ -29,13 +29,13 @@ irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex
 macOS 与 Linux：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.sh | sh
+curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh
 ```
 
 Windows，在 PowerShell 里：
 
 ```powershell
-irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex
+irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex
 ```
 
 ## 许可
