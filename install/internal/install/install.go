@@ -8,9 +8,9 @@
 // else in its place is never touched.
 //
 // An install is given a release already in memory, checked and tried
-// (package release). It puts three files in place, all the same way, the
-// command last. An uninstall goes the other way round, the command first, so
-// that no word leads to a program already gone. An install also adds the
+// (package release). It puts its programs and their manifests in place, all
+// the same way, the command last. An uninstall goes the other way round, the
+// command first, so that no word leads to a program already gone. An install also adds the
 // command's directory to the user's PATH, an uninstall takes it out again, and
 // neither fails by that. Both do everything, looking included, while they hold
 // one side lock (package lock).
@@ -33,6 +33,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -98,7 +99,7 @@ func Install(c Config, rel release.Release) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Root.Path)
+	r.OnPath, r.ShadowedBy = lookPath(c.PathList, c.Places.Command().Path)
 	return r, nil
 }
 
@@ -131,25 +132,20 @@ type changes struct {
 
 // look is everything an install reads and judges, before it writes anything.
 func look(c Config, rel release.Release) (*changes, error) {
-	root, installer := c.Places.Root, c.Places.Installer
-	kind, err := stranger(root)
-	if err != nil {
-		return nil, err
-	}
-	if kind != "" {
-		return nil, notOurs(root.Path, kind)
-	}
-	todo := new(changes)
-	for _, f := range []file{
-		{installer.Path, rel.Files[installer.Name], 0o755},
-		{installer.Manifest, manifest(installer), 0o644},
-		{root.Path, rel.Files[root.Name], 0o755},
-	} {
-		if !f.inPlace() {
-			todo.files = append(todo.files, f)
+	var files []file
+	for _, p := range c.Places.Programs {
+		switch kind, err := stranger(p); {
+		case err != nil:
+			return nil, err
+		case kind != "":
+			return nil, notOurs(p.Path, kind)
+		}
+		files = append(files, file{p.Path, rel.Files[p.Name], 0o755})
+		if p.Manifest != "" {
+			files = append(files, file{p.Manifest, manifest(p), 0o644})
 		}
 	}
-	return todo, nil
+	return &changes{files: slices.DeleteFunc(files, file.inPlace)}, nil
 }
 
 // inPlace says the file is there already, with its content and, a program,
@@ -176,10 +172,13 @@ func manifest(p layout.Program) []byte {
 }
 
 // stranger is what kind of thing is at the place of the program p when that
-// is not p, whichever build of it; "" when it is, or nothing is there. A link
-// is one wherever it leads. What cannot be read is an error: nothing says
-// whose it is.
+// is not p, whichever build of it; "" when it is, or nothing is there, or p has
+// the place to itself. A link is one wherever it leads. What cannot be read is
+// an error: nothing says whose it is.
 func stranger(p layout.Program) (kind string, err error) {
+	if p.Package == "" {
+		return "", nil
+	}
 	info, err := os.Lstat(p.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

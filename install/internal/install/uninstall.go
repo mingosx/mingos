@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mingosx/mingos/install/internal/layout"
@@ -28,7 +29,7 @@ type leftFile struct {
 	Error string `json:"error"`
 }
 
-// Uninstall removes the three files an install puts in place, the lock file
+// Uninstall removes the files an install puts in place, the lock file
 // and mingos's own directories, those while they are empty, and what an
 // install added to the user's PATH. It needs no release directory. Something
 // else in the command's place, and a file the system does not remove, are left
@@ -37,9 +38,9 @@ type leftFile struct {
 // The installed installer cannot do this on a system that removes no running
 // program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
-	if !removesRunning && sameFile(c.Program, c.Places.Installer.Path) {
-		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Places.Installer.Path},
-			"%s is running and cannot remove itself", c.Places.Installer.Path)
+	if !removesRunning && slices.ContainsFunc(c.Places.Programs, func(p layout.Program) bool { return sameFile(c.Program, p.Path) }) {
+		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Program},
+			"%s is running and cannot remove itself", c.Program)
 	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, KeptDirs: []string{}}
 	err := locked(c, func(l *lock.Lock) error { return run(r.removal(c, l)) })
@@ -65,13 +66,13 @@ func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
 			step(func() { r.gone(p, os.Remove(p)) })
 		}
 	}
-	clearing(c.Places.Root.Path)
-	steps = append(steps, func() error { return r.removeCommand(c.Places.Root) })
-	steps = append(steps, takeOffPath(c, func(hint string) { r.PathHint = strings.TrimPrefix(r.PathHint+"\n"+hint, "\n") })...)
-	for _, path := range []string{c.Places.Installer.Manifest, c.Places.Installer.Path} {
-		clearing(path)
-		step(func() { r.removeInstalled(path) })
+	for _, p := range slices.Backward(c.Places.Programs) {
+		for _, path := range slices.Backward(p.Files()) {
+			clearing(path)
+			steps = append(steps, func() error { return r.remove(p, path) })
+		}
 	}
+	steps = append(steps, takeOffPath(c, func(hint string) { r.PathHint = strings.TrimPrefix(r.PathHint+"\n"+hint, "\n") })...)
 	for _, dir := range c.Places.Dirs {
 		if dir == filepath.Dir(c.Places.Lock) {
 			step(func() { r.gone(c.Places.Lock, held.Remove()) })
@@ -81,26 +82,19 @@ func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
 	return steps
 }
 
-// removeCommand removes the root. Anything else in its place is left, and
-// told of when all the rest is done.
-func (r *UninstallResult) removeCommand(root layout.Program) error {
-	kind, err := stranger(root)
+// remove removes path, one of p's files. Anything else in p's place is left,
+// and told of when all the rest is done.
+func (r *UninstallResult) remove(p layout.Program, path string) error {
+	kind, err := stranger(p)
 	switch {
 	case err != nil:
 		return err
 	case kind != "":
-		r.notOurs = notOurs(root.Path, kind)
-	default:
-		r.removeInstalled(root.Path)
-	}
-	return nil
-}
-
-// removeInstalled removes one of the three files an install puts in place.
-func (r *UninstallResult) removeInstalled(path string) {
-	if r.gone(path, os.Remove(path)) {
+		r.notOurs = notOurs(p.Path, kind)
+	case r.gone(path, os.Remove(path)):
 		r.Outcome = Uninstalled
 	}
+	return nil
 }
 
 // gone says whether a removal of the file at path that ended with err took

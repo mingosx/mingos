@@ -18,9 +18,11 @@ import (
 func (todo *changes) steps(c Config) []func() error {
 	steps := clearPathLeftovers(c)
 	if len(todo.files) > 0 { // else it is the same release again, which writes nothing in mingos's places
-		for _, path := range []string{c.Places.Installer.Path, c.Places.Installer.Manifest, c.Places.Root.Path} {
-			for _, p := range leftovers(path) {
-				steps = append(steps, func() error { return tryRemove(p) })
+		for _, p := range c.Places.Programs {
+			for _, path := range p.Files() {
+				for _, left := range leftovers(path) {
+					steps = append(steps, func() error { return tryRemove(left) })
+				}
 			}
 		}
 	}

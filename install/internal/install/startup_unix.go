@@ -55,7 +55,7 @@ func startUpFileOf(c Config) string {
 // has its directory already: then it is the user who put it there. It returns
 // what to tell the user, "" when there is nothing to do.
 func addToPath(c Config) string {
-	if onPath, _ := lookPath(c.PathList, c.Places.Root.Path); onPath {
+	if onPath, _ := lookPath(c.PathList, c.Places.Command().Path); onPath {
 		return ""
 	}
 	name, why := startUpFileOf(c), "your shell reads no start-up file that mingos knows"
@@ -134,7 +134,7 @@ func takeOffPath(c Config, tell func(string)) []func() error {
 			switch {
 			case errors.Is(err, fs.ErrNotExist), err == nil && rest == string(data):
 				return nil
-			case err == nil && inUse(filepath.Dir(c.Places.Root.Path)):
+			case err == nil && inUse(filepath.Dir(c.Places.Command().Path)):
 				tell("~/" + name + " still adds " + programsDir + " to PATH: that directory is not empty, and what is in it may need the line")
 				return nil
 			case err == nil:

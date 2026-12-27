@@ -5,10 +5,12 @@ import (
 	"strings"
 	"time"
 
+	installcontract "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/release"
+	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
@@ -42,7 +44,7 @@ func Run(o cli.Output, in Input) int {
 		return o.Done(help(o.Identity, in.Base))
 	case req.Version:
 		return o.Done(o.Identity)
-	case req.Word == layout.Uninstall.Name:
+	case req.Word == installcontract.Uninstall.Name:
 		r, err := runUninstall(in)
 		if err != nil {
 			return o.Fail(cli.ExitFailed, err)
@@ -64,7 +66,7 @@ type installOut struct {
 // Human ends with what is installed now. Its version is known when it is of
 // this installer's own release, as with README's line.
 func (r installOut) Human() string {
-	id := cli.Identity{Program: layout.RootName, Version: r.Version, Commit: r.InstalledCommit}
+	id := cli.Identity{Program: contract.Name, Version: r.Version, Commit: r.InstalledCommit}
 	if r.InstalledCommit != r.Commit {
 		id.Version = "of another release"
 	}
@@ -90,7 +92,7 @@ func runInstall(in Input, from string) (install.Result, error) {
 	if !filepath.IsAbs(from) {
 		from = filepath.Join(in.Cwd, from)
 	}
-	rel, err := release.Take(from, c.Places.Programs())
+	rel, err := release.Take(from, c.Places.Programs)
 	if err != nil {
 		return install.Result{}, err
 	}

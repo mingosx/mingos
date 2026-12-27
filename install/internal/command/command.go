@@ -11,15 +11,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mingosx/mingos/install/internal/layout"
+	installcontract "github.com/mingosx/mingos/install/contract"
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Words are the installer's words, from the table of the programs (package
-// layout), which the manifest is written from too.
-var Words = []contract.Word{layout.Install, layout.Uninstall}
+// Words are the installer's words, from its contract, which the manifest is
+// written from too.
+var Words = []contract.Word{installcontract.Install, installcontract.Uninstall}
 
 const optFrom = "--from"
 
@@ -29,7 +29,7 @@ var Options = cli.Options{
 		Description: "print this description and exit 0; before or after a word, never as an option's value or after --"},
 	{Name: cli.OptVersion,
 		Description: "print the installer's identity (program, version, commit, modified) and exit 0; before or after a word"},
-	{Name: optFrom, Value: "DIR", Words: []string{layout.Install.Name},
+	{Name: optFrom, Value: "DIR", Words: []string{installcontract.Install.Name},
 		Description: "the release directory to install from, needed, once; relative to the working directory. --from=DIR is the same"},
 	{Name: cli.OptEnd,
 		Description: "end of the options: what follows is an argument even when it starts with -"},
@@ -58,8 +58,8 @@ func Parse(args []string) (Request, error) {
 	case p.r.Version:
 		return Request{Version: true}, nil
 	case p.r.Word == "":
-		return Request{}, wrong("no word given: %s <%s> [options]", program.Name, strings.Join(wordNames(), " | "))
-	case p.r.Word == layout.Install.Name && !p.fromSet:
+		return Request{}, wrong("no word given: %s <%s> [options]", installcontract.Name, strings.Join(wordNames(), " | "))
+	case p.r.Word == installcontract.Install.Name && !p.fromSet:
 		e := wrong("%s needs a release directory: %s DIR", p.r.Word, optFrom)
 		e.Hint = "run " + cli.InstallLine // it downloads a release and names it
 		return Request{}, e

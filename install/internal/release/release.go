@@ -23,6 +23,7 @@ import (
 
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/program"
+	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
@@ -65,11 +66,7 @@ func Take(dir string, programs []layout.Program) (Release, error) {
 
 // fileName is the file name of program built for this system in a release.
 func fileName(program string) string {
-	name := program + "_" + runtime.GOOS + "_" + runtime.GOARCH
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return name
+	return program + "_" + runtime.GOOS + "_" + runtime.GOARCH + layout.Exe
 }
 
 func unusable(dir string, why error) error {
@@ -82,7 +79,7 @@ func unusable(dir string, why error) error {
 // let the installer run and stop the root: without this step the screen would
 // say that mingos is installed, and the command then not start.
 func (r Release) Starts(env []string, limit time.Duration) error {
-	path := filepath.Join(r.Dir, fileName(layout.RootName))
+	path := filepath.Join(r.Dir, fileName(contract.Name))
 	if info, err := os.Stat(path); err == nil && info.Mode()&0o111 == 0 { // as downloaded
 		_ = os.Chmod(path, info.Mode()|0o111)
 	}

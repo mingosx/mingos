@@ -1,15 +1,10 @@
-// Package program is what the installer, mingos-install, says about itself
-// everywhere in it: its name and its error codes.
+// Package program is the installer's error codes.
 package program
 
 import (
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
-
-// Name is the installer's program name: the "program" of every output and
-// the start of its file name in a release directory.
-const Name = "mingos-install"
 
 // Codes are the installer's error codes, beside cli.Internal.
 var Codes cli.Codes

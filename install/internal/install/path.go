@@ -4,11 +4,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mingosx/mingos/install/internal/layout"
+	"github.com/mingosx/mingos/root/contract"
 )
 
 // openWindow ends what is told of a PATH that is right in new windows only.
-const openWindow = "\nhint: open a new terminal window, then run\n      " + layout.RootName + " --version"
+const openWindow = "\nhint: open a new terminal window, then run\n      " + contract.Name + " --version"
 
 // lookPath says whether a PATH entry is the root's directory — the same
 // directory however spelled: a trailing slash, a link, other case where the

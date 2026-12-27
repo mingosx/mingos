@@ -27,7 +27,7 @@ func (h HelpDoc) Human() string {
 	for _, w := range h.Words {
 		words = append(words, [2]string{w.Name, w.Description})
 	}
-	return cli.HumanHelp(Name+" is a working environment for AI coding tools.", h.Usage, words)
+	return cli.HumanHelp(contract.Name+" is a working environment for AI coding tools.", h.Usage, words)
 }
 
 // dirDoc is the components directory; Error is set when it could not be
@@ -48,7 +48,7 @@ func dirOut(path string, err error) dirDoc {
 func help(id cli.Identity, base basedir.Env) HelpDoc {
 	h := HelpDoc{
 		Identity:    id,
-		Usage:       Name + " [--help | --version] | " + Name + " [--] <word> [arguments...]",
+		Usage:       contract.Name + " [--help | --version] | " + contract.Name + " [--] <word> [arguments...]",
 		Description: "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; it keeps no state and reaches no network. " + cli.ByHand,
 		Options:     Options,
 		ExitCodes:   cli.Exits,

@@ -1,5 +1,5 @@
-// Package contract is the root's contract with the components: the format
-// of the manifest each component has in the components directory, where that
+// Package contract is the root's contract with the components: what the root
+// is known by, the format of the manifest each component has in the components directory, where that
 // directory is, and the two variables the root sets when it starts a
 // component. FORMAT.md beside this file describes the format in prose;
 // components import this package instead of writing the format again.
@@ -15,6 +15,18 @@ import (
 
 	"github.com/mingosx/mingos/shared/basedir"
 )
+
+// Name is the root's program name, the command a person types.
+const Name = "mingos"
+
+// Package is the import path of the root's main package, and what an installer
+// knows the installed command by. The install line runs the newest release's
+// installer over whatever command is there, however old. So the release that
+// changes this path, and every one after it, must take both paths for the root's
+// until no machine has a command of the old one: an installer that knows only the
+// new path neither updates nor uninstalls those. A release in between that knows
+// both is no help: a machine may never have run it.
+const Package = "github.com/mingosx/mingos/root/cmd/mingos"
 
 // FormatVersion is the manifest format version this code reads and writes.
 const FormatVersion = 1

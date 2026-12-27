@@ -13,16 +13,13 @@ package command
 import (
 	"strings"
 
+	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Name is the root's program name; outputs carry it in "program" so they
-// are told apart from what a component prints after a forward.
-const Name = "mingos"
-
 // helpCommand shows the whole self-description.
-const helpCommand = Name + " --help"
+const helpCommand = contract.Name + " --help"
 
 // Codes are the root's error codes, beside cli.Internal.
 var Codes cli.Codes
@@ -96,7 +93,7 @@ func Parse(args []string) (Request, error) {
 	case r.Version:
 		return Request{Version: true}, nil
 	}
-	return Request{}, wrong("no word given: %s <word> [arguments...]", Name)
+	return Request{}, wrong("no word given: %s <word> [arguments...]", contract.Name)
 }
 
 // wrong is the error for a command line the definition alone rejects.
