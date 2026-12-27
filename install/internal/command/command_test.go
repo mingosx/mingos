@@ -21,11 +21,11 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// uninstallLine is the line for this system, written out: the release's own
+// installLine is the line for this system, written out: the release's own
 // script, which README names too once this version is public.
-var uninstallLine = map[bool]string{
-	false: "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh",
-	true:  "irm https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1 | iex",
+var installLine = map[bool]string{
+	false: "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh",
+	true:  "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex",
 }[runtime.GOOS == "windows"]
 
 type home struct {
@@ -107,7 +107,7 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 // in the hint.
 func TestAnInstallWithoutFromIsAUsageError(t *testing.T) {
 	f := newHome(t).fails(t, "install")
-	if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, strings.ReplaceAll(uninstallLine, "uninstall", "install")) {
+	if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, installLine) {
 		t.Errorf("exit %d, %+v; want 2, usage and README's install line in the hint", f.exit, f)
 	}
 }
@@ -130,22 +130,21 @@ func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 	}
 	for args, value := range map[string]string{"install --from --help": "--help", "install --from=gone": "gone", "install --from gone --": "gone"} {
 		f := newHome(t).fails(t, strings.Fields(args)...)
-		if f.Code != "no_source" || f.exit != 3 || filepath.Base(f.Details.Source) != value {
-			t.Errorf("%s: exit %d, %s, source %q; want 3, no_source and %s", args, f.exit, f.Code, f.Details.Source, value)
+		if f.Code != "release_unusable" || f.exit != 3 || filepath.Base(f.Details.Source) != value {
+			t.Errorf("%s: exit %d, %s, source %q; want 3, release_unusable and %s", args, f.exit, f.Code, f.Details.Source, value)
 		}
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「卸把自己的卸净、报错、不退 0、说出它在哪」; intent
-// 2026-12-26 怎么做「卸载的失败一律指向卸载那一行」. Oracle: a script at the root's place:
-// exit 3, target_not_ours, details.path that script, README's uninstall line
-// in the hint; the script left, the lock not.
+// An uninstall that finds another program in the command's place must not
+// remove it, nor say that mingos is gone. Oracle: a script there: exit 3,
+// target_not_ours, details.path that script; the script left, the lock not.
 func TestAnUninstallThatFindsAnotherProgramInItsPlaceFailsAndSaysWhereItIs(t *testing.T) {
 	h := newHome(t)
 	h.write(t, h.places.Root.Path, "a script")
 	f := h.fails(t, "uninstall")
-	if f.exit != 3 || f.Code != "target_not_ours" || f.Details.Path != h.places.Root.Path || !strings.Contains(f.Hint, uninstallLine) {
-		t.Errorf("exit %d, %+v; want 3, target_not_ours, %s and README's uninstall line %q", f.exit, f, h.places.Root.Path, uninstallLine)
+	if f.exit != 3 || f.Code != "target_not_ours" || f.Details.Path != h.places.Root.Path {
+		t.Errorf("exit %d, %+v; want 3, target_not_ours and %s", f.exit, f, h.places.Root.Path)
 	}
 	if data, err := os.ReadFile(h.places.Root.Path); err != nil || string(data) != "a script" {
 		t.Errorf("the script was touched: %q, %v", data, err)

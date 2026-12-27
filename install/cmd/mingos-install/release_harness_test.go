@@ -24,7 +24,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	code := testseal.Run(m, testseal.Seal)
+	code := testseal.Run(m)
 	if dir, err := buildDir(); err == nil {
 		_ = os.RemoveAll(dir)
 	}
@@ -38,7 +38,6 @@ const (
 	rootProg      = "mingos"
 	installerProg = "mingos-install"
 	sumsName      = "SHA256SUMS"
-	formatName    = "FORMAT"
 )
 
 // relName is program's file name in a release for this machine, written out
@@ -135,7 +134,7 @@ func build(name, path, more string) (release, error) {
 		}
 		commit = strings.TrimSpace(string(said))
 	}
-	if err := errors.Join(os.WriteFile(filepath.Join(out, formatName), []byte("1\n"), 0o644), writeSums(out)); err != nil {
+	if err := writeSums(out); err != nil {
 		return release{}, err
 	}
 	files, err := readFiles(out)

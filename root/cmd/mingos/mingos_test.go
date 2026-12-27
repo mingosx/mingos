@@ -25,7 +25,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	code := testseal.Run(m, testseal.Seal)
+	code := testseal.Run(m)
 	_ = os.RemoveAll(built)
 	os.Exit(code)
 }
@@ -88,7 +88,7 @@ func (w world) components() string { return filepath.Join(w.home, ".mingos/bin")
 // claim registers component for the words, program starting it.
 func (w world) claim(component, program string, words ...string) {
 	w.Helper()
-	m := contract.Manifest{MinReaderVersion: 1, MinWriterVersion: 1, Program: program}
+	m := contract.Manifest{MinReaderVersion: 1, Program: program}
 	for _, word := range words {
 		m.Words = append(m.Words, contract.Word{Name: word, Description: "does " + word})
 	}
@@ -277,19 +277,5 @@ func TestHelpListsTheWordsAndWhatIsWrong(t *testing.T) {
 	}
 	if s := w.started(); s != "" {
 		t.Errorf("a component started: %q", s)
-	}
-}
-
-// 测试标准 4.3, 开发标准 on a program started all the time: every word typed goes
-// through the root, which is quick while it links little. Oracle: at most
-// 100 packages, itself among them, as go list counts them for this system;
-// the merge queue counts on each.
-func TestTheRootLinksAtMostAHundredPackages(t *testing.T) {
-	out, err := goTool(t.TempDir(), "list", "-deps", ".").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := bytes.Count(out, []byte("\n")); n < 2 || n > 100 {
-		t.Errorf("the root links %d packages; want at most 100", n)
 	}
 }

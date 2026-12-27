@@ -40,9 +40,9 @@ func holdsAll(t *testing.T, c Config, rel release.Release) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := contract.Decode(data)
-	if err != nil || m.Program != c.Places.Installer.Path || len(m.Words) != 1 || m.Words[0].Description != wordOf(rel.Commit) {
-		t.Fatalf("the manifest %s (%v); want %s and the word of %s", data, err, c.Places.Installer.Path, rel.Commit)
+	m, bad := contract.Decode(data)
+	if bad != nil || m.Program != c.Places.Installer.Path || len(m.Words) != 1 || m.Words[0].Description != wordOf(rel.Commit) {
+		t.Fatalf("the manifest %s (%v); want %s and the word of %s", data, bad, c.Places.Installer.Path, rel.Commit)
 	}
 }
 

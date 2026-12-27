@@ -202,11 +202,8 @@ func noBrokenManifest(t *testing.T, c Config) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err == nil {
-			_, err = contract.Decode(data)
-		}
-		if err != nil {
-			t.Errorf("the manifest %s is broken: %v", e.Name(), err)
+		if _, bad := contract.Decode(data); err != nil || bad != nil {
+			t.Errorf("the manifest %s is broken: %v, %v", e.Name(), err, bad)
 		}
 	}
 }

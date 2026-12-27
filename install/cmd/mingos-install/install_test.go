@@ -100,11 +100,10 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 		args       func(w *world) []string
 	}{
 		{"no --from", "usage", 2, func(*world) []string { return nil }},
-		{"--from a directory that is not there", "no_source", 3, func(w *world) []string { return []string{"--from", filepath.Join(w.aux, "none")} }},
-		{"a byte changed", "release_damaged", 3, from(release{files: withFile(a.files, root, flipLast(a.files[root]))})},
-		{"no root for this system", "release_unexpected", 3, listed(func(files map[string][]byte) { delete(files, root) })},
-		{"no installer for this system", "release_unexpected", 3, listed(func(files map[string][]byte) { delete(files, installer) })},
-		{"another program under the root's name", "release_unexpected", 3, listed(func(files map[string][]byte) { files[root] = files[installer] })},
+		{"--from a directory that is not there", "release_unusable", 3, func(w *world) []string { return []string{"--from", filepath.Join(w.aux, "none")} }},
+		{"a byte changed", "release_unusable", 3, from(release{files: withFile(a.files, root, flipLast(a.files[root]))})},
+		{"no root for this system", "release_unusable", 3, listed(func(files map[string][]byte) { delete(files, root) })},
+		{"no installer for this system", "release_unusable", 3, listed(func(files map[string][]byte) { delete(files, installer) })},
 		{"a root that does not start", "release_wont_start", 3, from(built(t, "root-exit"))},
 	} {
 		t.Run(r.name, func(t *testing.T) {

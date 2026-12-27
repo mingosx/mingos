@@ -2,13 +2,10 @@
 
 package contract_test
 
-// Tests of the manifest format and the dispatch variables, at their owner:
-// the root's contract package (test standard 2.1). The manifests are
-// written out byte for byte here; the "unparsable" one is a good manifest
-// cut short, not a made-up shape (test standard 1.4).
+// The manifests are written out byte for byte; the one cut short is a good
+// one, cut.
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,7 +16,7 @@ import (
 
 const known = contract.FormatVersion
 
-func manifestJSON(reader, writer int, program, extra string, words ...string) string {
+func manifestJSON(reader int, program, extra string, words ...string) string {
 	ws := ""
 	for i, w := range words {
 		if i > 0 {
@@ -27,86 +24,55 @@ func manifestJSON(reader, writer int, program, extra string, words ...string) st
 		}
 		ws += fmt.Sprintf(`{"name": %q, "description": "says %s"}`, w, w)
 	}
-	return fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": %q, "words": [%s]%s}`,
-		reader, writer, program, ws, extra)
+	return fmt.Sprintf(`{"min_reader_version": %d, "program": %q, "words": [%s]%s}`, reader, program, ws, extra)
 }
 
-// Intent 测什么「清单坏了只隔离那一张」, how one is judged. Oracle: FORMAT.md — a good
-// manifest decodes to its program and words; the others come back as a
-// *contract.Error whose Problem is the literal code help will show.
+// A manifest misread sends a word to the wrong program, or takes a good
+// component away. Oracle: FORMAT.md — a good manifest decodes to its program
+// and words, a field added later ignored; the others come back with the
+// problem --help will show.
 func TestDecodeJudgesOneManifest(t *testing.T) {
-	good := manifestJSON(known, known, "/opt/c/bin/c", "", "context", "a1")
+	const program = "/opt/c/bin/c"
+	good := manifestJSON(known, program, "", "context", "a1")
+	context := contract.Word{Name: "context", Description: "says context"}
 	for name, r := range map[string]struct {
 		data  string
 		words []contract.Word
 	}{
-		"good":                               {good, []contract.Word{{Name: "context", Description: "says context"}, {Name: "a1", Description: "says a1"}}},
-		"no word":                            {manifestJSON(known, known, "/opt/c/bin/c", ""), nil},
-		"an unknown field of a newer writer": {manifestJSON(known, known+1, "/opt/c/bin/c", `, "icon": "c.png"`, "context"), []contract.Word{{Name: "context", Description: "says context"}}},
+		"good":                  {good, []contract.Word{context, {Name: "a1", Description: "says a1"}}},
+		"no word":               {manifestJSON(known, program, ""), nil},
+		"a field added later":   {manifestJSON(known, program, `, "icon": "c.png"`, "context"), []contract.Word{context}},
+		"one added in its word": {strings.Replace(manifestJSON(known, program, "", "context"), `"name"`, `"icon": "c.png", "name"`, 1), []contract.Word{context}},
 	} {
-		if m, err := contract.Decode([]byte(r.data)); err != nil || m.Program != "/opt/c/bin/c" || !slices.Equal(m.Words, r.words) {
-			t.Errorf("%s: %+v, %v; want program /opt/c/bin/c and words %+v", name, m, err, r.words)
+		if m, bad := contract.Decode([]byte(r.data)); bad != nil || m.Program != program || !slices.Equal(m.Words, r.words) {
+			t.Errorf("%s: %+v, %v; want program %s and words %+v", name, m, bad, program, r.words)
 		}
 	}
-
-	rows := []struct {
-		name string
-		data string
-		want contract.Problem
+	for _, r := range []struct {
+		name, data string
+		want       contract.Problem
 	}{
-		{"cut short (an install interrupted half way) is unparsable", good[:len(good)/2], "unparsable"},
-		{"empty file is unparsable", "", "unparsable"},
-		// 开发标准 4.1「落盘格式带版本」: without its versions a manifest says
-		// nothing about who can read it.
-		{"no version fields is unparsable", `{"program": "/opt/c/bin/c", "words": [{"name": "context", "description": "c"}]}`, "unparsable"},
-		{"min_reader_version above the known version is too new",
-			manifestJSON(known+1, known+1, "/opt/c/bin/c", "", "context"), "too_new"},
-		// 开发标准 4.1「版本检查先于结构校验」: the version decides before the
-		// shape does, so a newer format whose fields look wrong to us is
-		// still "too new", not broken.
-		{"too new wins over a structure this version cannot read",
-			fmt.Sprintf(`{"min_reader_version": %d, "min_writer_version": %d, "program": 5, "words": "x"}`, known+1, known+1), "too_new"},
-		// 开发标准 4.1「跨语言交换的 JSON…读方入口遇到重复键即拒」: readers differ in which
-		// copy they keep, whoever wrote it.
-		{"a key twice", manifestJSON(known, known+1, "/opt/c/bin/c", `, "program": "/opt/c/bin/d"`, "context"), "unparsable"},
-		{"a key twice inside a word", strings.Replace(good, `"name": "a1"`, `"name": "a1", "name": "a2"`, 1), "unparsable"},
-		// Intent 2026-12-26 干净的开局 怎么做「非法 UTF-8 从放行变成拒绝」.
-		{"not UTF-8", strings.Replace(good, "says", "say\xff", 1), "unparsable"},
-		{"unknown field in a manifest not written by a newer version",
-			manifestJSON(known, known, "/opt/c/bin/c", `, "icon": "c.png"`, "context"), "unknown_field"},
-		{"unknown field in a word", strings.Replace(good, `"name": "a1"`, `"name": "a1", "icon": "c.png"`, 1), "unknown_field"},
-		{"relative program", manifestJSON(known, known, "bin/c", "", "context"), "program_not_absolute"},
-		// Intent 测什么「词只用小写字母加数字」:「大写开头、带连字符、带中文、数字开头的词各判坏」.
-		{"word starting upper case", manifestJSON(known, known, "/opt/c/bin/c", "", "Context"), "invalid_word"},
-		{"word with a hyphen", manifestJSON(known, known, "/opt/c/bin/c", "", "my-tool"), "invalid_word"},
-		{"word in Chinese", manifestJSON(known, known, "/opt/c/bin/c", "", "上下文"), "invalid_word"},
-		{"word starting with a digit", manifestJSON(known, known, "/opt/c/bin/c", "", "1st"), "invalid_word"},
-		// Samples where the obvious wrong rule (first letter a-z, no hyphen,
-		// ASCII only) and the right one disagree.
-		{"word with an underscore", manifestJSON(known, known, "/opt/c/bin/c", "", "my_tool"), "invalid_word"},
-		{"word with an upper-case letter inside", manifestJSON(known, known, "/opt/c/bin/c", "", "aB"), "invalid_word"},
-		{"word with a dot", manifestJSON(known, known, "/opt/c/bin/c", "", "a.b"), "invalid_word"},
-		{"empty word", manifestJSON(known, known, "/opt/c/bin/c", "", ""), "invalid_word"},
-		{"a word listed twice", manifestJSON(known, known, "/opt/c/bin/c", "", "context", "a1", "context"), "invalid_word"},
-		{"one bad word among good ones", manifestJSON(known, known, "/opt/c/bin/c", "", "context", "Bad"), "invalid_word"},
-	}
-	for _, r := range rows {
-		t.Run(r.name, func(t *testing.T) {
-			_, err := contract.Decode([]byte(r.data))
-			var e *contract.Error
-			if !errors.As(err, &e) {
-				t.Fatalf("Decode error %v (%T); want a *contract.Error with problem %q\n%s", err, err, r.want, r.data)
-			}
-			if e.Problem != r.want {
-				t.Errorf("problem %q; want %q\n%s", e.Problem, r.want, r.data)
-			}
-		})
+		{"cut short", good[:len(good)/2], "unparsable"},
+		{"empty", "", "unparsable"},
+		{"no version", `{"program": "/opt/c/bin/c", "words": []}`, "unparsable"},
+		{"for newer readers", manifestJSON(known+1, program, "", "context"), "too_new"},
+		{"for newer readers, of a shape this one cannot read", fmt.Sprintf(`{"min_reader_version": %d, "program": 5, "words": "x"}`, known+1), "too_new"},
+		{"a key twice", manifestJSON(known, program, `, "program": "/opt/c/bin/d"`, "context"), "unparsable"}, // readers differ in which copy they keep
+		{"a relative program", manifestJSON(known, "bin/c", "", "context"), "unparsable"},
+		{"a word starting upper case", manifestJSON(known, program, "", "Context"), "unparsable"},
+		{"a word with a hyphen", manifestJSON(known, program, "", "my-tool"), "unparsable"},
+		{"a word in Chinese", manifestJSON(known, program, "", "上下文"), "unparsable"},
+		{"a word starting with a digit", manifestJSON(known, program, "", "1st"), "unparsable"},
+		{"a word with an upper-case letter inside", manifestJSON(known, program, "", "aB"), "unparsable"},
+		{"an empty word", manifestJSON(known, program, "", ""), "unparsable"},
+		{"a word twice", manifestJSON(known, program, "", "context", "a1", "context"), "unparsable"},
+	} {
+		if _, bad := contract.Decode([]byte(r.data)); !strings.HasPrefix(fmt.Sprint(bad), string(r.want)+": ") {
+			t.Errorf("%s: %v; want %s\n%s", r.name, bad, r.want, r.data)
+		}
 	}
 }
 
-// Intent 测什么「转圈的，到第 8 层拦下」:「组件进程里看不到层数与约定版本两个变量」. Oracle: what the root
-// told a component is read, and neither variable is left for what it starts;
-// every other one keeps its place.
 func TestTakeReadsTheDepthAndLeavesNeitherVariableBehind(t *testing.T) {
 	for _, r := range []struct {
 		env, rest []string

@@ -18,7 +18,7 @@ import (
 // 立，装与卸在动手前就拒绝，叫他去掉 `sudo`」「容器里的 root 照装」. Oracle: the three conditions by
 // hand, each missing once; the home is this test's own, or /, which is root's.
 // Refused is exit 3, with_sudo and a hint that says sudo, nothing written; let
-// through, an install of a directory that is not there comes to no_source.
+// through, an install of a directory that is not there comes to release_unusable.
 func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 	for _, r := range []struct {
 		name, sudoUser, home string // home "" for this test's own
@@ -27,9 +27,9 @@ func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 	}{
 		{"all three, install", "someone", "", 0, "install --from gone", "with_sudo"},
 		{"all three, uninstall", "someone", "", 0, "uninstall", "with_sudo"},
-		{"not root", "someone", "", 501, "install --from gone", "no_source"},
-		{"root without sudo, as in a container", "", "", 0, "install --from gone", "no_source"},
-		{"root's own home", "someone", "/", 0, "install --from gone", "no_source"},
+		{"not root", "someone", "", 501, "install --from gone", "release_unusable"},
+		{"root without sudo, as in a container", "", "", 0, "install --from gone", "release_unusable"},
+		{"root's own home", "someone", "/", 0, "install --from gone", "release_unusable"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			h := newHome(t)

@@ -178,7 +178,7 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 		{uninstallLine, sumsName, missing},
 		{installLine, relName(installerProg), noexec},
 	}
-	for _, file := range []string{sumsName, formatName, relName(rootProg), relName(installerProg)} {
+	for _, file := range []string{sumsName, relName(rootProg), relName(installerProg)} {
 		rows = append(rows, row{installLine, file, missing}, row{installLine, file, cut})
 	}
 	for _, r := range rows {
