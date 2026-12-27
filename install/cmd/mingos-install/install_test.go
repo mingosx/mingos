@@ -10,12 +10,9 @@ import (
 	"testing"
 )
 
-// Intent 测什么「他终端里敲 `mingos --help`、`mingos --version` 有反应」「卸掉只删它自己装的东西」; intent 2026-12-27 搬进一个文件夹
-// 测什么「盘上最后的样子」:「设了 XDG 变量 → 不变」. Oracle: a home
-// with other programs' files; the release's own bytes and
-// commit at the places the harness writes out, and nothing there before
-// touched; the root's help, which names the component claiming each word; the
-// home as it was once `mingos uninstall` is done.
+// What is installed has to be found, updated and taken away by the programs
+// themselves, wherever the user's XDG variables point, with everybody else's
+// files left alone.
 func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -73,9 +70,8 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「换一个字节、编错、退非 0 → 拒绝，家目录一个字节不变，连锁文件
-// 都没有」; intent 2026-12-26 怎么做「不带 `--from`、发布目录坏了的提示指向安装那一行」. Oracle: by hand per
-// row, the code and README's line in the hint; the world as before.
+// A download cut short or changed on its way must not be installed, nor leave
+// anything behind; whoever sees it is told the line that puts it right.
 func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")

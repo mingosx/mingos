@@ -1,8 +1,6 @@
 package registry_test
 
-// The components directory as the root reads it, in process (intent:
-// 「清单判定…在 internal/ 与 shared/ 里进程内测」). Each test builds its own
-// directory under t.TempDir.
+// The components directory as the root reads it.
 
 import (
 	"fmt"
@@ -92,10 +90,7 @@ func sameWords(got, want []registry.Word) bool {
 	return true
 }
 
-// Intent 测什么「`mingos --help` 列出装了哪些词」:「两张好清单…列出两家的词、说明与认领者」.
-// Oracle: the manifests written above — every word with its description,
-// the component named after its file, the program it points at; sorted by
-// word; nothing set aside, no conflict.
+// Every installed word must be there, and lead to its own program.
 func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 	d := newDir(t)
 	d.manifest("alpha", d.prog("compa"), "x", "y")
@@ -114,10 +109,7 @@ func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 	}
 }
 
-// Intent 测什么「一个组件都没有……照样退 0」:「组件目录不存在与目录为空两种，各…词列表为空」.
-// Oracle: no component, no error. That a directory which cannot be read is an
-// error is tested through the root (cmd/mingos), on macOS and Linux:
-// Windows says of a file in the directory's place that there is no directory.
+// A root alone, with no component yet, must work.
 func TestMissingOrEmptyDirectoryHoldsNoComponents(t *testing.T) {
 	for name, p := range map[string]string{"missing": filepath.Join(t.TempDir(), "not", "there"), "empty": t.TempDir()} {
 		if r, err := registry.Load(p); err != nil || len(r.Words)+len(r.Broken)+len(r.Conflicts) != 0 {
@@ -126,10 +118,7 @@ func TestMissingOrEmptyDirectoryHoldsNoComponents(t *testing.T) {
 	}
 }
 
-// Intent 测什么「清单坏了只隔离那一张」:「解析不了、版本太新、`program` 非绝对路径、词不合字符集
-// 各一张，与一张好清单并存：好的照常…帮助里逐张列出坏在哪」. Files not ending in
-// .json are ignored. Oracle: each bad file listed once with its problem
-// code; the good manifest's word still there.
+// One broken manifest must not take the other components away.
 func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
 	d := newDir(t)
 	d.manifest("good", d.prog("comp"), "ok")
@@ -164,9 +153,8 @@ func TestBrokenManifestsAreSetAsideOneByOne(t *testing.T) {
 	}
 }
 
-// Intent 测什么「两张清单抢同一个词」:「这个词…报出两家，别的词照常」. Oracle: the word
-// both claim is listed as a conflict naming both components (sorted) and is
-// not forwardable; the other component's other word still is.
+// A word two components claim must run neither, and the other words must go on
+// working.
 func TestAWordTwoComponentsClaimIsAConflictAndTheRestStillWorks(t *testing.T) {
 	d := newDir(t)
 	d.manifest("beta", d.prog("compb"), "dup")

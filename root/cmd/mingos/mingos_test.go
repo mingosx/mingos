@@ -130,11 +130,9 @@ func (w world) started() string {
 	return string(data)
 }
 
-// Intent 测什么「`mingos <假词>` 转给它、退出码原样带回」:「假组件以 0、1、7 退出时根各原样退；参数与 `--` 之后的原样
-// 转交」「转交时 Mac 与 Linux 原地替换进程」; an option before the word is the word's, as the
-// root's help says. Oracle: what the component itself noted — the process id of the
-// root the test started, and its arguments, the word first — and its own
-// output, to which the root adds nothing.
+// A component must get what was typed, to the letter, and its caller its exit
+// code. The root becomes the component: it notes the process id that was started.
+// An option before the word is the word's.
 func TestAWordBecomesItsComponent(t *testing.T) {
 	for _, r := range []struct {
 		name       string
@@ -163,9 +161,8 @@ func TestAWordBecomesItsComponent(t *testing.T) {
 	}
 }
 
-// 开发标准 2.3「能做进程替换的根做进程替换」: what the root changed for itself does not
-// reach the component. Oracle: a program that writes for ever ends by SIGPIPE
-// once its reader is gone, as when it is started directly.
+// What the root changed for itself must not reach the component: one whose
+// reader is gone (mingos word | head) must end, as when started directly.
 func TestAComponentKeepsTheDefaultBrokenPipeHandling(t *testing.T) {
 	w := newWorld(t)
 	w.claim("one", "/usr/bin/yes", "yes")
@@ -244,8 +241,8 @@ func TestALoopBackToTheRootEndsAtTheTwentiethForward(t *testing.T) {
 	}
 }
 
-// Intent 测什么「`mingos --help` 列出装了哪些词」「清单坏了只隔离那一张」「两张清单抢同一个词」. Oracle: the manifests
-// written here; no component started.
+// One broken manifest must not hide the words of the others, and must itself be
+// seen.
 func TestHelpListsTheWordsAndWhatIsWrong(t *testing.T) {
 	w := newWorld(t)
 	w.claim("one", w.component, "x", "both")

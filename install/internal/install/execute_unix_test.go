@@ -7,10 +7,8 @@ import (
 	"testing"
 )
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「丢了执行权限的也算」:「命令或安装程序没了执行权限 → 再贴就能敲」. Oracle: one
-// of the installed programs without any execute bit, its content as it was, as
-// a backup restored or another disk leaves it; the same release again says
-// installed and the owner may run it.
+// A home restored from a backup may have lost every execute bit: the next line
+// must put it right, not say that all is there already.
 func TestAProgramThatLostItsExecuteBitIsPutRight(t *testing.T) {
 	for name, place := range map[string]func(Config) string{
 		"the command":   func(c Config) string { return c.command() },

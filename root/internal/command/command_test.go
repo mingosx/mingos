@@ -31,8 +31,7 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 干净的开局 测什么「根的错误写不出去时」:「stderr 有一句、退 3」. Oracle: a stdout that takes
-// nothing, for an error and for a result.
+// A caller whose disk is full must not take silence for success.
 func TestWhatStdoutDoesNotTakeIsToldOnStderr(t *testing.T) {
 	for _, arg := range []string{"--frobnicate", "--version"} {
 		t.Run(arg, func(t *testing.T) {

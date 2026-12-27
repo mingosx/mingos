@@ -11,9 +11,8 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// Intent 2026-12-26 干净的开局 怎么做「共用外壳放 `shared/cli`：身份与版本号」. Oracle: what go build records,
-// and what it leaves out without version control: then the program does not
-// know whether its tree was changed, and does not say it was clean.
+// Whoever asks which build he has must not be told that its tree was clean when
+// nobody knows.
 func TestTheIdentitySaysWhatTheBuildRecorded(t *testing.T) {
 	yes, no := true, false
 	for _, r := range []struct {

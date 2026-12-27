@@ -2,7 +2,7 @@
 
 package main
 
-// install.sh and uninstall.sh, run by README's lines, their two addresses
+// install.sh and uninstall.sh, run by the lines people paste, their two addresses
 // alone replaced by the test's page (script_test.go).
 
 import (
@@ -16,9 +16,8 @@ import (
 	"testing"
 )
 
-// The lines for macOS and Linux, written out: the release's own scripts
-// (intent 2026-12-27 贴一行就真装上 怎么做「那一行指发布附件」), and the ones people have from an older
-// README or skill, which still work.
+// The lines for macOS and Linux, written out: the release's own scripts, and the
+// ones people have from an older README or skill, which must go on working.
 const (
 	installLine      = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh"
 	uninstallLine    = "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/uninstall.sh | sh"
@@ -35,7 +34,7 @@ func (w *world) shellEnv() []string {
 	return w.withPath(w.aux+":/usr/bin:/bin:/usr/sbin:/sbin", "SHELL=/bin/zsh", "ZDOTDIR="+filepath.Join(w.aux, "zsh"), "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
 }
 
-// line runs one of README's lines against the page.
+// line runs one of the lines against the page.
 func (w *world) line(p *page, line string) result {
 	w.t.Helper()
 	return w.run("/bin/sh", w.shellEnv(), "-c", p.local(line))
@@ -71,10 +70,8 @@ func (w *world) nothingLeft() {
 	}
 }
 
-// Intent 2026-12-26 测什么「空的临时家目录跑安装脚本 → 根答出版本与提交；没有 `mingos-download`，脚本的临时目录
-// 已删」. Oracle: the release's bytes and commit; what is new in the home,
-// against the installer's places written out in the harness; TMPDIR, which
-// held something while the page served SHA256SUMS, empty afterwards.
+// The first line anybody pastes: it must install this system's release, say
+// meanwhile what it waits for, and leave nothing else on the machine.
 func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T) {
 	t.Parallel()
 	rel := built(t, "A")
@@ -100,8 +97,7 @@ func TestTheInstallLineInstallsIntoAnEmptyHomeAndLeavesNothingElse(t *testing.T)
 	}
 }
 
-// Intent 2026-12-26 干净的开局 怎么做「装甲、贴乙、变乙」. Oracle: release B's bytes and
-// commit over A's files.
+// README says that the install line updates too.
 func TestTheInstallLineUpdatesWhatIsInstalled(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -111,10 +107,8 @@ func TestTheInstallLineUpdatesWhatIsInstalled(t *testing.T) {
 	w.hasVersion(b)
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「已是最新的再贴一次」:「一个字节不写」. Oracle: already_installed in
-// the output; the whole home unchanged in identity, time and content,
-// directory times included. The second run's shell has no TMPDIR, which
-// Linux does not set.
+// Whoever pastes the line again over the same release must lose nothing by it.
+// The second run's shell has no TMPDIR, which Linux does not set.
 func TestTheInstallLineRunAgainWritesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -162,10 +156,8 @@ func TestTheUninstallLineTakesEverythingAway(t *testing.T) {
 	w.asBefore(before)
 }
 
-// Intent 2026-12-26 测什么「下到一半断开、取不到脚本或文件 → 退非 0，家目录不变，已装的照跑，临时目录已删」, 怎么做
-// 「里层下载失败时管道退 0，会假装卸成」. Oracle: release A installed, then a line
-// run against a page of release B that fails one file one way: exit not 0,
-// the home unchanged to its directory times, A's root still answering.
+// A line whose download breaks off must not end as a success, nor harm what is
+// installed: every file a line fetches fails once in every way it can.
 func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -196,8 +188,6 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 			if res.code == 0 {
 				t.Errorf("it exited 0\nstdout: %s\nstderr: %s", res.stdout, res.stderr)
 			}
-			// Intent 2026-12-27 贴一行就真装上 怎么做「下载断了说再贴一次刚才那行（卸载附件里也是这一句，不写死「装」）」「退
-			// 126）时说换个 `TMPDIR` 再贴」.
 			said := string(res.stderr)
 			if !strings.Contains(said, "again") || regexp.MustCompile(`\binstall\b`).MatchString(said) {
 				t.Errorf("stderr %q; want it to say to paste the same line again, whichever it was", said)
@@ -219,10 +209,8 @@ func TestALineWhoseDownloadFailsChangesNothing(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「卸把自己的卸净、报错、不退 0」; intent 2026-12-26 怎么做
-// 「不论成败删临时目录、带回退出码」. Oracle: an install whose root was replaced by a
-// script; the uninstall line exits not 0, as the installer it started does,
-// the script is still there and the installer is not.
+// An uninstall that left a program behind must not be taken for one that
+// worked.
 func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -242,8 +230,8 @@ func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 	w.nothingLeft()
 }
 
-// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「换一个字节 → 拒绝，家目录一个字节不变，连锁文件都没有」.
-// Oracle: exit not 0; the empty home as before.
+// A program that is not the one released must never run on a user's machine as
+// mingos.
 func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 	t.Parallel()
 	rel := built(t, "A")
@@ -264,9 +252,8 @@ func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 怎么做「整段包在函数里、末行才调用，下到一半的脚本什么都不跑」. Oracle: each
-// script cut after every line but its last: the page is asked for nothing,
-// home and TMPDIR stay empty. The control: whole, it asks for the release.
+// A shell runs a script while it is still coming down: one cut short after any
+// line must do nothing at all.
 func TestAScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

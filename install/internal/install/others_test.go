@@ -94,9 +94,8 @@ func TestWhatIsNotMingosAtTheCommandsPlaceStopsAnInstall(t *testing.T) {
 	})
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:「卸把自己的卸净、报错、不退 0、说出它在哪」. Oracle: the
-// code and the place it names; what is there as it was; and of all else only
-// what was there before mingos.
+// Somebody else's program in the command's place must survive an uninstall, and
+// the uninstall must not end as if the command were gone.
 func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.T) {
 	withAStranger(t, func(t *testing.T, c Config, dir string, start map[string]entry) {
 		before := tree(t, dir)
@@ -112,9 +111,8 @@ func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.
 	})
 }
 
-// Intent 2026-12-27 搬进一个文件夹 他要什么「命令只要还认得出是 mingos，改过也换、也删」. Oracle: an installed
-// root with more at its end, which leaves its build information as it was: an
-// install puts the release's own there, an uninstall takes it away.
+// A command changed after it was installed, but mingos still, must not lock its
+// owner out of updating and uninstalling.
 func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
 	for line, paste := range lines {
 		t.Run(line, func(t *testing.T) {
@@ -132,10 +130,8 @@ func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「自己文件夹里别人放的文件」:「卸完都在」. Oracle: a file of
-// someone else's beside the manifest and one a directory above it, there
-// through an update and an uninstall; the uninstall lists the directories it
-// left; and of mingos nothing else is.
+// What a user or a later component keeps in ~/.mingos must survive an update and
+// an uninstall, and the uninstall must say where it is.
 func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	dir := t.TempDir()
 	c := homeIn(t, dir)
@@ -167,10 +163,8 @@ func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {
 	sameTree(t, want, tree(t, dir))
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「自己文件夹里别人放的文件」:「`~/.mingos` 是链接、那头有东西 → 链接与内容都在」; 怎么做
-// 「`~/.mingos` 是用户自己做的链接时不删链接」. Oracle: a home whose directory of mingos is a link to a
-// directory elsewhere, with a file in it or empty: through an install and an
-// uninstall both, and what the link leads to, are as they were.
+// Somebody who keeps ~/.mingos on another disk by a link must find the link and
+// what it leads to as they were.
 func TestALinkInTheDirectorysPlaceStays(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return // making a link takes a right of its own there

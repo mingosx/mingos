@@ -8,10 +8,9 @@ import (
 	"testing"
 )
 
-// Intent 测什么「PATH 里没有那个目录时只提示」「PATH 更前面有别的 `mingos` 抢在前头时如实报出」; 怎么做「PATH 比对按文件身
-// 份比」. Oracle: by hand per row, whether the root is found by its name, and
-// if not a word on it, and which mingos is found before it. Entries that are not absolute name the
-// working directory, which never counts (开发标准 2.5).
+// Told that mingos is installed, a user whose PATH lacks it, or finds another
+// mingos first, would run nothing or the wrong one. Entries that are not absolute
+// name the working directory, which never counts.
 func TestWhichMingosPathFinds(t *testing.T) {
 	c := homeIn(t, t.TempDir())
 	bin, name := filepath.Split(c.command())

@@ -81,9 +81,8 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 干净的开局 测什么「新版先全部查完」:「下载来的程序没有执行权限 → 照样装成」; 怎么做「只跑根的
-// `--version`，看它自己结束、退 0」「不比第二遍」. Oracle: the root was run and
-// what it prints is not judged, whether or not it came executable.
+// A downloaded program comes without its execute bit: that must stop no
+// install.
 func TestARootThatEndsWithZeroStartsWithoutTheExecuteBitToo(t *testing.T) {
 	for name, mode := range map[string]os.FileMode{"executable": 0o755, "as downloaded": 0o644} {
 		t.Run(name, func(t *testing.T) {

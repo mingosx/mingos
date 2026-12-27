@@ -50,20 +50,11 @@ var lines = map[string]func(*testing.T, Config){
 	"another release":  func(t *testing.T, c Config) { put(t, c, releaseOf("C")) },
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「首装、更新停在任一步，写出的文件完整或截短 → 盘上没有写了
-// 一半的登记；再装同版、再装另一版都成」「首装、更新、卸载停在任一步 → 直接卸，自己的一个不剩」; 怎么做「命令最后换上」
-// 「倒着来，命令最先」「锁，空文件，卸载最后删」.
-// Oracle: each job stopped after each of its steps, nothing taken back; and
-// once more with the file that step wrote, whatever its name, cut short. No
-// step is seen to change more than one file, which would hide another place
-// to stop. No manifest is broken then, the command is there only with the
-// rest of its release; the line
-// pasted next puts its release in place; and an uninstall leaves the home as
-// it was before the job. After its last step the job is done: its word says
-// so. The line that puts the command on the user's PATH is one of the steps
-// (intent 2026-12-27 贴一行就真装上 测什么「已装好也照样走到它」): after an install it
-// is there once, however far the job before had come, and after an uninstall
-// not at all.
+// A machine that goes down in the middle of a job must be put right by the line
+// pasted next, wherever the job was: each one is stopped after each of its steps,
+// and once more with the file that step wrote cut short. No step may change more
+// than one file: that would hide a place to stop. Stopped anywhere, no manifest is
+// broken, and the command is there only with the rest of its release.
 func TestAJobStoppedAfterAnyStepIsRescuedByTheNextLine(t *testing.T) {
 	for name, job := range jobs {
 		for line := range lines {

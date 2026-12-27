@@ -1,11 +1,7 @@
 package mingos
 
-// The repository's own checks (intent 2026-12-26「拆两台自造工具」怎么做「仓库根的测试留四条」):
-// nothing private in a tracked file; the merge queue's machines and the gate
-// that waits for them; the same install and uninstall lines in every text
-// that gives them; every test package goes through shared/testseal. Each
-// judge is one function, run first on samples it must report, then on the
-// real files.
+// The repository's own checks. Each judge that could fail to see is run first on
+// samples it must report, then on the real files.
 
 import (
 	"bytes"
@@ -126,18 +122,12 @@ func tracked(t *testing.T, root string) (paths []string, read func(path string) 
 	}
 }
 
-// Intent 测什么「『私有字样进不了公开仓』：常驻，受管文件的内容或路径里有词、`*_test.go` 之外有这种路径 → 红，
-// 报在哪、不报词」; 「没给词表 → 退非 0」 stands on this test being skipped
-// without the list (.github/test.sh is red on a skip); 怎么做「编完把文件放进签出目录、
-// `git add`，点名跑扫词那条测试」 stands on a file added and not committed
-// being read, programs included.
-// Oracle: one table of texts written by hand with made-up words, each put
-// once into a file's content and once into a file's path, with one answer
-// for both; then a file with something wrong in every place, whose path no
-// report may give; then what is read, in a scratch repository. Then the
-// real files. The real words come from the private list named by
-// MINGOS_FORBIDDEN_WORDS_FILE, outside this public repository; without it
-// the home directories are judged all the same.
+// What is pushed here is public and cannot be taken back: no private word and no
+// path into somebody's home may be in a tracked file or in its name. A file added
+// and not committed counts, programs too: a release is scanned that way before it
+// goes out. A report says where, never the word. The real words come from the list
+// MINGOS_FORBIDDEN_WORDS_FILE names, outside this repository; without it the test
+// is skipped, which .github/test.sh takes for red.
 func TestNoTrackedFileContainsForbiddenWords(t *testing.T) {
 	made := []word{{Text: "zorblax", Line: 1}, {Text: "quuxfrob", Line: 2, DocsExempt: true}, {Text: "造词", Line: 3}}
 	const (
@@ -264,9 +254,8 @@ func TestTheMergeQueueRunsOnFourMachinesAndTheGateWaitsForThem(t *testing.T) {
 	}
 }
 
-// installLines are the four one-line commands, written out from intent
-// 2026-12-26「安装链重做」他要什么: install on macOS and Linux, on Windows,
-// uninstall on macOS and Linux, on Windows.
+// installLines are the four one-line commands: install on macOS and Linux, on
+// Windows; uninstall on macOS and Linux, on Windows.
 var installLines = []string{
 	"curl -fsSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | sh",
 	"irm https://raw.githubusercontent.com/mingosx/mingos/main/install.ps1 | iex",
@@ -295,13 +284,8 @@ func installLineProblems(text string) []string {
 	return p
 }
 
-// Intent 测什么「『两份 README 与 skill』：常驻，三处装卸行有一处不同 → 红」; intent 2026-12-26
-// 「安装链重做」测什么「两份 README 与 skill 里的安装、卸载各行逐字相同」.
-// Oracle: the intent's own lines, character for character, in each of the
-// three texts; what stands around them (wording, headings, the links
-// between the languages) is not judged. Controls: a text holding the four
-// passes; one without a line, one with a line spelled another way beside
-// it, and one with a download address of its own are reported.
+// Whoever copies the line from one of the three texts must get the one that
+// works, not an older spelling or a second way.
 func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T) {
 	good := "# x\n\n```sh\n" + installLines[0] + "\n```\n\n`" + installLines[1] + "`\n\n" + installLines[2] + "\n" + installLines[3] + "\n"
 	if p := installLineProblems(good); len(p) != 0 {
@@ -332,9 +316,8 @@ func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T)
 	}
 }
 
-// Intent 2026-12-19 测什么「AI 一律用完整路径调 mingos」. Oracle: the root's two places, as
-// install/internal/layout's tests write them out, spelled the way each
-// system's shell reads them.
+// A session that was open before the install has no mingos on its PATH: the
+// skill has to call it by its whole path.
 func TestTheSkillGivesTheRootsPlaces(t *testing.T) {
 	skill, err := os.ReadFile("plugins/luban/skills/mingos/SKILL.md")
 	if err != nil {
@@ -420,11 +403,8 @@ func seals(t *testing.T, path string) bool {
 	return false
 }
 
-// Intent 测什么「『测试不碰真家目录』：常驻，新增一个没经 `testseal` 的测试包 → 红」. go test runs a
-// package that forgot the seal like any other, with the real home in reach.
-// Oracle: a module of packages written by hand — two sealed the two ways
-// this repository writes it, the others each missing the seal in one way —
-// and the ones that must be reported, by system; then this module.
+// go test runs a package that forgot the seal like any other, with the real home
+// in reach.
 func TestEveryTestPackageGoesThroughTheSeal(t *testing.T) {
 	const (
 		seal = "import (\n\t\"os\"\n\t\"testing\"\n\n\t\"github.com/mingosx/mingos/shared/testseal\"\n)\n\n"

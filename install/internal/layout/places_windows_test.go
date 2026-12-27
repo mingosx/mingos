@@ -10,10 +10,8 @@ import (
 	"github.com/mingosx/mingos/shared/basedir"
 )
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「盘上最后的样子」:「每个位置按字面写死，三个系统；Windows 上 `HOME` 指别处 → 不变；
-// `USERPROFILE` 缺了或不是绝对路径 → 报错」. Oracle: the paths written out by
-// hand, HOME naming another place; without a usable USERPROFILE or
-// LOCALAPPDATA the kind of the error, no guess.
+// As on Unix, below USERPROFILE and LOCALAPPDATA. HOME names another place here:
+// Git Bash sets one of its own.
 func TestThePlacesAreFixedBelowUserProfileAndLocalAppData(t *testing.T) {
 	const user, local = `C:\Users\u`, `C:\Users\u\AppData\Local`
 	p, err := layout.Resolve(basedir.Env{Home: `C:\elsewhere`, LocalAppData: local, UserProfile: user})

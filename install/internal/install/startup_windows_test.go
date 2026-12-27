@@ -1,9 +1,8 @@
 package install
 
-// The entry an install adds to the user's Path in the registry and an
-// uninstall takes out again (intent 2026-12-27 贴一行就真装上 怎么做「Windows」), below a key made for
-// each test, by Windows' own reg.exe: the real one is looked at by one test in
-// cmd/mingos-install.
+// The entry an install adds to the user's Path in the registry and an uninstall
+// takes out again, below a key made for each test, read and written by Windows'
+// own reg.exe. The real one is looked at by one test in cmd/mingos-install.
 
 import (
 	"cmp"
@@ -50,10 +49,8 @@ func (c Config) onPath(*testing.T) int {
 	return strings.Count(";"+value+";", ";"+filepath.Dir(c.command())+";")
 }
 
-// Intent 2026-12-27 贴一行就真装上 测什么「按原类型写回」: 「Path 没有、普通、带 `%变量%`、末尾分号 → 只多一项，其余原文与
-// 类型不变；卸后没有我们那项」. Oracle: by hand per row, the type and the text after two installs —
-// the entry last, once — and, with another program's entry added after it,
-// after an uninstall. A Path that was not there may be of either type.
+// The user's Path is what makes his other programs run: every other entry, and
+// the type it is stored as, must survive.
 func TestTheUsersPathGetsOneEntryAndKeepsTheRest(t *testing.T) {
 	for name, r := range map[string]struct{ kind, value, rest string }{
 		"none":                   {"", "", ""},

@@ -13,15 +13,9 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「再贴一次那一行救得回」:「装与卸真的半路失败 → 报错、不退 0，松开后再贴、再卸都
-// 成」. The steps test walks the steps itself; this is the words' own way
-// through them. Oracle: each installed file in turn can be neither replaced
-// nor removed (pin), so that a word fails there, whatever it did before: an
-// install with io_failed; an uninstall with not_removed, that file named with
-// what the system says of it, which it says to this test too, and all the rest
-// of mingos gone. Let go, the line pasted next puts its release in place, and an
-// uninstall leaves the home as it was. On macOS and Windows only: an ordinary
-// user of Linux can pin no file.
+// A word that really fails half way must say so, and the next line must put it
+// right. Each installed file in turn is pinned: neither replaced nor removed. On
+// macOS and Windows only: an ordinary user of Linux can pin no file.
 func TestAWordThatFailsHalfWayIsRescuedByTheNextLine(t *testing.T) {
 	for name, word := range words {
 		for stuck, place := range map[string]func(Config) string{

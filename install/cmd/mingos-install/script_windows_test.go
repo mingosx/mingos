@@ -2,7 +2,7 @@
 
 package main
 
-// install.ps1 and uninstall.ps1, run by README's lines in Windows
+// install.ps1 and uninstall.ps1, run by the lines people paste, in Windows
 // PowerShell 5.1 (powershell.exe, what every Windows has), their two
 // addresses alone replaced by the test's page (script_test.go); and the
 // installed installer asked to remove itself. Only the hosted Windows
@@ -80,7 +80,7 @@ func newWinWorld(t *testing.T) *winWorld {
 	return w
 }
 
-// scriptOf is the script one of README's lines runs.
+// scriptOf is the script one of the lines runs.
 func scriptOf(line string) string {
 	return strings.TrimSuffix(line[strings.LastIndex(line, "/")+1:], " | iex")
 }
@@ -169,7 +169,7 @@ func (w *winWorld) powershell(script, command string) (code int) {
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", command)
 }
 
-// done runs one of README's lines, which must succeed, leave the window
+// done runs one of the lines, which must succeed, leave the window
 // open and leave nothing in the profile, the working directory and the
 // temporary directory, which held something while SHA256SUMS was served.
 func (w *winWorld) done(p *page, line, when string) {
@@ -283,12 +283,9 @@ func (w *winWorld) others() {
 	}
 }
 
-// Intent 2026-12-26「每一行在 macOS、Linux、Windows 上照着跑都成；装完、卸完，家目录里没有
-// `mingos-download` 这类残留，mingos 放过的东西卸完一样不剩（含锁文件），别人的文件不碰；同一版再跑一次，一个字节不动」,
-// 测什么 the first four rows. One test, in the order a person meets them,
-// since each start of PowerShell costs seconds there. Oracle: by hand —
-// the root's --version, already_installed with the tree unchanged, release
-// B's commit, and at the end the tree as before the first line, twice.
+// The lines on Windows, in the order a person meets them: install, again,
+// update, uninstall, each leaving everybody else's files alone. One test, since
+// each start of PowerShell costs seconds there.
 func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -308,7 +305,6 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	}
 	w.same(before)
 	w.end()
-	// Intent 2026-12-27 搬进一个文件夹 [补]「不给 `--from` 是用法错，退 2」, through the root.
 	w.script = "mingos.exe install"
 	if code := w.run(&w.out, w.root(), "install"); code != 2 || !strings.Contains(w.out, `"usage"`) {
 		w.t.Errorf("exited %d; want 2 and usage", code)
@@ -342,12 +338,9 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 贴一行就真装上 他要什么「装完新开窗口就能敲」; 测什么「Windows 用注册表里的 Path 起新进程」. The one test
-// that looks at the real Path of the user, and so the one that is not
-// parallel: the others add to it and take away from it as well, each its own
-// directory. Oracle: a process started with the environment Windows gives a
-// new one, which it makes of the registry (env), finds mingos by name, by its
-// commit; after the uninstall it does not.
+// Installed, mingos must be found by its name in a window opened next. The one
+// test that looks at the real Path of the user, and so the one that is not
+// parallel: the others add to it and take away from it, each its own directory.
 func TestANewWindowFindsTheInstalledCommandOnWindows(t *testing.T) {
 	a := built(t, "A")
 	w := newWinWorld(t)
@@ -364,17 +357,8 @@ func TestANewWindowFindsTheInstalledCommandOnWindows(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 测什么「下到一半断开、取不到脚本或文件 → 退非 0，家目录不变，已装的照跑，临时目录已删」「任一程序换一
-// 个字节 → 拒装，除空锁文件外家目录不变」; 怎么做「不改调用方窗口的设置，失败用 `throw` 不用 `exit`（会关掉人家的
-// 窗口）」. Oracle: release A installed, then a line against a page of B
-// that fails: the line, wrapped in try as its caller, throws; the window
-// goes on, its settings as they were; the tree and A's root as before.
-// Last, the uninstall line where the installer itself fails (another
-// program in the root's place, intent 2026-12-27 搬进一个文件夹 测什么「命令的位置上别人的文件」:
-// 「卸把自己的卸净、报错、不退 0」) throws too: that program stays, the
-// installer does not.
-// Whether 5.1 notices a file cut short is not known here: if it does not,
-// the installer refuses it.
+// A line that fails must say so to its caller without closing his window or
+// changing its settings, and harm nothing that is installed.
 func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	a, b := built(t, "A"), built(t, "B")
@@ -437,7 +421,7 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	w.end()
 }
 
-// throws runs one of README's lines wrapped in try, as its caller: it must
+// throws runs one of the lines wrapped in try, as its caller: it must
 // throw, and the window go on with its settings as they were.
 func (w *winWorld) throws(p *page, line string) {
 	w.t.Helper()
@@ -454,19 +438,12 @@ func (w *winWorld) throws(p *page, line string) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 [补]「Windows 上有 `mingos <词>` 一直开着时，更新一次、两次、再多次都要成；挪开的旧文件还被占
-// 着、清不掉，不算失败，等它关了，下一次更新或卸载清掉。卸载时还开着、删不掉的，照实报错，说清先关掉哪一个，关掉再卸就
-// 净」. Each row is what is done, one after another, with the installed
-// programs really running: the command as `mingos wait`, a word another
-// component claims and that ends with its input; the installer stopped before
-// its first instruction, since it has no word that lasts. Oracle: every
-// update answers with the new release's commit and leaves the three files
-// and, beside them, no more files than old programs still run; a refused
-// uninstall leaves exactly the files of the running programs, all named in
-// details.files with what the system said, and says so with not_removed and
-// README's uninstall line; the
-// last uninstall leaves the tree as it was, files of others with names like
-// the installer's own in it.
+// Windows neither replaces nor removes a running program: somebody with a mingos
+// open must still be able to update, any number of times, and be told what to
+// close when he uninstalls. Each row is what is done, one after another. The
+// command runs as `mingos wait`, a word of another component that ends with its
+// input; the installer has no word that lasts, and is stopped before its first
+// instruction.
 func TestProgramsLeftRunningStopNoUpdateOnWindows(t *testing.T) {
 	t.Parallel()
 	built(t, "A") // before the rows, which all want it
@@ -684,10 +661,7 @@ func TestTheInstalledInstallerRefusesToRemoveItselfOnWindows(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-26 怎么做「下到一半的脚本什么都不跑」「`install.ps1`、`uninstall.ps1` 同理」.
-// Oracle: each script cut after every line but its last, one after another
-// in one window: the page is asked for nothing, nothing is written. The
-// control: read the same way and whole, it asks for the release.
+// As on Unix: a script cut short after any line must do nothing at all.
 func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"install.ps1", "uninstall.ps1"} {

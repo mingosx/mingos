@@ -59,9 +59,8 @@ var words = map[string]func(Config, release.Release) (Outcome, error){
 	},
 }
 
-// Intent 2026-12-26 干净的开局 测什么「正在跑的旧程序不被原地改写」:「更新之后，旧文件的内容没变」. Oracle: a second
-// name for each installed program, as a running process holds on to its file:
-// after an update that name still holds the old bytes.
+// A program that runs while it is updated must not have its file written over
+// under it. A second name for each file stands for the process that holds it.
 func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
 	c := homeIn(t, t.TempDir())
 	a := releaseOf("A")
@@ -79,13 +78,8 @@ func TestAnUpdateDoesNotWriteIntoTheOldPrograms(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「已是最新的再贴一次」:「一个字节不写」; 怎么做「三个内容都相同就答已装好、什么都
-// 不写」 (the old files Windows moves aside: script_windows_test.go in
-// cmd/mingos-install). Oracle: already_installed, and nothing below the home
-// written, removed or made: every file the same one, every time as it was,
-// a directory's too, which a file put there and taken away again moves.
-// Files only their owner may run, as a umask of 077 leaves them, lost
-// nothing.
+// Whoever pastes the line again over the same release must lose nothing by it.
+// Files only their owner may run, as a umask of 077 leaves them, lost nothing.
 func TestTheSameReleaseAgainWritesNothing(t *testing.T) {
 	for name, then := range map[string]func(t *testing.T, path string){
 		"just installed": func(*testing.T, string) {},
@@ -125,10 +119,8 @@ func TestTheSameReleaseAgainWritesNothing(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「这一版把 `~/.mingos/` 整个删掉」:「全没了、安装程序坏了、登记坏了，三行一张
-// 表 → 再贴就好；直接卸也卸净」. Oracle: an installed home with one thing gone or
-// broken; whichever line comes next goes through, and after an uninstall the
-// home is as before the install.
+// Whatever of mingos is gone or broken, the line pasted next must put it right,
+// and an uninstall must take the rest away.
 func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 	half := func(path string) error {
 		info, err := os.Stat(path)
@@ -166,11 +158,9 @@ func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「程序还在就不许报已卸载」:「家目录搬过、复制过 → 照 README 那两行装、卸都成，旧家
-// 不动」. Oracle: a home that is now at another path, moved there or copied,
-// its manifest naming the installer of the old one. An install leaves a
-// manifest naming this home's; an uninstall leaves nothing; and the home it
-// came from stays as the move left it.
+// A home that was moved or copied has a manifest naming the installer of the old
+// one: an install must name this home's, and an uninstall must not reach into the
+// other.
 func TestAHomeAtAnotherPathIsLikeAnyOther(t *testing.T) {
 	for name, move := range map[string]func(from, to string) error{
 		"moved":  os.Rename,
@@ -197,9 +187,7 @@ func TestAHomeAtAnotherPathIsLikeAnyOther(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 怎么做「三样里删掉了至少一样答 `uninstalled`；三样本来都不在，只剩临时文件、锁、空文件夹
-// 的，答 `already_uninstalled`」; 他要什么「程序还在就不许报已卸载」. Oracle: by hand per row; and
-// nothing of mingos is left in any.
+// Nobody may be told that mingos was not there while one of its files was.
 func TestAnUninstallSaysWhetherAnythingWasInstalled(t *testing.T) {
 	for _, r := range []struct {
 		name string
@@ -237,10 +225,7 @@ func TestAnUninstallSaysWhetherAnythingWasInstalled(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 他要什么「卸载以后 `~/.local/bin` 空着也留下」; 怎么做「只删三个文件夹」. Oracle: a home
-// with nothing in it at all; an install and an uninstall later it holds the
-// directories every program shares, written out in home_test.go, and nothing
-// else.
+// ~/.local/bin is every program's: empty after an uninstall, it stays.
 func TestAnUninstallLeavesTheDirectoriesEveryProgramShares(t *testing.T) {
 	dir := t.TempDir()
 	c := startUp(t, dir, configOf(t, dir))

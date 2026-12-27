@@ -10,9 +10,8 @@ import (
 	"github.com/mingosx/mingos/shared/basedir"
 )
 
-// Intent 2026-12-27 搬进一个文件夹 测什么「盘上最后的样子」:「每个位置按字面写死，三个系统」. Oracle: the
-// paths written out by hand; without a usable HOME the kind of the error, no
-// guess.
+// An installer that looks elsewhere than the last one did neither updates nor
+// uninstalls what is there; and without a usable HOME it must not guess.
 func TestThePlacesAreFixedBelowHome(t *testing.T) {
 	p, err := layout.Resolve(basedir.Env{Home: "/home/u", LocalAppData: "/elsewhere", UserProfile: "/elsewhere"})
 	if err != nil {

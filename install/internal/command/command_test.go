@@ -103,9 +103,7 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-27 搬进一个文件夹 [补]「`mingos install` 不给 `--from` 是用法错，退 2，不退 3」; intent 2026-12-26 怎么做「不带
-// `--from`…的提示指向安装那一行」. Oracle: exit 2, usage, README's install line
-// in the hint.
+// Whoever types `mingos install` to update must be told the line that does.
 func TestAnInstallWithoutFromIsAUsageError(t *testing.T) {
 	f := newHome(t).fails(t, "install")
 	if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, installLine) {
@@ -113,10 +111,8 @@ func TestAnInstallWithoutFromIsAUsageError(t *testing.T) {
 	}
 }
 
-// 开发标准「3.5」「3.6」. Oracle: --help and --version, where the command takes them,
-// are answered with 0 before anything is looked at, a home not even named;
-// where --from takes its value they are that value, and = and a last -- change
-// nothing: a directory that is not there.
+// Somebody who asks for help must get it, whatever is wrong with his home, and
+// never an install; where --from takes its value, --help is that value.
 func TestHelpAndVersionComeFirstButNotAsAValue(t *testing.T) {
 	for args, holds := range map[string]string{
 		"--help": "exit_codes", "-h": "exit_codes", "install --help": "exit_codes", "uninstall -h": "exit_codes",

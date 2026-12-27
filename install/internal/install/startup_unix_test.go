@@ -2,8 +2,8 @@
 
 package install
 
-// The line an install adds to a start-up file and an uninstall takes out
-// again (intent 2026-12-27 贴一行就真装上 怎么做「装完能敲」). Real shells: cmd/mingos-install.
+// The line an install adds to a start-up file and an uninstall takes out again.
+// Real shells read it in cmd/mingos-install.
 
 import (
 	"fmt"
@@ -59,13 +59,10 @@ func ownersOf(t *testing.T, home string) files {
 	return f
 }
 
-// Intent 2026-12-27 贴一行就真装上 怎么做「判法只有三句」「写哪个是一张表」; 测什么「已经配好的电脑一个字不动」「他自己的每一个
-// 字」「写不进不算装失败」「空了才撤」. Oracle: by hand per row, all the home holds beside mingos:
-// before; after each of three installs; and after an uninstall from another
-// shell, where nothing said is what was there before. The hint of an install
-// names the file that got the line, or could not take it, and only then holds
-// the line, to be pasted; it is empty when the PATH was right before. That of
-// an uninstall names the file when the line stays.
+// A start-up file is its owner's: every letter of his must survive, and he must
+// be told which file changed, or what to paste when none could be. Each row is
+// all the home holds beside mingos: before, after each of three installs, and
+// after an uninstall from another shell; what is left out is as it was before.
 func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 	const paste, L, appendOnly = "paste", pathLine, "a file macOS lets nobody write but at its end, nor replace"
 	type row struct {

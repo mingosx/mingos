@@ -109,9 +109,8 @@ func TestWordListFormat(t *testing.T) {
 	}
 }
 
-// Intent 2026-12-15「给了却读不出，或读出零个词，记没处理完」. Oracle:
-// each way the given list can fail gives an error saying which (the
-// repository's scan is then red); a good list gives its words and no error.
+// A list that cannot be read must not pass for one with nothing in it: the scan
+// would be green and look for no word.
 func TestWordListThatCannotBeUsedGivesAReason(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {

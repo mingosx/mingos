@@ -14,11 +14,9 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// Intent 2026-12-27 贴一行就真装上 怎么做「加了 `sudo` 又保留家目录的」: 「是 root、有 `SUDO_USER`、家目录不归 root，三样都成
-// 立，装与卸在动手前就拒绝，叫他去掉 `sudo`」「容器里的 root 照装」. Oracle: the three conditions by
-// hand, each missing once; the home is this test's own, or /, which is root's.
-// Refused is exit 3, with_sudo and a hint that says sudo, nothing written; let
-// through, an install of a directory that is not there comes to release_unusable.
+// sudo that kept the user's home would leave files there that are root's, which
+// no install or uninstall without sudo could change again. Root in a container,
+// and in a home of its own, may install.
 func TestBothWordsRefuseSudoThatKeptTheHome(t *testing.T) {
 	for _, r := range []struct {
 		name, sudoUser, home string // home "" for this test's own
