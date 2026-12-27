@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mingosx/mingos/install/internal/codes"
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/program"
 )
 
 // UninstallResult is what an uninstall did.
@@ -36,7 +36,7 @@ type leftFile struct {
 // system that removes no running program: it refuses before it touches anything.
 func Uninstall(c Config) (UninstallResult, error) {
 	if !removesRunning && slices.ContainsFunc(c.Places.Programs, func(p layout.Program) bool { return sameFile(c.Program, p.Path) }) {
-		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Program},
+		return UninstallResult{}, codes.SelfUninstall.Fail(map[string]string{"path": c.Program},
 			"%s is running and cannot remove itself", c.Program)
 	}
 	r := UninstallResult{Outcome: AlreadyUninstalled, KeptDirs: []string{}}
@@ -49,7 +49,7 @@ func Uninstall(c Config) (UninstallResult, error) {
 		for _, f := range r.left {
 			said += "\n  " + f.Error
 		}
-		return r, program.CodeNotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
+		return r, codes.NotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
 	}
 	return r, r.notOurs
 }

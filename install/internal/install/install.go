@@ -35,9 +35,9 @@ import (
 	"os"
 	"slices"
 
+	"github.com/mingosx/mingos/install/internal/codes"
 	"github.com/mingosx/mingos/install/internal/layout"
 	"github.com/mingosx/mingos/install/internal/lock"
-	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
@@ -104,7 +104,7 @@ func alone(c Config, work func() error) error {
 	letGo, busy := lock.Hold(c.Places.Home)
 	defer letGo()
 	if busy {
-		return program.CodeBusy.Fail(nil, "another install or uninstall is at work in %s", c.Places.Home)
+		return codes.Busy.Fail(nil, "another install or uninstall is at work in %s", c.Places.Home)
 	}
 	return work()
 }
@@ -195,6 +195,6 @@ func stranger(p layout.Program) (kind string, err error) {
 }
 
 func notOurs(path, kind string) error {
-	return program.CodeTargetNotOurs.Fail(map[string]string{"path": path, "kind": kind},
+	return codes.TargetNotOurs.Fail(map[string]string{"path": path, "kind": kind},
 		"%s is not mingos: a %s mingos does not know is in the command's place", path, kind)
 }

@@ -7,9 +7,9 @@ import (
 	"time"
 
 	installcontract "github.com/mingosx/mingos/install/contract"
+	"github.com/mingosx/mingos/install/internal/codes"
 	"github.com/mingosx/mingos/install/internal/install"
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
@@ -139,7 +139,7 @@ func config(in Input) (install.Config, error) {
 		return install.Config{}, cli.CodeBaseDirUnknown.Fail(map[string]string{"error": err.Error()}, "no base directory: %v", err)
 	}
 	if home := in.Base.Home; in.Euid == 0 && in.SudoUser != "" && install.OwnedByOther(home) {
-		return install.Config{}, program.CodeWithSudo.Fail(map[string]string{"home": home}, "sudo runs this as root, in the home of another user: %s", home)
+		return install.Config{}, codes.WithSudo.Fail(map[string]string{"home": home}, "sudo runs this as root, in the home of another user: %s", home)
 	}
 	return install.Config{Places: places, PathList: in.PathList, Program: in.Self,
 		Home: in.Base.Home, Shell: in.Shell, ZDotDir: in.ZDotDir, PathKey: in.PathKey}, nil

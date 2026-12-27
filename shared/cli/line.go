@@ -39,7 +39,8 @@ type Line struct {
 
 // Parse reads args, what follows the program's name: one of words with its
 // argument and options, --help and --version before or after it. What the word
-// does not take is an error, never passed over; the word is in the Line then too, once it is known.
+// does not take is an error, never passed over; the word is in the Line then
+// too, once it is known.
 func Parse(program string, words []Word, args []string) (Line, error) {
 	line, err := ReadOptions(args, Word{})
 	switch {

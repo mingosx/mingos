@@ -1,6 +1,7 @@
 // Package layout is the one table of the programs mingos is made of — name,
 // place, words — and says where the installer puts them, below the directories
-// shared/basedir gives. A component is added here, by one more entry.
+// shared/basedir gives. A new component is one more entry at the end of
+// components (Resolve).
 //
 // What each family of systems spells its own way is in a file per system.
 package layout
@@ -73,15 +74,16 @@ func Resolve(env basedir.Env) (Places, error) {
 		return Places{}, err
 	}
 	own := filepath.Dir(bin)
+	components := []Program{
+		{Name: installcontract.Name, Path: filepath.Join(bin, installcontract.Name+Exe),
+			Words:    []contract.Word{installcontract.Install, installcontract.Uninstall},
+			Manifest: filepath.Join(bin, "install.json")},
+	}
+	command := Program{Name: contract.Name, Path: filepath.Join(programs, commandFile), Package: contract.Package}
 	p := Places{
-		Programs: []Program{
-			{Name: installcontract.Name, Path: filepath.Join(bin, installcontract.Name+Exe),
-				Words:    []contract.Word{installcontract.Install, installcontract.Uninstall},
-				Manifest: filepath.Join(bin, "install.json")},
-			{Name: contract.Name, Path: filepath.Join(programs, commandFile), Package: contract.Package},
-		},
-		Dirs: []string{bin, own},
-		Home: filepath.Dir(own),
+		Programs: append(components, command),
+		Dirs:     []string{bin, own},
+		Home:     filepath.Dir(own),
 	}
 	if dir := filepath.Dir(p.Command().Path); dir != programs { // on Windows the command has a directory of its own
 		p.Dirs = append([]string{dir}, p.Dirs...)

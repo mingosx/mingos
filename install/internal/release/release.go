@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mingosx/mingos/install/internal/codes"
 	"github.com/mingosx/mingos/install/internal/layout"
-	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
 )
@@ -72,7 +72,7 @@ func fileName(program string) string {
 }
 
 func unusable(dir string, why error) error {
-	return program.CodeReleaseUnusable.Fail(map[string]string{"source": dir}, "nothing can be installed from %s: %v", dir, why)
+	return codes.ReleaseUnusable.Fail(map[string]string{"source": dir}, "nothing can be installed from %s: %v", dir, why)
 }
 
 // Starts runs the release's root where it lies, as `mingos --version` with
@@ -101,6 +101,6 @@ func (r Release) Starts(env []string, limit time.Duration) error {
 	if ctx.Err() != nil {
 		why = fmt.Sprintf("no answer in %v seconds", limit.Seconds())
 	}
-	return program.CodeReleaseWontStart.Fail(map[string]string{"path": path},
+	return codes.ReleaseWontStart.Fail(map[string]string{"path": path},
 		"%s was downloaded but does not run on this computer: %s", contract.Name, why)
 }

@@ -105,7 +105,7 @@ func (cs *Codes) Add(code, meaning, hint string) Code {
 // others a program that lists them.
 var (
 	CodeUsage = Code{"usage", "the command line is wrong (exit 2)",
-		"--help lists the words and their options"}
+		"--help lists the words and their options; an argument that starts with - goes after --"}
 	CodeInternal = Code{"internal", "a bug in the program (exit 4)",
 		"report it at https://github.com/mingosx/mingos/issues with the message"}
 	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " or " + basedir.VarLocalAppData + ") is unset or not an absolute path; nothing was written",
@@ -119,8 +119,8 @@ func IOFailed(op, path string, err error) *Error {
 	return CodeIOFailed.Fail(map[string]string{"op": op, "path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
 }
 
-// Error is the error object: a code, one line of explanation, the next step,
-// and in Details what a program can use of the case, nil when there is none.
+// Error is the error object: a code, an explanation, the next step, and in
+// Details what a program can use of the case, nil when there is none.
 type Error struct {
 	Type    string `json:"type"` // always "error"
 	Code    string `json:"code"`
