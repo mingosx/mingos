@@ -21,8 +21,8 @@ var Codes cli.Codes
 var (
 	CodeUsage = Codes.Add("usage", "the command line is wrong (exit 2)",
 		"--help lists the words and their options")
-	CodeBaseDirUnknown = Codes.Add("base_dir_unknown", "a base directory cannot be found: "+basedir.VarHome+" is unset or not an absolute path ("+basedir.VarLocalAppData+" on Windows); nothing was written",
-		"set "+basedir.VarHome+" to an absolute path ("+basedir.VarLocalAppData+" on Windows), then run "+SameCommand)
+	CodeBaseDirUnknown = Codes.Add("base_dir_unknown", "a base directory cannot be found: "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" or "+basedir.VarLocalAppData+") is unset or not an absolute path; nothing was written",
+		"set "+basedir.VarHome+" (on Windows "+basedir.VarUserProfile+" and "+basedir.VarLocalAppData+") to an absolute path, then run "+SameCommand)
 	CodeNoSource = Codes.Add("no_source", "no release directory to install from: --from was not given, or what it names is not a directory; nothing was written",
 		"run "+InstallLine)
 	CodeReleaseTooNew = Codes.Add("release_too_new", "the release's FORMAT names a release format newer than this installer reads (details: format, the release's lowest reader version, and supported, this installer's); nothing else of the release was read, nothing was written",

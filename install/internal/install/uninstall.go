@@ -16,7 +16,7 @@ import (
 type UninstallResult struct {
 	Outcome  Outcome  `json:"outcome"`
 	Removed  []string `json:"removed"`   // files and directories removed, the lock and what a stopped run left aside
-	KeptDirs []string `json:"kept_dirs"` // mingos's own directories left: something else is in them, or they are links
+	KeptDirs []string `json:"kept_dirs"` // mingos's own directories left: something is in them, they are links, or the system did not remove them
 
 	notOurs error // what is in the command's place is not mingos
 }
@@ -40,8 +40,8 @@ func Uninstall(c Config) (UninstallResult, error) {
 
 // removal is what an uninstall does while it holds the lock, in order, each
 // step changing at most one file on disk. The lock goes after every other
-// file: whoever takes it next finds nothing half removed, only directories
-// that may be going.
+// file: whoever takes it next finds nothing half removed, only the
+// directories it lies in, which may be going.
 func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
 	root, installer := c.Places.Root, c.Places.Installer
 	steps := append(clearing(root.Path), func() error { return r.removeCommand(root) })
@@ -58,7 +58,10 @@ func (r *UninstallResult) removal(c Config, held *lock.Lock) []func() error {
 				return nil
 			})
 		}
-		steps = append(steps, func() error { return r.removeDir(dir) })
+		steps = append(steps, func() error {
+			r.removeDir(dir)
+			return nil
+		})
 	}
 	return steps
 }
@@ -92,29 +95,16 @@ func (r *UninstallResult) removeFile(path string) error {
 }
 
 // removeDir removes the directory dir while it holds nothing. A link the
-// user put in its place stays.
-func (r *UninstallResult) removeDir(dir string) error {
+// user put in its place stays. That a directory stays is told, and fails
+// nothing: another install or uninstall may be at work in it by now, and what
+// the system says of one going away differs by system and moment.
+func (r *UninstallResult) removeDir(dir string) {
 	info, err := os.Lstat(dir)
-	if err == nil && !info.IsDir() {
-		r.KeptDirs = append(r.KeptDirs, dir)
-		return nil
-	}
-	if err == nil {
-		err = os.Remove(dir) // never what is in it
-	}
-	switch {
-	case err == nil:
+	if err == nil && info.IsDir() && os.Remove(dir) == nil { // never what is in it
 		r.Removed = append(r.Removed, dir)
-	case errors.Is(err, fs.ErrNotExist):
-	case holdsAnything(dir):
-		r.KeptDirs = append(r.KeptDirs, dir)
-	default:
-		return program.IOFailed("removing", dir, err)
+		return
 	}
-	return nil
-}
-
-func holdsAnything(dir string) bool {
-	entries, _ := os.ReadDir(dir) // unreadable: then why it was not removed is the error to tell
-	return len(entries) > 0
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		r.KeptDirs = append(r.KeptDirs, dir)
+	}
 }

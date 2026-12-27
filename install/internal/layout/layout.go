@@ -1,6 +1,6 @@
 // Package layout is the one table of the programs mingos is made of — name,
 // main package, place, words — and says where the installer puts them and
-// its own files, below the base directories shared/basedir gives.
+// its own files, below the directories shared/basedir gives.
 //
 // What each family of systems spells its own way is in a file per system.
 package layout
@@ -8,7 +8,6 @@ package layout
 import (
 	"encoding/json"
 	"path/filepath"
-	"slices"
 
 	"github.com/mingosx/mingos/install/internal/program"
 	"github.com/mingosx/mingos/root/contract"
@@ -34,10 +33,13 @@ func AsideName(target string) string {
 // FORMAT.md).
 const RootName = "mingos"
 
-// rootPackage is the import path of the root's main package, and what every
-// installer out there knows the installed command by. Before it changes, a
-// release must go out whose installer takes both paths for the root's: an
-// older one refuses every update to a root of another path.
+// rootPackage is the import path of the root's main package, and what an
+// installer knows the installed command by. README's line runs the newest
+// release's installer over whatever command is there, however old. So the
+// release that changes this path, and every one after it, must take both paths
+// for the root's until no machine has a command of the old one: an installer
+// that knows only the new path neither updates nor uninstalls those. A release
+// in between that knows both is no help: a machine may never have run it.
 const rootPackage = "github.com/mingosx/mingos/root/cmd/mingos"
 
 // The installer's words, as its manifest claims them and its command
@@ -50,17 +52,17 @@ var (
 )
 
 // Places are the absolute paths of everything the installer reads and
-// writes on this system, built on the base directories. The two programs
-// have a name each for what concerns that one; what concerns every program
-// goes by Programs.
+// writes on this system. The two programs have a name each for what concerns
+// that one; what concerns every program goes by Programs.
 type Places struct {
 	Root      Program // on PATH
 	Installer Program // off PATH
 	Lock      string  // the side lock file
 
 	// Dirs are mingos's own directories, in the order an uninstall removes
-	// them: none before one that lies in it. Every other directory on the way
-	// to a place is shared with other programs, and stays.
+	// them: the command's, where it has one, then the lock's and the one that
+	// lies in. Every other directory on the way to a place is shared with
+	// other programs, and stays.
 	Dirs []string
 }
 
@@ -85,35 +87,26 @@ type Program struct {
 // root last, so that it leads to no program not there yet.
 func (p Places) Programs() []Program { return []Program{p.Installer, p.Root} }
 
-// Resolve builds the places on the base directories of env.
+// Resolve builds the places on the directories of env.
 func Resolve(env basedir.Env) (Places, error) {
 	programs, err := basedir.Programs(env)
 	if err != nil {
 		return Places{}, err
 	}
-	data, err := basedir.Data(env)
-	if err != nil {
-		return Places{}, err
-	}
-	cache, err := basedir.Cache(env)
-	if err != nil {
-		return Places{}, err
-	}
-	components, err := contract.ComponentsDir(env)
+	bin, err := contract.ComponentsDir(env)
 	if err != nil {
 		return Places{}, err
 	}
 	p := Places{
 		Root: Program{Name: RootName, Package: rootPackage, Path: filepath.Join(programs, rootFile)},
 		Installer: Program{Name: program.Name, Package: "github.com/mingosx/mingos/install/cmd/mingos-install",
-			Path:  filepath.Join(data, "mingos", "programs", installerFile),
-			Words: []contract.Word{Install, Uninstall}, Manifest: filepath.Join(components, "install.json")},
-		Lock: filepath.Join(cache, "mingos", "install.lock"),
+			Path:  filepath.Join(bin, installerFile),
+			Words: []contract.Word{Install, Uninstall}, Manifest: filepath.Join(bin, "install.json")},
+		Lock: filepath.Join(bin, "install.lock"),
+		Dirs: []string{bin, filepath.Dir(bin)},
 	}
 	if dir := filepath.Dir(p.Root.Path); dir != programs { // on Windows the root has a directory of its own
-		p.Dirs = append(p.Dirs, dir)
+		p.Dirs = append([]string{dir}, p.Dirs...)
 	}
-	p.Dirs = append(p.Dirs, components, filepath.Dir(p.Installer.Path), filepath.Join(data, "mingos"), filepath.Dir(p.Lock))
-	p.Dirs = slices.Compact(p.Dirs) // on Windows the last two are one
 	return p, nil
 }

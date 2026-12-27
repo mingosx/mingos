@@ -1,7 +1,6 @@
 // Package contract is the root's contract with the components: the format
-// of the manifest each component puts into the components directory, where
-// that directory is, and the two variables the root sets when it starts a
-// component. FORMAT.md beside this file describes the format in prose;
+// of the manifest each component has in the components directory, where that
+// directory is, and the two variables the root sets when it starts a component. FORMAT.md beside this file describes the format in prose;
 // components import this package instead of writing the format again.
 package contract
 
@@ -165,14 +164,14 @@ func ValidName(s string) bool {
 	return true
 }
 
-// ComponentsDir is where the manifests live, built on the data base
-// directory.
+// ComponentsDir is where the manifests live, and the components' programs
+// beside them.
 func ComponentsDir(env basedir.Env) (string, error) {
-	data, err := basedir.Data(env)
+	own, err := basedir.Mingos(env)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(data, "mingos", "components"), nil
+	return filepath.Join(own, "bin"), nil
 }
 
 // Take reads the root's two variables from env: the depth, 0 when it is not
