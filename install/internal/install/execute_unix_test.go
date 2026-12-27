@@ -3,8 +3,11 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"testing"
+
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // A home restored from a backup may have lost every execute bit: the next line
@@ -28,5 +31,19 @@ func TestAProgramThatLostItsExecuteBitIsPutRight(t *testing.T) {
 				t.Errorf("%s is still not to be run: %v, %v", place(c), info.Mode(), err)
 			}
 		})
+	}
+}
+
+// Nobody may be told that mingos is gone while its command, which could not be
+// looked at, is still there.
+func TestAnUninstallThatCannotReadTheCommandFails(t *testing.T) {
+	c := homeIn(t, t.TempDir())
+	put(t, c, releaseOf("A"))
+	if err := os.Chmod(c.command(), 0); err != nil {
+		t.Fatal(err)
+	}
+	var e *cli.Error
+	if r, err := Uninstall(c); !errors.As(err, &e) || e.Code != "io_failed" {
+		t.Errorf("got %q, %v; want io_failed", r.Outcome, err)
 	}
 }
