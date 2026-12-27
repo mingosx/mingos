@@ -36,12 +36,11 @@ type Conflict struct {
 	Components []string `json:"components"` // sorted
 }
 
-// Registry is the components directory as the root sees it, and as its --help
-// prints it.
+// Registry is the components directory as the root sees it.
 type Registry struct {
-	Words     []Word     `json:"words"` // sorted by Name; conflicting words are not here
-	Broken    []Broken   `json:"broken"`
-	Conflicts []Conflict `json:"conflicts"`
+	Words     []Word // sorted by Name; conflicting words are not here
+	Broken    []Broken
+	Conflicts []Conflict
 }
 
 // Empty is the registry of no component; its lists print as [], not null.

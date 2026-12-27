@@ -50,7 +50,6 @@ type Config struct {
 	Program  string // this process's own file
 
 	// What says where the user's PATH is set: on Unix, for the start-up file.
-	Home    string
 	Shell   string // SHELL
 	ZDotDir string // ZDOTDIR
 	// On Windows, the key below HKEY_CURRENT_USER that holds the user's Path.
@@ -69,17 +68,16 @@ const (
 
 // Result is what an install did.
 type Result struct {
-	Outcome         Outcome       `json:"outcome"`
-	InstalledCommit string        `json:"installed_commit"` // the commit of the release now in place
-	OnPath          bool          `json:"on_path"`          // a PATH entry is the root's directory
-	PathHint        string        `json:"path_hint"`        // what became of the user's PATH and what to do now, as a person reads it; "" when nothing is to do
-	ShadowedBy      string        `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
-	Places          layout.Places `json:"places"`
+	Outcome         Outcome `json:"outcome"`
+	InstalledCommit string  `json:"installed_commit"` // the commit of the release now in place
+	OnPath          bool    `json:"on_path"`          // a PATH entry is the root's directory
+	PathHint        string  `json:"path_hint"`        // what became of the user's PATH and what to do now, as a person reads it; "" when nothing is to do
+	ShadowedBy      string  `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
 }
 
 // Install puts rel, a release already checked and tried, in place.
 func Install(c Config, rel release.Release) (Result, error) {
-	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit, Places: c.Places}
+	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit}
 	err := alone(c, func() error {
 		todo, err := look(c, rel)
 		if err != nil {
@@ -130,7 +128,7 @@ func look(c Config, rel release.Release) (*changes, error) {
 		case err != nil:
 			return nil, err
 		case kind != "":
-			return nil, notOurs(p.Path, kind)
+			return nil, codes.TargetNotOurs.Fail(map[string]string{"path": p.Path, "kind": kind}, "%s", notMingos(p.Path, kind))
 		}
 		files = append(files, file{p.Path, rel.Files[p.Name], 0o755})
 		if p.Manifest != "" {
@@ -194,7 +192,7 @@ func stranger(p layout.Program) (kind string, err error) {
 	return "", nil
 }
 
-func notOurs(path, kind string) error {
-	return codes.TargetNotOurs.Fail(map[string]string{"path": path, "kind": kind},
-		"%s is not mingos: a %s mingos does not know is in the command's place", path, kind)
+// notMingos says what stranger found at path.
+func notMingos(path, kind string) string {
+	return path + " is not mingos: a " + kind + " mingos does not know is in the command's place"
 }

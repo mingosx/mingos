@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"errors"
 	"os"
 	"syscall"
 )
@@ -18,18 +17,8 @@ const (
 
 // manifest_windows_amd64.syso, which go build links into every program that
 // imports this package, tells Windows that the program needs no administrator.
-// Without it Windows 11 Home takes any with install, setup or update in its name
-// for one that does, and asks the user to let an unknown publisher change the
-// computer. mkmanifest.go holds its text and makes it again.
-
-func catchBrokenPipeSignal() {}
-
-// ERROR_NO_DATA is what a write to a pipe whose reader is gone returns.
-const errorNoData = syscall.Errno(232)
-
-func isBrokenPipe(err error) bool {
-	return errors.Is(err, syscall.ERROR_BROKEN_PIPE) || errors.Is(err, errorNoData)
-}
+// Without it mingos cannot be installed on Windows 11 Home (docs/go-stack.md).
+// mkmanifest.go holds its text and makes it again.
 
 // isTerminal says whether f is a terminal, as the system answers it: nothing
 // else has a console mode.

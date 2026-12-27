@@ -2,7 +2,6 @@ package command
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -44,7 +43,7 @@ func Run(o cli.Output, in Input) int {
 	case line.Help:
 		return o.Done(help(o, in.Base))
 	case line.Version:
-		return o.Done(o.Identity)
+		return o.Version()
 	case line.Word == installcontract.Uninstall.Name:
 		r, err := runUninstall(in)
 		if err != nil {
@@ -75,11 +74,11 @@ func (r installOut) Human() string {
 	if r.InstalledCommit != r.Commit {
 		id.Version = "of another release"
 	}
-	said := []string{r.PathHint}
+	said := r.PathHint
 	if r.ShadowedBy != "" {
-		said = append(said, "warning: "+r.ShadowedBy+" comes first on your PATH: "+contract.Name+" runs that one, not this")
+		said += "\nwarning: " + r.ShadowedBy + " comes first on your PATH: " + contract.Name + " runs that one, not this"
 	}
-	return ending(said, id.Human()+" is installed")
+	return ending(said, id.String()+" is installed")
 }
 
 type uninstallOut struct {
@@ -87,22 +86,11 @@ type uninstallOut struct {
 	install.UninstallResult
 }
 
-// Human says the same of a mingos that was gone before. Of the directories
-// that stay it names those no other one lies around.
-func (r uninstallOut) Human() string {
-	said := []string{r.PathHint}
-	for _, dir := range r.KeptDirs {
-		if !slices.Contains(r.KeptDirs, filepath.Dir(dir)) {
-			said = append(said, "Kept, with what is in it: "+dir)
-		}
-	}
-	return ending(said, "mingos is uninstalled")
-}
+// Human says the same of a mingos that was gone before.
+func (r uninstallOut) Human() string { return ending(r.Stays(), "mingos is uninstalled") }
 
 // ending is what was said, "" when there is nothing, and then how it ended.
-func ending(said []string, end string) string {
-	return strings.TrimPrefix(strings.Join(append(said, "✓ "+end), "\n"), "\n")
-}
+func ending(said, end string) string { return strings.TrimPrefix(said+"\n✓ "+end, "\n") }
 
 func runInstall(in Input, from string) (install.Result, error) {
 	c, err := config(in)
@@ -138,9 +126,9 @@ func config(in Input) (install.Config, error) {
 	if err != nil {
 		return install.Config{}, cli.CodeBaseDirUnknown.Fail(map[string]string{"error": err.Error()}, "no base directory: %v", err)
 	}
-	if home := in.Base.Home; in.Euid == 0 && in.SudoUser != "" && install.OwnedByOther(home) {
+	if home := places.Home; in.Euid == 0 && in.SudoUser != "" && install.OwnedByOther(home) {
 		return install.Config{}, codes.WithSudo.Fail(map[string]string{"home": home}, "sudo runs this as root, in the home of another user: %s", home)
 	}
 	return install.Config{Places: places, PathList: in.PathList, Program: in.Self,
-		Home: in.Base.Home, Shell: in.Shell, ZDotDir: in.ZDotDir, PathKey: in.PathKey}, nil
+		Shell: in.Shell, ZDotDir: in.ZDotDir, PathKey: in.PathKey}, nil
 }

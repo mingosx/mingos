@@ -33,9 +33,10 @@ type Identity struct {
 	Modified *bool  `json:"modified"` // that tree had uncommitted changes; nil when the build recorded nothing about it
 }
 
-// Human is the identity in words: the version, and enough of the commit to
-// tell the build by.
-func (id Identity) Human() string {
+// String is the identity in words: the version, and enough of the commit to
+// tell the build by. It is not called Human, or every result, which embeds the
+// identity, would pass for one that has words of its own.
+func (id Identity) String() string {
 	if id.Commit == "" {
 		return id.Program + " " + id.Version
 	}
@@ -102,7 +103,7 @@ func (cs *Codes) Add(code, meaning, hint string) Code {
 	return c
 }
 
-// The codes more than one program reports: usage and internal every one, the
+// The codes any program may report: usage and internal every one does, the
 // others a program that lists them.
 var (
 	CodeUsage = Code{"usage", "the command line is wrong (exit 2)",
@@ -111,13 +112,13 @@ var (
 		"report it at https://github.com/mingosx/mingos/issues with the message"}
 	CodeBaseDirUnknown = Code{"base_dir_unknown", "a base directory cannot be found: " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " or " + basedir.VarLocalAppData + ") is unset or not an absolute path; nothing was written",
 		"set " + basedir.VarHome + " (on Windows " + basedir.VarUserProfile + " and " + basedir.VarLocalAppData + ") to an absolute path, then run the same command"}
-	CodeIOFailed = Code{"io_failed", "reading or writing the file system failed (details: path, error); what was done before it stays, and the next run finishes it",
+	CodeIOFailed = Code{"io_failed", "reading or writing the file system failed (details: path, error)",
 		"fix what the system said about that path, then run the same command"}
 )
 
 // IOFailed is the error for a file system operation op on path.
 func IOFailed(op, path string, err error) *Error {
-	return CodeIOFailed.Fail(map[string]string{"op": op, "path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
+	return CodeIOFailed.Fail(map[string]string{"path": path, "error": err.Error()}, "%s %s: %v", op, path, err)
 }
 
 // Error is the error object: a code, an explanation, the next step, and in
@@ -156,6 +157,13 @@ func (o Output) Done(result interface{ Human() string }) int {
 	return o.writeJSON(ExitOK, result)
 }
 
+// Version answers --version.
+func (o Output) Version() int { return o.Done(versionOut{o.Identity}) }
+
+type versionOut struct{ Identity }
+
+func (v versionOut) Human() string { return v.String() }
+
 // Fail writes err with the identity and returns exit. An err that is no *Error
 // has no code: that is a bug, and is told as one.
 func (o Output) Fail(exit int, err error) int {
@@ -165,7 +173,7 @@ func (o Output) Fail(exit int, err error) int {
 	}
 	if o.Terminal {
 		fmt.Fprintf(o.Stderr, "fatal: %s\nhint: %s\n    %s  %s\n✗ the %s did not finish\n",
-			e.Message, e.Hint, o.Identity.Human(), e.Code, cmp.Or(o.Word, "command"))
+			e.Message, e.Hint, o.Identity, e.Code, cmp.Or(o.Word, "command"))
 		return exit
 	}
 	return o.writeJSON(exit, struct {
@@ -185,12 +193,11 @@ func (o Output) writeJSON(exit int, v any) int {
 	return o.write(exit, data)
 }
 
-// write writes data and a newline to stdout and returns exit. A reader gone
-// away changes nothing: the call ended as it did. Any other failed write is a
-// failure — what happened never reached the caller — told on stderr, the one
+// write writes data and a newline to stdout and returns exit. A failed write is
+// a failure — what happened never reached the caller — told on stderr, the one
 // channel left.
 func (o Output) write(exit int, data []byte) int {
-	if _, err := o.Stdout.Write(append(data, '\n')); err != nil && !isBrokenPipe(err) {
+	if _, err := o.Stdout.Write(append(data, '\n')); err != nil {
 		fmt.Fprintf(o.Stderr, "%s: writing the result to stdout failed: %v\n", o.Identity.Program, err)
 		return ExitFailed
 	}
@@ -199,10 +206,8 @@ func (o Output) write(exit int, data []byte) int {
 
 // Main runs a program and exits with the code run returns; run is given
 // where the program answers. A panic is written there as an error without a
-// stack. It also keeps the runtime from killing the process on a broken pipe,
-// so that a write reports it.
+// stack.
 func Main(program string, run func(Output) int) {
-	catchBrokenPipeSignal()
 	build, _ := debug.ReadBuildInfo()
 	o := Output{Identity: NewIdentity(program, build), Stdout: os.Stdout, Stderr: os.Stderr, Terminal: isTerminal(os.Stdout)}
 	os.Exit(guarded(o, func() int { return run(o) }))

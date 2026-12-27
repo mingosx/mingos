@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -17,8 +18,21 @@ type UninstallResult struct {
 	KeptDirs []string `json:"kept_dirs"` // mingos's own directories that are still there
 	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why, as a person reads it; "" when it is nowhere
 
-	left    []leftFile // files the system did not remove
-	notOurs error      // what is in the command's place is not mingos
+	left     []leftFile // files the system did not remove
+	inTheWay string     // the kind of what is in the command's place and is not mingos
+}
+
+// Stays is what the uninstall left of mingos, as a person reads it, "" when
+// there is nothing: the PATH entry, and the directories no other of them lies
+// around.
+func (r UninstallResult) Stays() string {
+	said := r.PathHint
+	for _, dir := range r.KeptDirs {
+		if !slices.Contains(r.KeptDirs, filepath.Dir(dir)) {
+			said += "\nKept, with what is in it: " + dir
+		}
+	}
+	return strings.TrimPrefix(said, "\n")
 }
 
 // leftFile is a file the system did not remove, and what it said.
@@ -50,8 +64,12 @@ func Uninstall(c Config) (UninstallResult, error) {
 			said += "\n  " + f.Error
 		}
 		return r, codes.NotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
+	case r.inTheWay != "":
+		path := c.Places.Command().Path
+		return r, codes.TargetNotOurs.Fail(map[string]any{"path": path, "kind": r.inTheWay, "kept_dirs": r.KeptDirs, "path_hint": r.PathHint},
+			"%s", strings.TrimSpace(notMingos(path, r.inTheWay)+"; mingos itself is gone\n"+r.Stays()))
 	}
-	return r, r.notOurs
+	return r, nil
 }
 
 // removal is what an uninstall does, in order, each step changing at most one
@@ -81,8 +99,11 @@ func (r *UninstallResult) remove(p layout.Program, path string) error {
 	case err != nil:
 		return err
 	case kind != "":
-		r.notOurs = notOurs(p.Path, kind)
-	case r.gone(path, os.Remove(path)):
+		r.inTheWay = kind
+		return nil
+	}
+	err = os.Remove(path)
+	if r.gone(path, err) {
 		r.Outcome = Uninstalled
 	}
 	return nil

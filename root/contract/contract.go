@@ -59,8 +59,6 @@ type Error struct {
 	Detail  string
 }
 
-func (e *Error) Error() string { return string(e.Problem) + ": " + e.Detail }
-
 func unparsable(format string, args ...any) *Error {
 	return &Error{ProblemUnparsable, fmt.Sprintf(format, args...)}
 }

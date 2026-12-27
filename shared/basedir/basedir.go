@@ -11,7 +11,6 @@
 package basedir
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 )
@@ -36,12 +35,6 @@ func Read(getenv func(string) string) Env {
 	return Env{Home: getenv(VarHome), LocalAppData: getenv(VarLocalAppData), UserProfile: getenv(VarUserProfile)}
 }
 
-// Errors Mingos and Programs report, matched with errors.Is.
-var (
-	ErrUnset       = errors.New("basedir: required variable is unset or empty")
-	ErrNotAbsolute = errors.New("basedir: variable is not an absolute path")
-)
-
 // Mingos returns mingos's own directory, which holds everything of mingos but
 // the command.
 func Mingos(env Env) (string, error) {
@@ -56,9 +49,9 @@ func Mingos(env Env) (string, error) {
 func below(name, dir string, elems ...string) (string, error) {
 	switch {
 	case dir == "":
-		return "", fmt.Errorf("%w: %s", ErrUnset, name)
+		return "", fmt.Errorf("%s is unset or empty", name)
 	case !filepath.IsAbs(dir):
-		return "", fmt.Errorf("%w: %s=%q", ErrNotAbsolute, name, dir)
+		return "", fmt.Errorf("%s is not an absolute path: %q", name, dir)
 	}
 	return filepath.Join(append([]string{dir}, elems...)...), nil
 }

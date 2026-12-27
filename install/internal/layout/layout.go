@@ -23,7 +23,7 @@ func TempName(target string) string {
 }
 
 // Places are the absolute paths of everything the installer reads and
-// writes on this system, as --help and an install's result print them.
+// writes on this system, as --help prints them.
 type Places struct {
 	// Programs are all of them, in the order an install puts them in place: the
 	// command last, so that it leads to no program not there yet.

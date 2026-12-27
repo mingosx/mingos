@@ -44,7 +44,7 @@ func Run(o cli.Output, in Input) int {
 	case line.Help:
 		return o.Done(help(o, in.Base))
 	case line.Version:
-		return o.Done(o.Identity)
+		return o.Version()
 	}
 	return o.Fail(cli.ExitUsage, cli.WrongLine(contract.Name, "no word given: %s <word> [arguments...]", contract.Name))
 }
