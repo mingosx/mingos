@@ -31,7 +31,7 @@ var (
 	CodeUsage = Codes.Add("usage", "the command line is wrong (exit 2)",
 		helpCommand+" lists the options and the words")
 	CodeWordNotFound = Codes.Add("word_not_found", "no manifest claims the word: exit 2 when every manifest was read, 3 when a manifest set aside may be the one",
-		helpCommand+" lists the words and the manifests set aside; install the component that should claim the word, or reinstall one listed as broken")
+		helpCommand+" lists the words; install the component that should claim the word, or reinstall one whose manifest is set aside")
 	CodeWordConflict = Codes.Add("word_conflict", "two or more components claim the word, which is not forwarded (exit 3)",
 		"uninstall or reinstall one of those components, so that one manifest claims the word")
 	CodeComponentStartFailed = Codes.Add("component_start_failed", "the claimed program cannot be started: missing, not executable or not a program; its manifest is not judged broken (exit 3)",

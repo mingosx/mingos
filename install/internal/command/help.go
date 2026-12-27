@@ -58,7 +58,7 @@ func help(id cli.Identity, base basedir.Env) HelpDoc {
 		Relation:    "--help, -h, install --help and uninstall --help all print this document",
 		Words:       Words,
 		Options:     Options,
-		Output:      cli.ByHand + ". Every output carries program, version, commit and modified. install: outcome (installed | already_installed), installed_commit, on_path, path_hint, shadowed_by, places. uninstall: outcome (uninstalled | already_uninstalled), removed, path_hint, kept_dirs (mingos's own directories that are still there, which is no failure: something is in them, they are links, or the system did not remove them). An error: type error, code, message, hint, details",
+		Output:      cli.ByHand + ". Every output carries program, version, commit and modified. install: outcome (installed | already_installed), installed_commit, on_path, path_hint, shadowed_by, places. uninstall: outcome (uninstalled | already_uninstalled), path_hint, kept_dirs (mingos's own directories that are still there, which is no failure: something is in them, they are links, or the system did not remove them). An error: type error, code, message, hint, details",
 		ExitCodes:   cli.Exits,
 		ErrorCodes:  append(program.Codes, cli.Internal),
 		Formats: []formatOut{

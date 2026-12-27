@@ -15,12 +15,11 @@ import (
 // UninstallResult is what an uninstall did.
 type UninstallResult struct {
 	Outcome  Outcome  `json:"outcome"`
-	Removed  []string `json:"removed"`   // files and directories removed, the lock and what earlier runs left not among them
 	KeptDirs []string `json:"kept_dirs"` // mingos's own directories that are still there
 	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why, as a person reads it; "" when it is nowhere
 
-	left    []leftFile // files the system did not remove
-	notOurs error      // what is in the command's place is not mingos
+	left     []leftFile // files the system did not remove
+	stranger string     // the kind of what is in the command's place and not mingos; "" when nothing is
 }
 
 // leftFile is a file the system did not remove, and what it said.
@@ -31,10 +30,11 @@ type leftFile struct {
 
 // Uninstall removes the three files an install puts in place, the lock file
 // and mingos's own directories, those while they are empty, and what an
-// install added to the user's PATH. It needs no
-// release directory. When something else is in the command's place, it is left
-// there, the rest goes, and then the uninstall fails, saying where it is. So
-// it does with every file the system does not remove.
+// install added to the user's PATH. It needs no release directory. When
+// something else is in the command's place, it is left there, the rest goes,
+// and then the uninstall fails, saying where it is. So it does with every file
+// the system does not remove; it tells of both at once, so that nobody mends
+// the one only to be stopped by the other.
 //
 // The installed installer cannot do this on a system that removes no
 // running program: it refuses before it touches anything.
@@ -43,16 +43,25 @@ func Uninstall(c Config) (UninstallResult, error) {
 		return UninstallResult{}, program.CodeSelfUninstall.Fail(map[string]string{"path": c.Places.Installer.Path},
 			"%s is running and cannot remove itself", c.Places.Installer.Path)
 	}
-	r := UninstallResult{Outcome: AlreadyUninstalled, Removed: []string{}, KeptDirs: []string{}}
+	r := UninstallResult{Outcome: AlreadyUninstalled, KeptDirs: []string{}}
 	err := locked(c, func(l *lock.Lock) error { return run(r.removal(c, l)) })
+	place := c.Places.Root.Path
 	switch {
 	case err != nil:
 		return r, err
-	case len(r.left) > 0:
-		return r, program.CodeNotRemoved.Fail(map[string][]leftFile{"files": r.left},
-			"%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
+	case len(r.left) == 0 && r.stranger == "":
+		return r, nil
+	case len(r.left) == 0:
+		return r, notOurs(place, r.stranger)
 	}
-	return r, r.notOurs
+	details := map[string]any{"files": r.left}
+	e := program.CodeNotRemoved.Fail(details, "%d of mingos's files could not be removed, the first: %s", len(r.left), r.left[0].Error)
+	if r.stranger != "" {
+		details["path"], details["kind"] = place, r.stranger
+		e.Message = notOurs(place, r.stranger).Message + "; " + e.Message
+		e.Hint = "move " + place + " away, or remove it if it is not needed; and of mingos's own files, " + e.Hint
+	}
+	return r, e
 }
 
 // removal is what an uninstall does while it holds the lock, in order, each
@@ -91,7 +100,7 @@ func (r *UninstallResult) removeCommand(root layout.Program) error {
 	case err != nil:
 		return err
 	case kind != "":
-		r.notOurs = notOurs(root.Path, kind)
+		r.stranger = kind
 	default:
 		r.removeInstalled(root.Path)
 	}
@@ -102,7 +111,6 @@ func (r *UninstallResult) removeCommand(root layout.Program) error {
 func (r *UninstallResult) removeInstalled(path string) {
 	if r.gone(path, os.Remove(path)) {
 		r.Outcome = Uninstalled
-		r.Removed = append(r.Removed, path)
 	}
 }
 
@@ -119,9 +127,8 @@ func (r *UninstallResult) gone(path string, err error) bool {
 // user put in its place stays. That a directory stays is told and fails
 // nothing: another install or uninstall may be at work in it by now.
 func (r *UninstallResult) removeDir(dir string) {
-	if info, err := os.Lstat(dir); err == nil && info.IsDir() && os.Remove(dir) == nil { // never what is in it
-		r.Removed = append(r.Removed, dir)
-		return
+	if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+		_ = os.Remove(dir) // never what is in it
 	}
 	if info, err := os.Stat(dir); err == nil && info.IsDir() { // a file in its place is no directory left
 		r.KeptDirs = append(r.KeptDirs, dir)

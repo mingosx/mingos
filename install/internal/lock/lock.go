@@ -20,12 +20,11 @@ const poll = 50 * time.Millisecond
 // away was seen to give four.
 const refusals = 40
 
-// ErrBusy is returned when another process held the lock for the whole wait.
+// ErrBusy is returned when others kept the lock busy for the whole wait: a try
+// says it when another process holds the lock, and when the lock file it took
+// is no longer the one at its path, since the uninstall that held it before
+// removed it.
 var ErrBusy = errors.New("lock: held by another process for the whole wait")
-
-// errRemade is what a try says that took a lock file no longer the one at its
-// path: the uninstall that held it before removed it.
-var errRemade = errors.New("lock: the lock file was removed or replaced while it was being taken")
 
 // Lock is a held lock.
 type Lock struct{ f *os.File }
@@ -68,7 +67,7 @@ func retry(until time.Time, try func() (*os.File, error)) (*os.File, error) {
 		switch {
 		case err == nil:
 			return f, nil
-		case errors.Is(err, ErrBusy), errors.Is(err, errRemade):
+		case errors.Is(err, ErrBusy):
 			refused = 0
 		default:
 			refused++
