@@ -47,8 +47,8 @@ func TestWhichMingosPathFinds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.OnPath != r.onPath || (got.PathHint == "") != r.onPath || got.ShadowedBy != r.before {
-			t.Errorf("PATH %q: %v, hint %q, shadowed by %q; want %v, %q", r.path, got.OnPath, got.PathHint, got.ShadowedBy, r.onPath, r.before)
+		if (got.PathHint == "") != r.onPath || got.ShadowedBy != r.before {
+			t.Errorf("PATH %q: hint %q, shadowed by %q; on PATH: %v, want %q", r.path, got.PathHint, got.ShadowedBy, r.onPath, r.before)
 		}
 	}
 }

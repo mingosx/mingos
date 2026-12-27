@@ -150,21 +150,3 @@ func (p *page) onlyOwn(t *testing.T) {
 func (p *page) local(text string) string {
 	return strings.NewReplacer(mainPage, p.url+"/main/", releasePage, p.url+"/release/").Replace(text)
 }
-
-// flipLast is data with its last byte changed.
-func flipLast(data []byte) []byte {
-	out := slices.Clone(data)
-	out[len(out)-1] ^= 1
-	return out
-}
-
-// withFile is files with one of them replaced.
-func withFile(files map[string][]byte, name string, data []byte) map[string][]byte {
-	out := map[string][]byte{name: data}
-	for k, v := range files {
-		if k != name {
-			out[k] = v
-		}
-	}
-	return out
-}

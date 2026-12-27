@@ -23,7 +23,8 @@ import (
 // line makes the whole list unusable: a line misread as a word would
 // silently never match.
 
-// marker is what follows a word kept out of docs/.
+// marker is what follows a word kept out of docs/: one that the owner's own
+// pages there may say, and the product may not.
 const marker = " !docs"
 
 // word is one word of the list.

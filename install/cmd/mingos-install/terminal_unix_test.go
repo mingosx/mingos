@@ -15,8 +15,8 @@ import (
 
 // A person at a terminal must be told how it ended, and what to do. Oracle: both
 // programs with the system's own pseudo-terminal (script) as standard output
-// alone, in one home with another program's command and a component's data in
-// it, another mingos first on the PATH of the second install: by hand per call,
+// alone, in one home with another program's command, a component's data and a
+// manifest cut short in it, another mingos first on the PATH of the second install: by hand per call,
 // the exit code, how the last line begins and what else is there; never JSON,
 // never a colour; the bare root says what --help says. Into a pipe: every other
 // test here.
@@ -27,9 +27,10 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 	dir := w.copyRelease(a)
 	installer, version := installerIn(dir), "mingos "+cli.Version+" ("+a.commit[:7]+")"
 	w.writeFile(filepath.Join(w.bin(), "agy"), []byte("#!/bin/sh\n"), 0o755)
-	early, notes := filepath.Join(w.aux, "early"), filepath.Join(w.home, ".mingos/notes/2026.txt")
+	early, notes := filepath.Join(w.aux, "early"), filepath.Join(w.home, ".mingos/note/2026.txt")
 	w.writeFile(filepath.Join(early, "mingos"), []byte("#!/bin/sh\n"), 0o755)
 	w.writeFile(notes, []byte("a note\n"), 0o644)
+	w.writeFile(filepath.Join(w.home, ".mingos/bin/cut.json"), []byte("{"), 0o644)
 	errs, start := filepath.Join(w.aux, "stderr"), filepath.Join(w.aux, "start")
 	w.writeFile(start, []byte("#!/bin/sh\nSHELL=$AS exec \"$@\" </dev/null 2>'"+errs+"'\n"), 0o755)
 	said := map[string]string{}
@@ -43,7 +44,7 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		{"install for fish", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{`export PATH="$PATH:$HOME/.local/bin" # mingos`}},
 		{"install", installer, []string{"install", "--from", dir}, 0, "✓ " + version + " is installed", []string{".zshrc", "mingos --version", filepath.Join(early, "mingos")}},
 		{"version", w.rootPath(), []string{"--version"}, 0, version, nil},
-		{"help", w.rootPath(), []string{"--help"}, 0, "", []string{installLine}},
+		{"help", w.rootPath(), []string{"--help"}, 0, "", []string{installLine, "cut.json"}},
 		{"the installer's help", installer, []string{"uninstall", "--help"}, 0, "", []string{"mingos install ", "mingos uninstall"}},
 		{"bare", w.rootPath(), nil, 2, "", nil},
 		{"a wrong word", w.rootPath(), []string{"frob"}, 2, "✗ ", []string{"fatal: ", "frob", "hint: ", "word_not_found"}},

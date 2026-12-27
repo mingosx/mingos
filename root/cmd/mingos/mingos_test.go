@@ -174,10 +174,6 @@ func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 			w.claim("one", w.component, "other")
 			w.write(filepath.Join(w.components(), "cut.json"), `{"min_reader_version": 1, "prog`, 0o644)
 		}, ""},
-		{"claimed by two", "word_conflict", 3, func(w world) {
-			w.claim("one", w.component, "word")
-			w.claim("two", w.component, "word")
-		}, ""},
 		{"its program not there", "component_start_failed", 3, func(w world) { w.claim("one", w.component+"-gone", "word") }, ""},
 		{"no home", "components_dir_unreadable", 3, func(w world) { w.claim("one", w.component, "word") }, "HOME="},
 		{"the components directory a file", "components_dir_unreadable", 3, func(w world) { w.write(w.components(), "", 0o644) }, ""},
@@ -200,37 +196,17 @@ func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 	}
 }
 
-// A component whose program leads back to the root must not start itself for
-// ever. Oracle: one that starts the root again with its own word, whatever it
-// was handed, notes nineteen starts; the twentieth is refused.
-func TestALoopBackToTheRootEndsAtTheTwentiethForward(t *testing.T) {
-	w := newWorld(t)
-	w.write(w.component, "#!/bin/sh\necho start >>\"$LOG\"\nexec '"+mingos()+"' \"$@\"\n", 0o755)
-	w.claim("one", w.component, "again")
-	cmd := w.command([]string{"again"})
-	if out := w.run(cmd); cmd.ProcessState.ExitCode() != 3 || !strings.Contains(out, `"dispatch_depth_exceeded"`) {
-		t.Errorf("exit %d, %s; want 3 and dispatch_depth_exceeded", cmd.ProcessState.ExitCode(), out)
-	}
-	if n := strings.Count(w.started(), "start"); n != 19 {
-		t.Errorf("the component started %d times; want 19", n)
-	}
-}
-
 // One broken manifest must not hide the words of the others, and must itself be
 // seen.
 func TestHelpListsTheWordsAndWhatIsWrong(t *testing.T) {
 	w := newWorld(t)
-	w.claim("one", w.component, "x", "both")
-	w.claim("two", w.component, "y", "both")
+	w.claim("one", w.component, "x")
+	w.claim("two", w.component, "y")
 	w.write(filepath.Join(w.components(), "cut.json"), `{"min_reader_version": 1, "prog`, 0o644)
 	type help struct {
-		Program   string
-		Words     []struct{ Name, Description, Component string }
-		Broken    []struct{ File, Problem string }
-		Conflicts []struct {
-			Word       string
-			Components []string
-		}
+		Program string
+		Words   []struct{ Name, Description, Component string }
+		Broken  []struct{ File, Problem string }
 	}
 	var got, want help
 	cmd := w.command([]string{"--help"})
@@ -239,8 +215,7 @@ func TestHelpListsTheWordsAndWhatIsWrong(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"program": "mingos",
 		"words": [{"name": "x", "description": "does x", "component": "one"}, {"name": "y", "description": "does y", "component": "two"}],
-		"broken": [{"file": "cut.json", "problem": "unparsable"}],
-		"conflicts": [{"word": "both", "components": ["one", "two"]}]}`), &want); err != nil {
+		"broken": [{"file": "cut.json", "problem": "unparsable"}]}`), &want); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {

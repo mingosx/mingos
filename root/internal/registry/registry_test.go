@@ -104,15 +104,15 @@ func TestTwoGoodManifestsGiveEveryWordWithItsClaimant(t *testing.T) {
 	if !sameWords(r.Words, want) {
 		t.Errorf("Words = %+v\nwant %+v", r.Words, want)
 	}
-	if len(r.Broken) != 0 || len(r.Conflicts) != 0 {
-		t.Errorf("Broken %+v, Conflicts %+v; want none", r.Broken, r.Conflicts)
+	if len(r.Broken) != 0 {
+		t.Errorf("Broken %+v; want none", r.Broken)
 	}
 }
 
 // A root alone, with no component yet, must work.
 func TestMissingOrEmptyDirectoryHoldsNoComponents(t *testing.T) {
 	for name, p := range map[string]string{"missing": filepath.Join(t.TempDir(), "not", "there"), "empty": t.TempDir()} {
-		if r, err := registry.Load(p); err != nil || len(r.Words)+len(r.Broken)+len(r.Conflicts) != 0 {
+		if r, err := registry.Load(p); err != nil || len(r.Words)+len(r.Broken) != 0 {
 			t.Errorf("%s directory: %+v, %v; want nothing and no error", name, r, err)
 		}
 	}

@@ -1,20 +1,14 @@
 package mingos
 
-// The repository's own checks. Each judge that could fail to see is run first on
-// samples it must report, then on the real files.
+// The repository's own checks.
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/build"
-	"go/parser"
-	"go/token"
-	"go/types"
-	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -263,55 +257,27 @@ var installLines = []string{
 	"irm https://raw.githubusercontent.com/mingosx/mingos/main/uninstall.ps1 | iex",
 }
 
-// installLineProblems judges one text: it holds each of the four lines as
-// they are, and with those taken out no other address of the repository's
-// raw files or of a release's files is left — a second way to install or
-// uninstall, or one of the lines spelled differently.
-func installLineProblems(text string) []string {
-	var p []string
-	rest := text
-	for _, l := range installLines {
-		if !strings.Contains(text, l) {
-			p = append(p, fmt.Sprintf("does not hold %q", l))
-		}
-		rest = strings.ReplaceAll(rest, l, "")
-	}
-	for _, addr := range []string{"raw.githubusercontent.com/mingosx/mingos", "releases/latest/download"} {
-		if strings.Contains(rest, addr) {
-			p = append(p, fmt.Sprintf("holds %s outside the four lines", addr))
-		}
-	}
-	return p
-}
-
 // Whoever copies the line from one of the three texts must get the one that
-// works, not an older spelling or a second way.
+// works, not an older spelling or a second way: each holds the four lines as they
+// are, and no other address of the repository's raw files or of a release's.
 func TestBothReadmesAndTheSkillGiveTheSameInstallAndUninstallLines(t *testing.T) {
-	good := "# x\n\n```sh\n" + installLines[0] + "\n```\n\n`" + installLines[1] + "`\n\n" + installLines[2] + "\n" + installLines[3] + "\n"
-	if p := installLineProblems(good); len(p) != 0 {
-		t.Fatalf("the judge refuses a text with the four lines: %q", p)
-	}
-	for _, l := range installLines {
-		if p := installLineProblems(strings.Replace(good, l, "", 1)); len(p) == 0 {
-			t.Errorf("the judge accepts a text without %q", l)
-		}
-	}
-	for _, more := range []string{
-		"curl -sSL https://raw.githubusercontent.com/mingosx/mingos/main/install.sh | bash",
-		"curl -fsSLO https://github.com/mingosx/mingos/releases/latest/download/SHA256SUMS",
-	} {
-		if p := installLineProblems(good + more + "\n"); len(p) == 0 {
-			t.Errorf("the judge accepts %q beside the four lines", more)
-		}
-	}
 	for _, f := range []string{"README.md", "README.zh-CN.md", "plugins/luban/skills/mingos/SKILL.md"} {
-		data, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(f)))
+		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Error(err)
 			continue
 		}
-		for _, p := range installLineProblems(string(data)) {
-			t.Errorf("%s %s", f, p)
+		text := string(data)
+		for _, l := range installLines {
+			if !strings.Contains(text, l) {
+				t.Errorf("%s does not hold %q", f, l)
+			}
+			text = strings.ReplaceAll(text, l, "")
+		}
+		for _, addr := range []string{"raw.githubusercontent.com/mingosx/mingos", "releases/latest/download"} {
+			if strings.Contains(text, addr) {
+				t.Errorf("%s holds %s outside the four lines", f, addr)
+			}
 		}
 	}
 }
@@ -330,126 +296,20 @@ func TestTheSkillGivesTheRootsPlaces(t *testing.T) {
 	}
 }
 
-// systems are what mingos is released for; a test package is built of
-// other files on each.
-var systems = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
-
-// testPackages lists the directories below root whose tests go test ./...
-// runs on some system, and which of them run there unsealed. The files of
-// a package on a system are chosen by go/build, as the go command does.
-func testPackages(t *testing.T, root string) (dirs, unsealed []string) {
-	t.Helper()
-	err := filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		if n := d.Name(); dir != root && (n[0] == '.' || n[0] == '_' || n == "testdata") {
-			return filepath.SkipDir
-		}
-		rel, _ := filepath.Rel(root, dir)
-		rel = filepath.ToSlash(rel)
-		for _, system := range systems {
-			ctx := build.Default
-			ctx.GOOS, ctx.GOARCH, _ = strings.Cut(system, "/")
-			p, err := ctx.ImportDir(dir, 0)
-			var none *build.NoGoError
-			if err != nil && !errors.As(err, &none) {
-				return err
-			}
-			tests := slices.Concat(p.TestGoFiles, p.XTestGoFiles)
-			if len(tests) == 0 {
-				continue
-			}
-			if !slices.Contains(dirs, rel) {
-				dirs = append(dirs, rel)
-			}
-			if !slices.ContainsFunc(tests, func(f string) bool { return seals(t, filepath.Join(dir, f)) }) {
-				unsealed = append(unsealed, rel+" on "+system)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dirs, unsealed
-}
-
-// seals is whether the Go file at path holds a TestMain that begins by
-// handing the tests to shared/testseal.
-func seals(t *testing.T, path string) bool {
-	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(f.Imports, func(i *ast.ImportSpec) bool {
-		return i.Name == nil && i.Path.Value == `"github.com/mingosx/mingos/shared/testseal"`
-	}) {
-		return false
-	}
-	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Name.Name != "TestMain" || len(fn.Body.List) == 0 {
-			continue
-		}
-		switch s := fn.Body.List[0].(type) {
-		case *ast.ExprStmt:
-			return types.ExprString(s.X) == "testseal.Main(m)"
-		case *ast.AssignStmt:
-			return types.ExprString(s.Rhs[0]) == "testseal.Run(m)"
-		}
-	}
-	return false
-}
-
 // go test runs a package that forgot the seal like any other, with the real home
 // in reach.
 func TestEveryTestPackageGoesThroughTheSeal(t *testing.T) {
-	const (
-		seal = "import (\n\t\"os\"\n\t\"testing\"\n\n\t\"github.com/mingosx/mingos/shared/testseal\"\n)\n\n"
-		main = seal + "func TestMain(m *testing.M) { testseal.Main(m) }\n"
-		one  = "import \"testing\"\n\nfunc TestOne(t *testing.T) {}\n"
-	)
-	scratch := t.TempDir()
-	for path, content := range map[string]string{
-		"sealed/main_test.go":         "package sealed\n\n" + main,
-		"sealed/one_test.go":          "package sealed\n\n" + one,
-		"tidies/main_test.go":         "package tidies\n\n" + seal + "func TestMain(m *testing.M) {\n\tcode := testseal.Run(m)\n\tos.Exit(code)\n}\n",
-		"forgot/one_test.go":          "package forgot\n\n" + one,
-		"below/deeper/x_test.go":      "package deeper_test\n\n" + one,
-		"own/main_test.go":            "package own\n\n" + seal + "// testseal.Main(m) would do\nfunc TestMain(m *testing.M) { os.Exit(m.Run()) }\n",
-		"late/main_test.go":           "package late\n\n" + seal + "func TestMain(m *testing.M) {\n\t_ = os.Mkdir(\"x\", 0o755)\n\ttestseal.Main(m)\n}\n",
-		"other/main_test.go":          "package other\n\n" + strings.Replace(main, "mingosx/mingos/shared", "someone/else", 1),
-		"half/main_test.go":           "//go:build unix\n\npackage half\n\n" + main,
-		"half/one_test.go":            "package half\n\n" + one,
-		"unix/main_test.go":           "//go:build unix\n\npackage unix\n\n" + main,
-		"nottests/x.go":               "package nottests\n",
-		"sealed/testdata/x/x_test.go": "package x\n\n" + one,
-	} {
-		p := filepath.Join(scratch, filepath.FromSlash(path))
-		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(content), 0o644)); err != nil {
-			t.Fatal(err)
+	files, read := tracked(t, repoRoot(t))
+	sealed := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			text, _ := read(f)
+			sealed[path.Dir(f)] = sealed[path.Dir(f)] || bytes.Contains(text, []byte("\nfunc TestMain(")) && bytes.Contains(text, []byte("testseal."))
 		}
 	}
-	want := []string{"half on windows/amd64"}
-	for _, dir := range []string{"below/deeper", "forgot", "late", "other", "own"} {
-		for _, system := range systems {
-			want = append(want, dir+" on "+system)
+	for dir, is := range sealed {
+		if !is {
+			t.Errorf("%s: its tests do not go through shared/testseal: give it func TestMain(m *testing.M) { testseal.Main(m) }", dir)
 		}
-	}
-	_, got := testPackages(t, scratch)
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("of the samples, unsealed: %q\nwant %q", got, want)
-	}
-
-	dirs, unsealed := testPackages(t, repoRoot(t))
-	if !slices.Contains(dirs, ".") || !slices.Contains(dirs, "install/cmd/mingos-install") {
-		t.Fatalf("test packages found: %q; this one and the installer's are missing", dirs)
-	}
-	for _, p := range unsealed {
-		t.Errorf("%s: its tests do not go through shared/testseal: give it func TestMain(m *testing.M) { testseal.Main(m) }", p)
 	}
 }

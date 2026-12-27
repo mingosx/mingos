@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,7 +27,7 @@ func TestTheInstalledRootUpdatesAndUninstallsWhateverXDGSays(t *testing.T) {
 
 	obj := w.run(installerIn(first), env, "install", "--from", first).outcome(t, "installed")
 	w.hasVersion(a)
-	if str(t, obj, "installed_commit") != a.commit || string(obj["on_path"]) != "true" {
+	if str(t, obj, "installed_commit") != a.commit || str(t, obj, "path_hint") != "" {
 		t.Errorf("the install said %s; want commit %s, on PATH", obj, a.commit)
 	}
 	w.same(outside, snapshot(w.tmp, w.cwd, first), "the install wrote outside the home")
@@ -76,10 +77,7 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 	t.Parallel()
 	a := built(t, "A")
 	root, installer := relName(rootProg), relName(installerProg)
-	// from is the --from of a copy of rel, listed is one listing what edit left of A.
-	from := func(rel release) func(w *world) []string {
-		return func(w *world) []string { return []string{"--from", w.copyRelease(rel)} }
-	}
+	// listed is the --from of a release listing what edit left of A.
 	listed := func(edit func(files map[string][]byte)) func(w *world) []string {
 		return func(w *world) []string {
 			files := maps.Clone(a.files)
@@ -98,10 +96,14 @@ func TestAnInstallWithNothingSoundToInstallFromHintsTheInstallLine(t *testing.T)
 	}{
 		{"no --from", "usage", 2, func(*world) []string { return nil }},
 		{"--from a directory that is not there", "release_unusable", 3, func(w *world) []string { return []string{"--from", filepath.Join(w.aux, "none")} }},
-		{"a byte changed", "release_unusable", 3, from(release{files: withFile(a.files, root, flipLast(a.files[root]))})},
+		{"a byte more", "release_unusable", 3, func(w *world) []string {
+			dir := w.copyRelease(a)
+			w.writeFile(filepath.Join(dir, root), append(slices.Clone(a.files[root]), '.'), 0o755)
+			return []string{"--from", dir}
+		}},
 		{"no root for this system", "release_unusable", 3, listed(func(files map[string][]byte) { delete(files, root) })},
 		{"no installer for this system", "release_unusable", 3, listed(func(files map[string][]byte) { delete(files, installer) })},
-		{"a root that does not start", "release_wont_start", 3, from(built(t, "root-exit"))},
+		{"a root that does not start", "release_wont_start", 3, func(w *world) []string { return []string{"--from", w.copyRelease(built(t, "root-exit"))} }},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			w := newWorld(t)

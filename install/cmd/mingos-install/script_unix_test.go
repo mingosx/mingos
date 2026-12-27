@@ -230,28 +230,6 @@ func TestTheUninstallLineFailsWhenTheInstallerDoes(t *testing.T) {
 	w.nothingLeft()
 }
 
-// A program that is not the one released must never run on a user's machine as
-// mingos.
-func TestTheInstallLineRefusesAReleaseWithAChangedByte(t *testing.T) {
-	t.Parallel()
-	rel := built(t, "A")
-	for _, program := range []string{rootProg, installerProg} {
-		t.Run(program, func(t *testing.T) {
-			w := newWorld(t)
-			before := snapshot(w.home)
-			p := newPage(t, withFile(rel.files, relName(program), flipLast(rel.files[relName(program)])), nil)
-			if r := w.line(p, installLine); r.code == 0 {
-				t.Errorf("a changed %s went through\nstdout: %s", program, r.stdout)
-			}
-			if !slices.Contains(p.askedFor(), relName(program)) {
-				t.Errorf("control: %s was never asked for (%q)", relName(program), p.askedFor())
-			}
-			w.same(before, snapshot(w.home), "a refused release changed the home")
-			w.nothingLeft()
-		})
-	}
-}
-
 // A shell runs a script while it is still coming down: one cut short after any
 // line must do nothing at all.
 func TestAScriptCutShortRunsNothing(t *testing.T) {

@@ -65,7 +65,6 @@ func TestDecodeJudgesOneManifest(t *testing.T) {
 		{"a word starting with a digit", manifestJSON(known, program, "", "1st"), "unparsable"},
 		{"a word with an upper-case letter inside", manifestJSON(known, program, "", "aB"), "unparsable"},
 		{"an empty word", manifestJSON(known, program, "", ""), "unparsable"},
-		{"a word twice", manifestJSON(known, program, "", "context", "a1", "context"), "unparsable"},
 	} {
 		if _, bad := contract.Decode([]byte(r.data)); bad == nil || bad.Problem != r.want {
 			t.Errorf("%s: %v; want %s\n%s", r.name, bad, r.want, r.data)

@@ -21,7 +21,7 @@ import (
 func TestMain(m *testing.M) { testseal.Main(m) }
 
 // installLine is the line for this system, written out: the release's own
-// script, which README names too once this version is public.
+// script.
 var installLine = map[bool]string{
 	false: "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh",
 	true:  "irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex",
@@ -93,7 +93,7 @@ func TestAWrongCommandLineIsAUsageError(t *testing.T) {
 func TestAnInstallWithoutFromIsAUsageError(t *testing.T) {
 	f := newHome(t).fails(t, "install")
 	if f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, installLine) {
-		t.Errorf("exit %d, %+v; want 2, usage and README's install line in the hint", f.exit, f)
+		t.Errorf("exit %d, %+v; want 2, usage and the install line in the hint", f.exit, f)
 	}
 }
 

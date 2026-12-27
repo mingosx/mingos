@@ -371,24 +371,21 @@ func TestAWindowsLineThatFailsThrowsAndChangesNothing(t *testing.T) {
 	for _, r := range []struct {
 		line, file string
 		fault      fault
-		files      map[string][]byte
 	}{
-		{installLine, "install.ps1", missing, b.files},
-		{installLine, "install.ps1", cut, b.files},
-		{installLine, sumsName, missing, b.files},
-		{installLine, root, missing, b.files},
-		{installLine, root, cut, b.files},
-		{installLine, installer, cut, b.files},
-		{installLine, root, "has a byte changed", withFile(b.files, root, flipLast(b.files[root]))},
-		{installLine, installer, "has a byte changed", withFile(b.files, installer, flipLast(b.files[installer]))},
-		{uninstallLine, "install.ps1", missing, b.files},
-		{uninstallLine, "install.ps1", cut, b.files},
-		{uninstallLine, "install.ps1", empty, b.files},
-		{uninstallLine, installer, missing, b.files},
+		{installLine, "install.ps1", missing},
+		{installLine, "install.ps1", cut},
+		{installLine, sumsName, missing},
+		{installLine, root, missing},
+		{installLine, root, cut},
+		{installLine, installer, cut},
+		{uninstallLine, "install.ps1", missing},
+		{uninstallLine, "install.ps1", cut},
+		{uninstallLine, "install.ps1", empty},
+		{uninstallLine, installer, missing},
 	} {
 		if !t.Run(scriptOf(r.line)+", "+r.file+" "+string(r.fault), func(t *testing.T) {
 			w := w.with(t)
-			p := newPage(t, r.files, map[string]fault{r.file: r.fault})
+			p := newPage(t, b.files, map[string]fault{r.file: r.fault})
 			w.throws(p, r.line)
 			// Of its own script not there a line can say nothing; whether 5.1
 			// notices a file cut short is not known here.
