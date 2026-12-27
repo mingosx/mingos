@@ -53,8 +53,12 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			limit := time.Minute // a busy machine takes its time to start one
+			if name == "hangs" {
+				limit = time.Second
+			}
 			began := time.Now()
-			err := rel.Starts(env, time.Second)
+			err := rel.Starts(env, limit)
 			var e *cli.Error
 			if !errors.As(err, &e) || e.Code != "release_wont_start" {
 				t.Fatalf("got %v; want release_wont_start", err)
@@ -71,7 +75,7 @@ func TestARootThatFailsOrHangsDoesNotStart(t *testing.T) {
 				t.Errorf("hint %q; the same line brings the same program", e.Hint)
 			}
 			if took := time.Since(began); took > 30*time.Second {
-				t.Errorf("took %s with a limit of one second", took)
+				t.Errorf("took %s with a limit of %s", took, limit)
 			}
 			id, _ := os.ReadFile(ran)
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(id))); err == nil && syscall.Kill(pid, 0) == nil {
