@@ -2,6 +2,7 @@ package lock_test
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -87,9 +88,8 @@ func TestAWaiterTakesTheLockThoughItsDirectoryWasRemoved(t *testing.T) {
 		defer func() { <-done }() // whatever the second does
 		go func() {
 			defer close(done)
-			time.Sleep(30 * time.Second)
-			held.Release()
-			if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+			time.Sleep(30*time.Second + time.Millisecond) // not at a moment the second asks at
+			if err := errors.Join(held.Remove(), os.Remove(filepath.Dir(path))); err != nil {
 				t.Error(err)
 			}
 		}()
