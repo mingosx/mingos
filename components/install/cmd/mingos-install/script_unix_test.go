@@ -271,7 +271,8 @@ func TestOnlyChoosingSpaceNeedsWorkingGit(t *testing.T) {
 		w.writeFile(filepath.Join(w.aux, name), []byte(`#!/bin/sh
 echo "${0##*/} $*" >>"${0%/*}/calls"
 case "${0##*/} $*" in
-"brew install git") /bin/ln -s "$0" "${0%/*}/git" ;;
+"brew install git") [ -f "${0%/*}/deny" ] && { echo "request cancelled" >&2; exit 19; }
+ /bin/ln -s "$0" "${0%/*}/git" ;;
 "git --version"|"git version") echo "broken Git client" >&2; exit 1 ;;
 *) exit 1 ;;
 esac
@@ -283,7 +284,16 @@ esac
 	line := func(p *page, args string) result {
 		return w.run("/bin/sh", env, "-c", p.local(installLine+args))
 	}
-	if r := line(newPage(t, a.files, nil), ""); r.code != 0 {
+	components := func(r result, want []string) {
+		t.Helper()
+		var obj struct{ Components []string }
+		if json.Unmarshal(r.stdout, &obj) != nil || obj.Components == nil || !slices.Equal(obj.Components, want) {
+			t.Errorf("installed components %#v; want %#v", obj.Components, want)
+		}
+	}
+	r := line(newPage(t, a.files, nil), "")
+	components(r, []string{})
+	if r.code != 0 {
 		t.Fatalf("plain install: %d, %s %s", r.code, r.stdout, r.stderr)
 	}
 	trace := filepath.Join(w.aux, "calls")
@@ -309,8 +319,22 @@ esac
 	if err := os.Remove(git); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "darwin" {
+		deny := filepath.Join(w.aux, "deny")
+		w.writeFile(deny, nil, 0600)
+		cancelled := line(p, selectSpace)
+		var e struct{ Code, Message, Hint string }
+		if cancelled.code != 3 || json.Unmarshal(cancelled.stdout, &e) != nil || e.Code != "git_unavailable" || !strings.Contains(e.Message, "request cancelled") ||
+			!strings.Contains(e.Hint, "https://git-scm.com/downloads") || !regexp.MustCompile(`(?i)(mingos.*(unchanged|not|nothing)|nothing.*(replaced|changed|installed))`).MatchString(e.Hint) || !regexp.MustCompile(`(?i)again|retry|repeat|re-run|rerun`).MatchString(e.Hint) {
+			t.Errorf("missing recovery after cancellation: %s", cancelled.stdout)
+		}
+		unchanged()
+		if err := os.Remove(deny); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.writeFile(trace, nil, 0600)
-	r := line(p, selectSpace)
+	r = line(p, selectSpace)
 	calls, err := os.ReadFile(trace)
 	if err != nil {
 		t.Fatal(err)
@@ -359,7 +383,9 @@ case "$*" in --version|version) echo 'git version 2.46.1';; *) exit 1;; esac
 		t.Errorf("want release_wont_start for space, got %d, %s %s", r.code, r.stdout, r.stderr)
 	}
 	unchanged()
-	if r := line(p, selectSpace); r.code != 0 {
+	r = line(p, selectSpace)
+	components(r, []string{"space"})
+	if r.code != 0 {
 		t.Fatalf("choosing space with Git: %d, %s %s", r.code, r.stdout, r.stderr)
 	}
 	if got, err := os.ReadFile(trace); err != nil || bytes.Contains(got, []byte("brew ")) || bytes.Contains(got, []byte("xcode-select --install")) {
@@ -385,5 +411,6 @@ case "$*" in --version|version) echo 'git version 2.46.1';; *) exit 1;; esac
 	if calls, err := os.ReadFile(trace); err != nil || len(calls) != 0 || r.code != 0 {
 		t.Fatalf("plain update: exit %d, calls %q (%v), %s %s", r.code, calls, err, r.stdout, r.stderr)
 	}
+	components(r, []string{"space"})
 	installed(a)
 }
