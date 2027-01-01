@@ -89,7 +89,6 @@ func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.
 			return cli.WrongLine("mingos space new", "--language needs zh or en")
 		}
 		dir = cmp.Or(l.Values["--path"], filepath.Join(filepath.Dir(own), contract.Name))
-		in.Cwd = cmp.Or(in.Cwd, filepath.Dir(own))
 	}
 	folders, err := in.plan(r, reg, dir, lang == "zh")
 	if err == nil && l.Word == "space new" {
@@ -174,7 +173,7 @@ func (in Input) init(r *result, hasGit bool) error {
 		return notEmpty.Fail(names, "%s contains %s", r.Path, strings.Join(names, ", "))
 	}
 	if !hasGit {
-		if _, err := in.Git(in.Cwd, "init", "-q", "--", r.Path); err != nil {
+		if _, err := in.Git(filepath.VolumeName(r.Path)+string(filepath.Separator), "init", "-q", "--", r.Path); err != nil {
 			return err
 		}
 		if _, err := in.Git(r.Path, "config", "--local", "core.longpaths", "true"); err != nil {

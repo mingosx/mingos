@@ -101,17 +101,18 @@ func (line Line) read(args []string, word Word) (Line, error) {
 	fs.SetOutput(io.Discard) // it would write what is wrong to stderr itself
 	option := func(name string, dst *bool) func(string) error {
 		return func(value string) (err error) {
-			if value == "" {
+			switch {
+			case value == "":
 				return errors.New("give the option a value")
-			}
-			if line.Values[name] != "" {
+			case line.Values[name] != "":
 				return errors.New("give the option only once")
+			case dst != nil:
+				if *dst, err = strconv.ParseBool(value); err != nil {
+					return errors.New("parse error")
+				}
 			}
 			line.Values[name] = value
-			if dst != nil {
-				*dst, err = strconv.ParseBool(value)
-			}
-			return err
+			return nil
 		}
 	}
 	fs.BoolFunc("help", "", option("--help", &line.Help))
