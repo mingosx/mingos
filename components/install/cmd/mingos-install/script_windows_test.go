@@ -291,6 +291,11 @@ func TestTheWindowsLinesInstallUpdateAndTakeEverythingAway(t *testing.T) {
 
 	w.done(pa, installLine, "on an empty home")
 	w.answers(a)
+	for _, name := range []string{"mingos-space.exe", "space.json"} {
+		if _, err := os.Lstat(filepath.Join(w.own(), "bin", name)); !os.IsNotExist(err) {
+			t.Errorf("plain install left %s (%v)", name, err)
+		}
+	}
 	pa.onlyOwn(t)
 	w.end()
 	before := w.tree()
@@ -688,5 +693,28 @@ func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 			w.t.Errorf("control: %s whole asked for no release (%q)", name, p.askedFor())
 		}
 		w.end()
+	}
+}
+
+// An old session must still install space and initialise its repository after Git joins the registry Path.
+func TestWindowsFindsGitOutsideTheSessionPath(t *testing.T) {
+	t.Parallel()
+	a := built(t, "A")
+	w := newWinWorld(t)
+	p := newPage(t, a.files, nil)
+	defer w.done(p, uninstallLine, "after choosing space")
+	code := w.powershell("install space and create a repository", p.local(`
+$ErrorActionPreference = 'Stop'
+Get-Command git.exe | Out-Null
+$env:Path = $env:TEMP
+$env:GIT_CONFIG_NOSYSTEM = '1'
+$env:GIT_CONFIG_GLOBAL = 'NUL'
+$text = irm 'https://github.com/mingosx/mingos/releases/latest/download/install.ps1'
+iex "& { $text } install space"
+& "$env:LOCALAPPDATA\Programs\mingos\mingos.exe" space new --path "$env:USERPROFILE\..\repo"
+exit $LASTEXITCODE`))
+	head := filepath.Join(filepath.Dir(w.home), "repo", ".git", "HEAD")
+	if _, err := os.Stat(head); code != 0 || err != nil {
+		t.Errorf("space with Git only on the registry Path: exit %d, %v\n%s", code, err, w.out)
 	}
 }

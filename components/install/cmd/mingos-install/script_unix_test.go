@@ -8,9 +8,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -253,5 +255,93 @@ func TestAScriptCutShortRunsNothing(t *testing.T) {
 		p.mu.Lock()
 		p.asked = nil
 		p.mu.Unlock()
+	}
+}
+
+// Choosing space must not replace a working install if Git or the new program fails.
+func TestOnlyChoosingSpaceNeedsWorkingGit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for _, tool := range []string{"/bin/sh", "/bin/rm", "/bin/chmod", "/usr/bin/curl", "/usr/bin/uname", "/usr/bin/mktemp", "/usr/bin/sed"} {
+		if err := os.Symlink(tool, filepath.Join(w.aux, filepath.Base(tool))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"git", "brew", "xcode-select"} {
+		w.writeFile(filepath.Join(w.aux, name), []byte(`#!/bin/sh
+echo "${0##*/} $*" >>"${0%/*}/calls"
+case "${0##*/} $*" in
+"brew install git") exit 0 ;;
+"git --version"|"git version") [ -f "${0%/*}/ready" ] && echo "git version 2.46.1" ;;
+*) exit 1 ;;
+esac
+`), 0o755)
+	}
+	env := w.withPath(w.aux, "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
+	a, b := built(t, "A"), built(t, "B")
+	line := func(p *page, args string) result {
+		return w.run("/bin/sh", env, "-c", p.local(installLine+args))
+	}
+	if r := line(newPage(t, a.files, nil), ""); r.code != 0 {
+		t.Fatalf("plain install: %d, %s %s", r.code, r.stdout, r.stderr)
+	}
+	trace := filepath.Join(w.aux, "calls")
+	for _, file := range []string{trace, filepath.Join(w.home, ".mingos/bin/space.json"), filepath.Join(w.home, ".mingos/bin/mingos-space")} {
+		if _, err := os.Lstat(file); !os.IsNotExist(err) {
+			t.Fatalf("plain install left %s (%v)", file, err)
+		}
+	}
+
+	before := timeless(snapshot(w.home))
+	unchanged := func() {
+		t.Helper()
+		w.nothingLeft()
+		w.same(before, timeless(snapshot(w.home)), "failed selection changed the install")
+		v := w.run(w.rootPath(), env, "install", "--version").says(t, 0, installerProg)
+		if got := str(t, v, "commit"); got != a.commit {
+			t.Errorf("installer reports commit %s, want %s", got, a.commit)
+		}
+	}
+	p := newPage(t, b.files, nil)
+	const selectSpace = " -s -- install space"
+	r := line(p, selectSpace)
+	calls, err := os.ReadFile(trace)
+	if err != nil || !bytes.Contains(calls, []byte("git ")) {
+		t.Errorf("Git not tried: %q (%v)", calls, err)
+	}
+	var e struct{ Code, Message, Hint string }
+	if r.code != 3 || json.Unmarshal(r.stdout, &e) != nil || e.Code == "" || !strings.Contains(strings.ToLower(e.Message+e.Hint), "git") {
+		t.Errorf("want a Git failure, got %d, %s %s", r.code, r.stdout, r.stderr)
+	}
+	if runtime.GOOS == "darwin" {
+		if _, after, ok := strings.Cut(string(calls), "brew install git\n"); !ok || !strings.Contains(after, "git ") {
+			t.Errorf("want Git tried after brew succeeded, calls: %q", calls)
+		}
+	} else if !strings.Contains(e.Hint+e.Message, "https://git-scm.com/downloads") || strings.Contains(string(calls), "brew ") {
+		t.Errorf("want only the Git download page, got %s, calls: %q", r.stdout, calls)
+	}
+	unchanged()
+	w.writeFile(trace, nil, 0o644)
+	w.writeFile(filepath.Join(w.aux, "ready"), nil, 0o644)
+
+	broken := maps.Clone(b.files)
+	name := relName("mingos-space")
+	broken[name] = []byte("#!/bin/sh\nexit 7\n")
+	broken[sumsName] = bytes.Replace(b.files[sumsName], []byte(sha(b.files[name])), []byte(sha(broken[name])), 1)
+	r = line(newPage(t, broken, nil), selectSpace)
+	var failed struct{ Code string }
+	if r.code != 3 || json.Unmarshal(r.stdout, &failed) != nil || failed.Code != "release_wont_start" {
+		t.Errorf("want release_wont_start for space, got %d, %s %s", r.code, r.stdout, r.stderr)
+	}
+	unchanged()
+	if r := line(p, selectSpace); r.code != 0 {
+		t.Fatalf("choosing space with Git: %d, %s %s", r.code, r.stdout, r.stderr)
+	}
+	if got, err := os.ReadFile(trace); err != nil || bytes.Contains(got, []byte("brew ")) || bytes.Contains(got, []byte("xcode-select --install")) {
+		t.Errorf("Git already works, calls: %q (%v)", got, err)
+	}
+	v := w.run(w.rootPath(), env, "space", "--version").says(t, 0, "mingos-space")
+	if got := str(t, v, "commit"); got != b.commit {
+		t.Errorf("space reports commit %s, want %s", got, b.commit)
 	}
 }
