@@ -92,10 +92,7 @@ func (in Input) Run(o cli.Output, args []string) int {
 	})
 	record := func(op, path string) error {
 		e := spacecontract.Entry{Version: version, Action: op, ID: r.ID, Path: path}
-		if err := jsonl.Append(file, e); err != nil {
-			return cli.IOFailed("appending", file, err)
-		}
-		return nil
+		return jsonl.Append(file, e)
 	}
 	add := func(folders []spacecontract.Folder, err error) error {
 		if err != nil {

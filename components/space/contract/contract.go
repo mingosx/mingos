@@ -36,13 +36,13 @@ var Words = []cli.Word{{Name: Name, Description: "create, register and locate sp
 }}}
 
 var (
-	Codes     cli.Codes
-	duplicate = Codes.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
-	Missing   = Codes.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
-	Duplicate = Codes.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR")
-	multiple  = Codes.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
-	none      = Codes.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
-	absent    = Codes.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
+	Codes    cli.Codes
+	sameRole = Codes.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
+	Missing  = Codes.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
+	sameID   = Codes.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR")
+	multiple = Codes.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
+	none     = Codes.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
+	absent   = Codes.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
 )
 
 type Mark struct {
@@ -97,7 +97,7 @@ func List(file string) (Registry, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, cli.IOFailed("reading", file, err)
+		return nil, err
 	}
 	list := Registry{}
 	for _, id := range slices.Sorted(maps.Keys(r)) {
@@ -193,7 +193,7 @@ func (r Registry) CheckCopy(s Space) error {
 		a, _ := os.Stat(old.Path)
 		b, _ := os.Stat(s.Path)
 		if !os.SameFile(a, b) {
-			return Duplicate.Fail([]string{old.Path, s.Path}, "space %s is at both %s and %s", s.ID, old.Path, s.Path)
+			return sameID.Fail([]string{old.Path, s.Path}, "space %s is at both %s and %s", s.ID, old.Path, s.Path)
 		}
 	}
 	return nil
@@ -290,7 +290,7 @@ type Folder struct {
 }
 
 func duplicateFolder(role, a, b string) error {
-	return duplicate.Fail([]string{a, b}, "two folders for %s: %s and %s", role, a, b)
+	return sameRole.Fail([]string{a, b}, "two folders for %s: %s and %s", role, a, b)
 }
 
 // For unmarked directories keep whether they are empty: only an empty

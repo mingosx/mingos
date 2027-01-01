@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 type Version struct {
@@ -28,22 +30,29 @@ func Decode(data []byte, v any) error {
 func Read(file string, visit func([]byte) error) error {
 	data, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return cli.IOFailed("reading", file, err)
 	}
 	n := 0
 	for line := range bytes.Lines(data) {
 		n++
 		if line[len(line)-1] != '\n' {
-			return fmt.Errorf("line %d: missing final newline", n)
+			return cli.IOFailed("reading", file, fmt.Errorf("line %d: missing final newline", n))
 		}
 		if err := visit(line); err != nil {
-			return fmt.Errorf("line %d: %w", n, err)
+			return cli.IOFailed("reading", file, fmt.Errorf("line %d: %w", n, err))
 		}
 	}
 	return nil
 }
 
 func Append(file string, record any) error {
+	if err := appendRecord(file, record); err != nil {
+		return cli.IOFailed("appending", file, err)
+	}
+	return nil
+}
+
+func appendRecord(file string, record any) error {
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
