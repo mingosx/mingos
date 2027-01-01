@@ -29,7 +29,7 @@ Windows：
 
 ## 装、更新
 
-第一次只装本体。再贴同一行会更新本体和已装的组件。先跟他说一声，从 GitHub 上 mingosx/mingos 的最新发布取，装到上面那个路径和他家目录下的 `.mingos`。命令所在的目录不在 PATH 里的，往他的终端配置里加一行（Windows 上是用户级 Path 加一项）。涉及仓库组件时先说清下面的 Git 安排。等他回一句，再跑。
+第一次只装本体。再贴同一行会更新本体和已装的组件。先跟他说一声，从 GitHub 上 mingosx/mingos 的最新发布取，装到上面那个路径和他家目录下的 `.mingos`。命令所在的目录不在 PATH 里的，往他的终端配置里加一行（Windows 上是用户级 Path 加一项）。普通安装和更新不查 Git，即使已装仓库组件也一样。等他回一句，再跑。
 
 macOS、Linux：
 
@@ -51,7 +51,7 @@ irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex
 
 选装前读 `mingos install --help`，只选这版 `--components` 列出的组件。旧版没列出就建议更新本体，更新后重新查帮助。仍未列出就停下说明。
 
-先说清仓需要 Git，能用就沿用。缺时 Mac 会用 Homebrew 安装，没有 Homebrew 就请系统弹安装窗口。Windows 会用 winget 安装，Linux 只给下载地址。**等他答应选装再跑。**
+只有这次选装 `space`（含多选和 `all`）时，才提前说清仓需要 Git，能用就沿用。缺时 Mac 会用 Homebrew 安装，没有 Homebrew 就请系统弹安装窗口。Windows 会用 winget 安装，Linux 只给下载地址。**等他答应选装再跑。**
 
 - macOS、Linux 把上面安装行末尾的 `| sh` 换成 `| sh -s -- install space`。
 - Windows 在上面安装行的 `irm` 前加 `$text = `，末尾的 `| iex` 换成 `-ErrorAction Stop`，在同一次 PowerShell 调用里拿到非空脚本后再跑 `iex "& { $text } install space"`。

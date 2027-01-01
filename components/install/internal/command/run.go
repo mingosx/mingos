@@ -111,7 +111,6 @@ func runInstall(in Input, values map[string]string, terminal bool) (install.Resu
 		return install.Result{}, err
 	}
 	return selection.Install(rel, func(programs []layout.Program) error {
-		needsGit := false
 		for _, p := range programs {
 			if p.Manifest == "" {
 				continue
@@ -119,9 +118,8 @@ func runInstall(in Input, values map[string]string, terminal bool) (install.Resu
 			if err := rel.Try(p.Name, in.Env, versionLimit); err != nil {
 				return err
 			}
-			needsGit = needsGit || p.Name == contract.ProgramOf(spacecontract.Name)
 		}
-		if needsGit {
+		if selection.Requested(spacecontract.Name) {
 			return gittool.Ensure(in.PathList, in.Env, terminal)
 		}
 		return nil

@@ -97,12 +97,17 @@ func (c Config) Selection() (Selection, error) {
 	return s, nil
 }
 
+// Requested checks the explicit selection, before adding registered components.
+func (s Selection) Requested(name string) bool {
+	return s.config.Components == "all" || slices.Contains(s.names, name)
+}
+
 // Only the manifest says a component is installed. An uninstall may have
 // removed it but been unable to remove a program still running.
 func (s Selection) programs() ([]layout.Program, error) {
 	var selected []layout.Program
 	for _, p := range s.config.Places.Programs {
-		if name := p.OptionalName(); name != "" && s.config.Components != "all" && !slices.Contains(s.names, name) {
+		if name := p.OptionalName(); name != "" && !s.Requested(name) {
 			if _, err := os.Lstat(p.Manifest); errors.Is(err, fs.ErrNotExist) {
 				continue
 			} else if err != nil {
