@@ -5,11 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/components/install/internal/layout"
 	"github.com/mingosx/mingos/components/install/internal/release"
 	"github.com/mingosx/mingos/root/contract"
+	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
 )
 
@@ -25,19 +28,22 @@ func put(t *testing.T, c Config, rel release.Release) {
 	holdsAll(t, c, rel)
 }
 
-// holdsAll checks that the programs are rel's and that the manifest is the one
-// of its installer, in this home.
+// holdsAll reads the installed programs and the words they register.
 func holdsAll(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
-	holds(t, c.command(), rel.Files["mingos"])
-	holds(t, c.installer(), rel.Files["mingos-install"])
-	data, err := os.ReadFile(c.manifest())
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, bad := contract.Decode(data)
-	if bad != nil || m.Program != c.installer() || len(m.Words) != 1 || m.Words[0].Description != wordOf(rel.Commit) {
-		t.Fatalf("the manifest %s (%v); want %s and the word of %s", data, bad, c.installer(), rel.Commit)
+	for _, p := range c.Places.Programs {
+		holds(t, p.Path, rel.Files[p.Name])
+		if p.Manifest == "" {
+			continue
+		}
+		data, err := os.ReadFile(p.Manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, bad := contract.Decode(data)
+		if bad != nil || m.Program != p.Path || len(m.Words) != 1 || m.Words[0].Name != strings.TrimPrefix(p.Name, "mingos-") || m.Words[0].Description != wordOf(rel.Commit) {
+			t.Fatalf("the manifest %s (%v); want %s and the word of %s", data, bad, p.Path, rel.Commit)
+		}
 	}
 }
 
@@ -210,4 +216,50 @@ func TestAnUninstallLeavesTheDirectoriesEveryProgramShares(t *testing.T) {
 		t.Fatal(err)
 	}
 	onlyShared(t, dir)
+}
+
+// Adding components must neither strand an earlier one on an older release nor install any unasked for.
+func TestAnInstallUpdatesRegisteredComponentsAndAddsOnlyTheChosenOnes(t *testing.T) {
+	base := homeIn(t, t.TempDir())
+	c := choose(base, "blue", "red", "green", "gold")
+	for _, step := range []struct {
+		commit, selection string
+		want              []string
+	}{
+		{"A", "blue", []string{"blue"}},
+		{"B", "red,gold", []string{"blue", "red", "gold"}},
+		{"C", "all", []string{"blue", "red", "green", "gold"}},
+	} {
+		c.Components = step.selection
+		rel := releaseOf(step.commit)
+		if _, err := Install(c.of(step.commit), rel); err != nil {
+			t.Fatal(err)
+		}
+		want := choose(base, step.want...)
+		holdsAll(t, want, rel)
+		files := want.files()
+		for _, path := range c.files() {
+			if slices.Contains(files, path) {
+				continue
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Errorf("%s: unasked for %s: %v", step.selection, path, err)
+			}
+		}
+	}
+}
+
+// A mistake in one name must not silently install the other components.
+func TestAnInvalidSelectionInstallsNothing(t *testing.T) {
+	for _, selection := range []string{"blue,unknown", "blue,", "all,blue"} {
+		dir := t.TempDir()
+		c := choose(homeIn(t, dir), "blue")
+		before := tree(t, dir)
+		c.Components = selection
+		_, err := Install(c.of("A"), releaseOf("A"))
+		if e, ok := errors.AsType[*cli.Error](err); !ok || e.Code != "usage" {
+			t.Errorf("%q: got %v; want usage", c.Components, err)
+		}
+		sameTree(t, before, tree(t, dir))
+	}
 }

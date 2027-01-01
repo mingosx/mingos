@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/components/install/internal/layout"
@@ -36,7 +37,20 @@ func configOf(t *testing.T, dir string) Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Config{Places: places}
+	c := Config{Places: places}
+	c.Places.Programs = []layout.Program{*c.program("mingos-install"), places.Command()}
+	return c
+}
+
+// choose adds optional programs to the release table before the command.
+func choose(c Config, names ...string) Config {
+	bin := filepath.Dir(c.installer())
+	for _, name := range names {
+		program := "mingos-" + name
+		p := layout.Program{Name: program, Path: filepath.Join(bin, program+layout.Exe), Manifest: filepath.Join(bin, name+".json")}
+		c.Places.Programs = slices.Insert(c.Places.Programs, len(c.Places.Programs)-1, p)
+	}
+	return c
 }
 
 // homeIn is configOf's with the shared directories and a user's PATH (startUp).
@@ -93,7 +107,11 @@ func (c Config) files() (files []string) {
 // are its own.
 func (c Config) of(commit string) Config {
 	c.Places.Programs = slices.Clone(c.Places.Programs)
-	c.program("mingos-install").Words = []cli.Word{{Name: "install", Description: wordOf(commit)}}
+	for i, p := range c.Places.Programs {
+		if p.Manifest != "" {
+			c.Places.Programs[i].Words = []cli.Word{{Name: strings.TrimPrefix(p.Name, "mingos-"), Description: wordOf(commit)}}
+		}
+	}
 	return c
 }
 
@@ -105,12 +123,13 @@ func wordOf(commit string) string { return "the word of " + commit }
 const rootPackage = "github.com/mingosx/mingos/root/cmd/mingos"
 
 // releaseOf is a judged release: a root that is only its build information,
-// and an installer that is a short text, since nothing here runs or reads it.
+// and components that are short texts, since nothing here runs them.
 func releaseOf(commit string) release.Release {
-	return release.Release{Commit: commit, Files: map[string][]byte{
-		"mingos":         goProgram(rootPackage, commit),
-		"mingos-install": []byte("mingos-install of " + commit + "\n"),
-	}}
+	files := map[string][]byte{"mingos": goProgram(rootPackage, commit)}
+	for _, name := range []string{"mingos-install", "mingos-blue", "mingos-red", "mingos-gold", "mingos-green"} {
+		files[name] = []byte(name + " of " + commit + "\n")
+	}
+	return release.Release{Commit: commit, Files: files}
 }
 
 // goProgram is a program of this module as Go's own reader of build

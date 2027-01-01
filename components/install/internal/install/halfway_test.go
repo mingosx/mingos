@@ -91,3 +91,26 @@ func onlyLeft(t *testing.T, c Config, path string, err error) {
 		t.Errorf("%s; want details.files to name %s with %q", details, path, said.Err)
 	}
 }
+
+// A program still open during an uninstall must not bring its word back on the next install.
+func TestAProgramLeftWithoutItsManifestIsNotReinstalled(t *testing.T) {
+	c := choose(homeIn(t, t.TempDir()), "blue")
+	c.Components = "blue"
+	put(t, c, releaseOf("A"))
+	p := c.program("mingos-blue")
+	unpin := pin(t, p.Path)
+	_, err := Uninstall(c)
+	if e, ok := errors.AsType[*cli.Error](err); !ok || e.Code != "not_removed" {
+		t.Fatalf("got %v; want not_removed", err)
+	}
+	onlyLeft(t, c, p.Path, err)
+	unpin()
+	c.Components = ""
+	if _, err := Install(c.of("B"), releaseOf("B")); err != nil {
+		t.Fatal(err)
+	}
+	holds(t, c.command(), releaseOf("B").Files["mingos"])
+	if _, err := os.Lstat(p.Manifest); !os.IsNotExist(err) {
+		t.Errorf("manifest returned: %s (%v)", p.Manifest, err)
+	}
+}

@@ -17,18 +17,18 @@ type job struct {
 	word    string
 	done    Outcome
 	release string
+	extra   string
 	steps   func(*testing.T, Config) []func() error
 }
 
 var jobs = map[string]job{
-	"a first install": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) []func() error {
+	"a first install": {"install", AlreadyInstalled, "B", "", func(t *testing.T, c Config) []func() error {
 		return installSteps(t, c, "B")
 	}},
-	"an update": {"install", AlreadyInstalled, "B", func(t *testing.T, c Config) []func() error {
-		put(t, c, releaseOf("A"))
+	"an update": {"install", AlreadyInstalled, "B", "blue", func(t *testing.T, c Config) []func() error {
 		return installSteps(t, c, "B")
 	}},
-	"an uninstall": {"uninstall", AlreadyUninstalled, "A", func(t *testing.T, c Config) []func() error {
+	"an uninstall": {"uninstall", AlreadyUninstalled, "A", "", func(t *testing.T, c Config) []func() error {
 		put(t, c, releaseOf("A"))
 		return new(UninstallResult).removal(c)
 	}},
@@ -83,6 +83,12 @@ func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote
 	dir := t.TempDir()
 	c := homeIn(t, dir)
 	before := tree(t, dir)
+	if j.extra != "" {
+		c = choose(c, j.extra)
+		c.Components = j.extra
+		put(t, c, releaseOf("A"))
+		c.Components = ""
+	}
 	steps := j.steps(t, c)
 	all = len(steps)
 	file := ""
@@ -108,6 +114,11 @@ func (j job) stopped(t *testing.T, n int, cut bool, line string) (all int, wrote
 		}
 	}
 	noBrokenManifest(t, c)
+	if j.extra != "" {
+		if _, err := os.Stat(c.program("mingos-" + j.extra).Manifest); err != nil {
+			t.Errorf("a bare update would forget %s: %v", j.extra, err)
+		}
+	}
 	if root, _ := os.ReadFile(c.command()); bytes.Equal(root, releaseOf(j.release).Files["mingos"]) {
 		holdsAll(t, c, releaseOf(j.release))
 	}
