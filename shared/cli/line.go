@@ -10,6 +10,7 @@ import (
 // Word is one word of a program. One that takes an argument names it here,
 // Argument: "TEXT", as the help is to show it; Line.Argument then holds it.
 type Word struct {
+	Actions     []Word   `json:"actions,omitempty"`
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
 	Argument    string   `json:"argument,omitempty"` // "" when it takes none; there is no second and no optional one

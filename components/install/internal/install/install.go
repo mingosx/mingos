@@ -53,7 +53,8 @@ type Config struct {
 	Shell   string // SHELL
 	ZDotDir string // ZDOTDIR
 	// On Windows, the key below HKEY_CURRENT_USER that holds the user's Path.
-	PathKey string
+	PathKey    string
+	Components string
 }
 
 // Outcome is how an install or uninstall ended.
