@@ -287,11 +287,7 @@ func TestSpace(t *testing.T) {
 		repo := root
 		if runtime.GOOS != "windows" {
 			repo = w.TempDir()
-			link, lower := filepath.Join(root, ".GIT"), filepath.Join(root, ".git")
-			w.check(os.Symlink(filepath.Join(repo, ".git"), link))
-			if _, err := os.Lstat(lower); os.IsNotExist(err) {
-				w.check(os.Rename(link, lower))
-			}
+			w.check(os.Symlink(filepath.Join(repo, ".git"), filepath.Join(root, ".git")))
 		}
 		w.git(repo, "init")
 		w.git(repo, "config", "--local", "core.longpaths", "false")

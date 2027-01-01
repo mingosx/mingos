@@ -2,6 +2,7 @@ package command
 
 import (
 	"cmp"
+	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"os"
@@ -21,7 +22,6 @@ type Input struct {
 	spacecontract.Context
 	Base   basedir.Env
 	CwdErr error
-	NewID  func() string
 }
 
 var (
@@ -184,7 +184,7 @@ func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese 
 		err = in.init(r, hasGit)
 	}
 	if err == nil && id == "" {
-		r.ID = in.NewID()
+		r.ID = rand.Text()
 		err = mark(root, spacecontract.Name, r.ID)
 	}
 	return folders, err
@@ -207,9 +207,7 @@ func (in Input) init(r *result, hasGit bool) error {
 			return err
 		}
 		if _, err := in.Git(r.Path, "config", "--local", "core.longpaths", "true"); err != nil {
-			e := cli.IOFailed("setting core.longpaths in", r.Path, err)
-			e.Hint = "fix the error, then run git config --local core.longpaths true and mingos space add . in that directory. Repeat the original mingos space new command"
-			return e
+			return err
 		}
 		r.Note = "No commits yet. There is no history until the first commit. Ask before committing."
 	}
@@ -263,9 +261,6 @@ func mark(root, role, id string) error {
 	if err != nil && !os.IsExist(err) {
 		return cli.IOFailed("creating", dir, err)
 	}
-	data, err := json.Marshal(spacecontract.Mark{Version: version, Role: role, ID: id})
-	if err != nil {
-		return cli.IOFailed("encoding", dir, err)
-	}
+	data, _ := json.Marshal(spacecontract.Mark{Version: version, Role: role, ID: id})
 	return create(root, filepath.Join(basedir.MarkDir, "identity.json"), append(data, '\n'), false)
 }
