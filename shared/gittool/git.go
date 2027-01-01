@@ -17,13 +17,24 @@ import (
 var Unavailable = cli.Code{Code: "git_unavailable", Meaning: "Git is unavailable", Hint: "install Git from https://git-scm.com/downloads and try again"}
 var missing = Unavailable.Fail(nil, "could not run Git")
 
+func Find(pathList string, env []string) (string, error) {
+	return run(pathList, env, false, "git", "--version")
+}
+
 func run(pathList string, env []string, terminal bool, name string, args ...string) (string, error) {
+	dirs, program := filepath.SplitList(pathList), name
+	if runtime.GOOS == "windows" {
+		program += ".exe"
+		if name == "git" {
+			dirs = append(dirs, basedir.GitPaths(env)...)
+		}
+	}
 	var failure error = missing
-	for _, dir := range filepath.SplitList(pathList) {
+	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
-		p := filepath.Join(dir, name+ext)
+		p := filepath.Join(dir, program)
 		if st, err := os.Lstat(p); os.IsNotExist(err) || err == nil && st.IsDir() {
 			continue
 		}
