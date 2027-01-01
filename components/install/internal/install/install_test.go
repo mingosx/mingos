@@ -228,8 +228,12 @@ func TestAnInstallUpdatesRegisteredComponentsAndAddsOnlyTheChosenOnes(t *testing
 	}{
 		{"A", "blue", []string{"blue"}},
 		{"B", "red,gold", []string{"blue", "red", "gold"}},
+		{"bare", "", []string{"blue", "red", "gold"}},
 		{"C", "all", []string{"blue", "red", "green", "gold"}},
 	} {
+		if step.selection == "" {
+			write(t, c.program("mingos-blue").Manifest, "{")
+		}
 		c.Components = step.selection
 		rel := releaseOf(step.commit)
 		if _, err := Install(c.of(step.commit), rel); err != nil {

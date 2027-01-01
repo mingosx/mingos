@@ -22,7 +22,7 @@ func TestMain(m *testing.M) { testseal.Main(m) }
 
 type spaceWorld struct {
 	*testing.T
-	bin, home string
+	bin, home, tools string
 }
 
 func (w spaceWorld) check(err error) {
@@ -52,6 +52,7 @@ func (w spaceWorld) command(bin string, args ...string) *exec.Cmd {
 func (w spaceWorld) git(dir string, args ...string) string {
 	w.Helper()
 	cmd := w.command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(cmd.Env, "GIT_DIR="+filepath.Join(dir, ".git"), "GIT_WORK_TREE="+dir)
 	out, err := cmd.Output()
 	if err != nil {
 		w.Fatalf("git %q: %v, %s", args, err, out)
@@ -74,6 +75,7 @@ func (w spaceWorld) run(code string, args ...string) spaceAnswer {
 	w.Helper()
 	cmd := w.command(w.bin, append([]string{"space"}, args...)...)
 	cmd.Dir = w.home
+	cmd.Env = append(cmd.Env, "PATH="+w.tools)
 	if args[0] == "new" {
 		cmd.Env = append(cmd.Env, "GIT_DIR="+filepath.Join(w.home, "elsewhere"))
 	}
@@ -84,6 +86,9 @@ func (w spaceWorld) run(code string, args ...string) spaceAnswer {
 	exit := 0
 	if code != "" {
 		exit = 3
+	}
+	if _, failed := err.(*exec.ExitError); err != nil && !failed {
+		w.Fatalf("space %q: %v", args, err)
 	}
 	if json.Unmarshal(out, &got) != nil || got.Program != "mingos-space" || cmd.ProcessState.ExitCode() != exit || got.Code != code || stderr.Len() != 0 {
 		w.Fatalf("space %q: want exit %d, code %q; got %v, stdout %q, stderr %q", args, exit, code, err, out, &stderr)
@@ -148,7 +153,14 @@ const spaceMark = ".mingos/identity.json"
 
 // Each command must find the same space after the previous process has left.
 func TestSpace(t *testing.T) {
-	build := spaceWorld{t, filepath.Join(t.TempDir(), "mingos-space.exe"), t.TempDir()}
+	build := spaceWorld{t, filepath.Join(t.TempDir(), "mingos-space.exe"), t.TempDir(), t.TempDir()}
+	git, err := exec.LookPath("git")
+	build.check(err)
+	if runtime.GOOS == "windows" {
+		build.tools = filepath.Dir(git)
+	} else {
+		build.check(os.Symlink(git, filepath.Join(build.tools, "git")))
+	}
 	if out, err := build.command("go", "build", "-buildvcs=false", "-o", build.bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
@@ -158,7 +170,7 @@ func TestSpace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			check(spaceWorld{t, build.bin, home}, filepath.Join(home, "mingos"))
+			check(spaceWorld{t, build.bin, home, build.tools}, filepath.Join(home, "mingos"))
 		})
 	}
 	// A first-time user must find every folder again and keep the same ID after removal.
@@ -221,6 +233,12 @@ func TestSpace(t *testing.T) {
 		old, moved := filepath.Join(root, "Materials/Reminders"), filepath.Join(root, "Materials/Misc/Today")
 		w.check(os.Mkdir(filepath.Dir(moved), 0755))
 		w.check(os.Rename(old, moved))
+		project := filepath.Join(root, "Projects/Solo")
+		w.check(os.Mkdir(project, 0755))
+		w.git(project, "init")
+		for _, dir := range []string{"Projects/Solo/Tasks", "Materials/Misc/Deep/Tasks"} {
+			w.check(os.CopyFS(filepath.Join(root, dir), os.DirFS(moved)))
+		}
 		w.run("", "new")
 		if a := w.run("", "folder", "reminders"); a.Path != moved {
 			w.Errorf("wanted %s, got %s", moved, a.raw)
@@ -228,6 +246,8 @@ func TestSpace(t *testing.T) {
 		if _, err := os.Lstat(old); !os.IsNotExist(err) {
 			w.Errorf("a second reminders folder at %s: %v", old, err)
 		}
+		w.check(os.CopyFS(old, os.DirFS(moved)))
+		w.run("duplicate_folder", "folder", "reminders")
 	})
 	// Adding a populated directory must not silently rebuild or replace the owner's files.
 	test("only_fill_on_request", func(w spaceWorld, root string) {
@@ -249,24 +269,33 @@ func TestSpace(t *testing.T) {
 				w.Errorf("add also created %s", p)
 			}
 		}
+		for _, dir := range []string{root, refs} {
+			w.read(filepath.Join(dir, spaceMark))
+		}
 		registered := w.tree(root)
 		got := w.run("", "new", "--language", "zh")
 		if !strings.Contains(got.raw, "Unknown") {
 			w.Errorf("unknown directory not reported: %s", got.raw)
 		}
 		w.preserved(root, registered, true)
-		w.read(filepath.Join(root, "资料箱/待办", spaceMark))
-		marks := 0
-		for p := range w.tree(root) {
-			if strings.HasSuffix(p, filepath.FromSlash("/"+spaceMark)) {
-				marks++
+		added := w.tree(root)
+		for p := range registered {
+			delete(added, p)
+		}
+		for _, d := range strings.Fields("保险箱 武器库 工作区 资料箱 资料箱/待办 资料箱/记忆 资料箱/议题 资料箱/笔记 资料箱/调研 资料箱/收藏 资料箱/附件 资料箱/图表 资料箱/模板") {
+			for _, suffix := range []string{"", ".mingos", spaceMark} {
+				p := filepath.Join(root, d, suffix)
+				if _, ok := added[p]; !ok {
+					w.Errorf("missing %s", p)
+				}
+				delete(added, p)
 			}
 		}
-		if marks != 15 {
-			w.Errorf("filled space has %d identities, want 15", marks)
-		}
-		if _, err := os.Lstat(filepath.Join(root, "案例库")); !os.IsNotExist(err) {
-			w.Errorf("did not reuse References: %v", err)
+		delete(added, filepath.Join(root, ".gitattributes"))
+		for p := range added {
+			if g := filepath.Join(root, ".git"); p != g && !strings.HasPrefix(p, g+string(filepath.Separator)) {
+				w.Errorf("unexpected %s", p)
+			}
 		}
 		done := w.tree(w.home)
 		w.run("", "new", "--language", "zh")
@@ -286,7 +315,14 @@ func TestSpace(t *testing.T) {
 	// Someone using the old ID must never be sent to a new space at the same address.
 	test("lost_identity", func(w spaceWorld, root string) {
 		old := w.run("", "new").ID
-		w.check(os.Remove(filepath.Join(root, spaceMark)))
+		mark := filepath.Join(root, spaceMark)
+		w.check(os.WriteFile(mark, []byte("{"), 0600))
+		before := w.tree(w.home)
+		if a := w.run("io_failed", "add", root); !strings.Contains(a.Message, mark) {
+			w.Errorf("missing damaged path: %s", a.raw)
+		}
+		w.preserved(w.home, before, false)
+		w.check(os.Remove(mark))
 		id := w.run("", "add", root).ID
 		if old == "" || id == "" || id == old {
 			w.Fatalf("IDs before and after losing identity: %q, %q", old, id)
@@ -300,7 +336,9 @@ func TestSpace(t *testing.T) {
 		id := w.run("", "add", root).ID
 		other := filepath.Join(w.home, "copy")
 		w.check(os.CopyFS(other, os.DirFS(root)))
+		before := w.tree(w.home)
 		a := w.run("duplicate_space", "add", other)
+		w.preserved(w.home, before, false)
 		for _, s := range []string{root, other, "identity.json", "space add"} {
 			if !strings.Contains(a.Message+a.Hint, s) {
 				w.Errorf("duplicate report lacks %q: %s", s, a.raw)
@@ -313,14 +351,15 @@ func TestSpace(t *testing.T) {
 		lost := w.run("", "new").ID
 		w.check(os.Rename(root, filepath.Join(w.home, "moved")))
 		a := w.run("space_missing", "current")
-		if strings.Contains(a.Hint, "space new") {
+		if strings.Contains(a.raw, "space new") {
 			w.Errorf("offered to recreate missing space: %s", a.raw)
 		}
 		id := w.run("", "new", "--path", filepath.Join(w.home, "other")).ID
 		for _, args := range [][]string{{"current"}, {"folder", "reminders"}} {
 			a = w.run("multiple_spaces", args...)
 			if lost == "" || id == "" || !strings.Contains(a.raw, lost) || !strings.Contains(a.raw, id) ||
-				strings.Contains(a.Hint, "--space") != (args[0] == "folder") {
+				args[0] == "current" && (strings.Contains(a.raw, "--space") || strings.TrimSpace(a.Hint) == "") ||
+				args[0] == "folder" && !regexp.MustCompile("folder.*--space[= ]").MatchString(a.Hint) {
 				w.Errorf("%v: expected a choice between %s and %s: %s", args, lost, id, a.raw)
 			}
 		}
@@ -336,13 +375,21 @@ func TestSpace(t *testing.T) {
 		}
 		first, last, _ := bytes.Cut(data, []byte("\n"))
 		var entry map[string]any
-		w.check(json.Unmarshal(last, &entry))
+		for _, record := range [][]byte{first, last} {
+			entry = nil
+			w.check(json.Unmarshal(record, &entry))
+			if entry["min_reader_version"] != float64(1) || entry["min_writer_version"] != float64(1) {
+				w.Errorf("missing versions: %s", record)
+			}
+		}
 		bad := func(tail []byte, detail string) {
 			broken := bytes.Join([][]byte{first, tail}, []byte("\n"))
 			w.check(os.WriteFile(file, broken, 0600))
+			before := w.tree(w.home)
 			a := w.run("io_failed", "add", root)
+			w.preserved(w.home, before, false)
 			if !strings.Contains(a.Message, file) || !regexp.MustCompile(`\b2\b`).MatchString(strings.ReplaceAll(a.Message, file, "")) ||
-				!strings.Contains(a.Message, detail) || !bytes.Equal(w.read(file), broken) {
+				detail != "" && (!strings.Contains(a.Message, detail) || !strings.Contains(strings.ToLower(a.Message), "version") || strings.Contains(a.Message, "[]")) {
 				w.Errorf("expected line 2 diagnostic and unchanged file: %s", a.raw)
 			}
 		}

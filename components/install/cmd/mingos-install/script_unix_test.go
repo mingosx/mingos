@@ -310,12 +310,12 @@ esac
 		t.Errorf("Git not tried: %q (%v)", calls, err)
 	}
 	var e struct{ Code, Message, Hint string }
-	if r.code != 3 || json.Unmarshal(r.stdout, &e) != nil || e.Code == "" || !strings.Contains(strings.ToLower(e.Message+e.Hint), "git") {
+	if r.code != 3 || json.Unmarshal(r.stdout, &e) != nil || e.Code != "git_unavailable" || !strings.Contains(strings.ToLower(e.Message+e.Hint), "git") {
 		t.Errorf("want a Git failure, got %d, %s %s", r.code, r.stdout, r.stderr)
 	}
 	if runtime.GOOS == "darwin" {
-		if _, after, ok := strings.Cut(string(calls), "brew install git\n"); !ok || !strings.Contains(after, "git ") {
-			t.Errorf("want Git tried after brew succeeded, calls: %q", calls)
+		if before, after, ok := strings.Cut(string(calls), "brew install git\n"); !ok || !strings.Contains(before, "git ") || !strings.Contains(after, "git ") {
+			t.Errorf("want Git tried before and after brew succeeded, calls: %q", calls)
 		}
 	} else if !strings.Contains(e.Hint+e.Message, "https://git-scm.com/downloads") || strings.Contains(string(calls), "brew ") {
 		t.Errorf("want only the Git download page, got %s, calls: %q", r.stdout, calls)

@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -34,6 +35,13 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 	errs, start := filepath.Join(w.aux, "stderr"), filepath.Join(w.aux, "start")
 	w.writeFile(start, []byte("#!/bin/sh\nSHELL=$AS exec \"$@\" </dev/null 2>'"+errs+"'\n"), 0o755)
 	const zsh, fish, bare = "/bin/zsh", "/usr/bin/fish", "/usr/bin:/bin"
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(git, filepath.Join(w.aux, "git")); err != nil {
+		t.Fatal(err)
+	}
 	said := map[string]string{}
 	for _, r := range []struct {
 		name, program string
@@ -52,6 +60,7 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		{"bare", w.rootPath(), nil, zsh, bare, 2, "", 0, nil},
 		{"a wrong word", w.rootPath(), []string{"frob"}, zsh, bare, 2, "✗ ", 0, []string{"fatal: ", "frob", "hint: ", "word_not_found"}},
 		{"a wrong option to the installer", installer, []string{"install", "--frob"}, zsh, bare, 2, "✗ the install did not finish", 0, []string{"fatal: ", "frob", "hint: ", "mingos install --help", "usage"}},
+		{"new space", filepath.Join(dir, relName("mingos-space")), []string{"space", "new"}, zsh, w.aux, 0, "✓ ", 0, []string{"commit", "history"}},
 		{"uninstall", installer, []string{"uninstall"}, zsh, bare, 0, "✓ ", 0, []string{".zshrc", filepath.Join(w.home, ".mingos") + "\n"}},
 	} {
 		argv := append([]string{"-q", "/dev/null", start, r.program}, r.args...)
