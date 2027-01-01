@@ -235,13 +235,13 @@ func TestSpace(t *testing.T) {
 	test("enclosing", func(w spaceWorld, root string) {
 		a := w.run("", "new").ID
 		other := filepath.Join(w.home, "other")
-		b := w.run("", "new", "--path", other).ID
+		w.run("", "new", "--path", other)
 		w.run("", "remove", a)
 		if runtime.GOOS != "windows" {
-			link := filepath.Join(root, "Projects", "alias")
-			w.check(os.Symlink(filepath.Join(other, "Projects"), link))
-			if got := w.from(link, "", "current"); got.ID != b {
-				w.Errorf("shell alias points into %s: %s", other, got.raw)
+			link := filepath.Join(other, "Projects", "alias")
+			w.check(os.Symlink(filepath.Join(root, "Projects"), link))
+			if got := w.from(link, "", "current"); got.ID != a || got.Path != root || got.Source != "current" {
+				w.Errorf("shell alias points into %s: %s", root, got.raw)
 			}
 		}
 		project, tree := filepath.Join(root, "Projects", "nested"), filepath.Join(w.home, "checkout")
@@ -267,11 +267,13 @@ func TestSpace(t *testing.T) {
 		}
 		w.git(repo, "init")
 		w.git(repo, "config", "--local", "core.longpaths", "false")
-		dir := filepath.Join(repo, ".git")
-		before := w.tree(dir)
+		// The link and its destination can change independently.
+		for _, base := range slices.Compact([]string{root, repo}) {
+			dir := filepath.Join(base, ".git")
+			defer w.preserved(dir, w.tree(dir), false)
+		}
 		w.run("", "add", root)
 		w.run("", "new")
-		w.preserved(dir, before, false)
 	})
 	// A renamed collection must not send its owner's cases into history.
 	test("renamed_references", func(w spaceWorld, root string) {
