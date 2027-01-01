@@ -261,7 +261,8 @@ func TestSpace(t *testing.T) {
 		before := w.tree(w.home)
 		w.run("not_empty", "new")
 		w.preserved(w.home, before, false)
-		w.run("", "add", root)
+		id := w.run("", "add", root).ID
+		w.list(spaceItem{id, root, false})
 		w.preserved(w.home, before, true)
 		for p := range w.tree(root) {
 			if _, old := before[p]; !old && p != filepath.Join(root, ".mingos") && p != filepath.Join(root, spaceMark) &&
@@ -273,11 +274,14 @@ func TestSpace(t *testing.T) {
 			w.read(filepath.Join(dir, spaceMark))
 		}
 		registered := w.tree(root)
+		registry := filepath.Join(w.home, ".mingos/space")
+		listed := w.tree(registry)
 		got := w.run("", "new", "--language", "zh")
 		if !strings.Contains(got.raw, "Unknown") {
 			w.Errorf("unknown directory not reported: %s", got.raw)
 		}
 		w.preserved(root, registered, true)
+		w.preserved(registry, listed, false)
 		added := w.tree(root)
 		for p := range registered {
 			delete(added, p)
@@ -367,10 +371,19 @@ func TestSpace(t *testing.T) {
 	// A truncated or newer entry must not be overwritten by an older writer.
 	test("registry", func(w spaceWorld, root string) {
 		id := w.run("", "new").ID
-		w.run("", "remove", id)
 		file := filepath.Join(w.home, ".mingos/space/spaces.jsonl")
-		data := w.read(file)
-		if bytes.Count(data, []byte("\n")) != 2 || data[len(data)-1] != '\n' {
+		appended := func(action, args string) []byte {
+			before := w.tree(file)[file]
+			w.run("", action, args)
+			after := w.tree(file)[file]
+			tail, ok := strings.CutPrefix(after.data, before.data)
+			if !os.SameFile(before.info, after.info) || !ok || strings.Count(tail, "\n") != 1 || !strings.HasSuffix(tail, "\n") {
+				w.Fatalf("%s did not append a complete record to the original file", action)
+			}
+			return []byte(after.data)
+		}
+		data := appended("remove", id)
+		if bytes.Count(data, []byte("\n")) != 2 {
 			w.Fatalf("expected two complete records: %q", data)
 		}
 		first, last, _ := bytes.Cut(data, []byte("\n"))
@@ -401,9 +414,10 @@ func TestSpace(t *testing.T) {
 		w.check(err)
 		original := append(bytes.Join([][]byte{first, newer}, []byte("\n")), '\n')
 		w.check(os.WriteFile(file, original, 0600))
+		listed := w.tree(file)
 		w.list()
-		if !bytes.Equal(w.read(file), original) {
-			w.Error("list rewrote a newer record")
-		}
+		w.preserved(file, listed, false)
+		appended("add", root)
+		w.list(spaceItem{id, root, false})
 	})
 }
