@@ -2,15 +2,20 @@
 package contract
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/shared/gittool"
 	"github.com/mingosx/mingos/shared/jsonl"
 )
 
@@ -25,19 +30,19 @@ var Words = []cli.Word{{Name: Name, Description: "create, register and locate sp
 	{Name: "list", Description: "list registered spaces including missing ones"},
 	{Name: "remove", Argument: "ID", Description: "forget a space on this machine, leaving its files alone"},
 	{Name: "current", Description: "locate the enclosing space or the sole registered space"},
-	{Name: "folder", Argument: "ROLE", Description: "locate a folder by role: " + strings.Join(Roles(), ", "), Options: []cli.Option{
+	{Name: "folder", Argument: "ROLE", Description: "locate a folder by role: " + strings.Join(roles, ", "), Options: []cli.Option{
 		{Name: "--space", Value: "ID", Optional: true, Description: "use this registered space instead of the current one"},
 	}},
 }}}
 
 var (
-	Codes           cli.Codes
-	DuplicateFolder = Codes.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
-	Missing         = Codes.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
-	Duplicate       = Codes.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR")
-	multiple        = Codes.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
-	none            = Codes.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
-	absent          = Codes.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
+	Codes     cli.Codes
+	duplicate = Codes.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
+	Missing   = Codes.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
+	Duplicate = Codes.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR")
+	multiple  = Codes.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
+	none      = Codes.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
+	absent    = Codes.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
 )
 
 type Mark struct {
@@ -47,26 +52,16 @@ type Mark struct {
 }
 
 func ReadMark(dir string) (role, id string, err error) {
-	p := filepath.Join(dir, basedir.MarkDir)
-	for _, part := range []string{p, filepath.Join(p, "identity.json")} {
-		info, err := os.Lstat(part)
-		if os.IsNotExist(err) {
-			return "", "", nil
-		}
-		if err == nil && (part == p && !info.IsDir() || part != p && !info.Mode().IsRegular()) {
-			err = errors.New("expected a directory and a regular identity file")
-		}
-		if err != nil {
-			return "", "", cli.IOFailed("checking", part, err)
-		}
-	}
-	file := filepath.Join(p, "identity.json")
+	file := filepath.Join(dir, basedir.MarkDir, "identity.json")
 	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return "", "", nil
+	}
 	var m Mark
 	if err == nil {
 		err = jsonl.Decode(data, &m)
 	}
-	if err == nil && ((m.Role == Name) != (m.ID != "") || m.Role != Name && !slices.Contains(Roles(), m.Role)) {
+	if err == nil && ((m.Role == Name) != (m.ID != "") || m.Role != Name && !slices.Contains(roles, m.Role)) {
 		err = errors.New("invalid role or space ID")
 	}
 	if err != nil {
@@ -82,10 +77,10 @@ type Entry struct {
 	Path   string `json:"path,omitempty"`
 }
 
-type Registry map[string]string
+type Registry []Space
 
-func Read(file string) (Registry, error) {
-	r := Registry{}
+func List(file string) (Registry, error) {
+	r := map[string]string{}
 	err := jsonl.Read(file, func(data []byte) error {
 		var e Entry
 		if err := jsonl.Decode(data, &e); err != nil {
@@ -97,12 +92,266 @@ func Read(file string) (Registry, error) {
 		case e.ID != "" && e.Action == "remove" && e.Path == "":
 			delete(r, e.ID)
 		default:
-			return fmt.Errorf("invalid space record")
+			return errors.New("invalid space record")
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, cli.IOFailed("reading", file, err)
 	}
-	return r, nil
+	list := Registry{}
+	for _, id := range slices.Sorted(maps.Keys(r)) {
+		s := Space{ID: id, Path: r[id]}
+		_, actual, err := ReadMark(s.Path)
+		s.Missing = err == nil && id != actual
+		if err != nil {
+			s.Problem = err.Error()
+		}
+		list = append(list, s)
+	}
+	return list, nil
+}
+
+// Context carries the caller's directory and Git environment.
+type Context struct {
+	Cwd, PathList string
+	Env           []string
+}
+
+func (c Context) Git(dir string, args ...string) (string, error) {
+	git, err := gittool.Find(c.PathList, c.Env)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, git, append([]string{"-C", dir}, args...)...)
+	cmd.Env = slices.DeleteFunc(slices.Clone(c.Env), func(v string) bool { return strings.HasPrefix(strings.ToUpper(v), "GIT_") })
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		if e, ok := err.(*exec.ExitError); ok {
+			err = fmt.Errorf("%w: %s", err, e.Stderr)
+		}
+		return "", cli.IOFailed("running git in", dir, err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+func (c Context) MainTree(dir string) (string, error) {
+	file := filepath.Join(dir, ".git")
+	info, err := os.Lstat(file)
+	if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
+		return dir, nil
+	}
+	if err != nil {
+		return "", cli.IOFailed("checking", file, err)
+	}
+	common, err := c.Git(dir, "rev-parse", "--git-common-dir")
+	if err != nil || filepath.Base(common) != ".git" {
+		return dir, err
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	return filepath.Dir(common), nil
+}
+
+type Space struct {
+	ID      string `json:"id,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Missing bool   `json:"missing,omitempty"`
+	Problem string `json:"error,omitempty"`
+	Source  string `json:"source,omitempty"`
+}
+
+func (s Space) String() string {
+	if s.Missing {
+		s.Problem = "(missing)"
+	}
+	return strings.TrimSpace(s.ID + "  " + s.Path + " " + s.Problem)
+}
+
+func (r Registry) ByID(id string) Space {
+	for _, s := range r {
+		if s.ID == id {
+			return s
+		}
+	}
+	return Space{ID: id, Missing: true}
+}
+
+func (r Registry) CheckCopy(s Space) error {
+	old := r.ByID(s.ID)
+	if old.Problem != "" {
+		return cli.IOFailed("reading", old.Path, errors.New(old.Problem))
+	}
+	if !old.Missing && old.Path != s.Path {
+		a, _ := os.Stat(old.Path)
+		b, _ := os.Stat(s.Path)
+		if !os.SameFile(a, b) {
+			return Duplicate.Fail([]string{old.Path, s.Path}, "space %s is at both %s and %s", s.ID, old.Path, s.Path)
+		}
+	}
+	return nil
+}
+
+func (c Context) Enclosing(dir string) (Space, error) {
+	for ; ; dir = filepath.Dir(dir) {
+		root, err := c.MainTree(dir)
+		if err != nil {
+			return Space{}, err
+		}
+		_, id, err := ReadMark(root)
+		if err != nil || id != "" || dir == filepath.Dir(dir) {
+			return Space{ID: id, Path: root, Source: "current"}, err
+		}
+	}
+}
+
+func (r Registry) choose(c Context, id, role string) (Space, error) {
+	if id == "" {
+		s, err := c.Enclosing(c.Cwd)
+		if err != nil {
+			return s, err
+		}
+		if s.ID != "" {
+			return s, r.CheckCopy(s)
+		}
+	}
+	var s Space
+	switch {
+	case id != "":
+		s = r.ByID(id)
+		s.Source = "explicit"
+	case len(r) == 0:
+		return s, none.Fail(nil, "no space found")
+	case len(r) == 1:
+		s = r[0]
+		s.Source = "only"
+	default:
+		e := multiple.Fail(r, "choose a space: %v", r)
+		if role != "" {
+			e.Hint = "run mingos space folder " + role + " --space ID"
+		}
+		return s, e
+	}
+	if s.Problem != "" {
+		return s, cli.IOFailed("reading", s.Path, errors.New(s.Problem))
+	}
+	if s.Missing {
+		return s, Missing.Fail(s, "cannot find space %s at %s", s.ID, s.Path)
+	}
+	return s, nil
+}
+
+// Locate returns the root or a role's folder. An explicit ID always wins.
+func (r Registry) Locate(c Context, id, role string) (Space, error) {
+	if role != "" && !slices.Contains(roles, role) {
+		return Space{}, cli.WrongLine("mingos space folder", "unknown role %q", role)
+	}
+	s, err := r.choose(c, id, role)
+	if err != nil || role == "" {
+		return s, err
+	}
+	marked := map[string]string{}
+	if err := scan(s.Path, 0, marked, map[string]bool{}); err != nil {
+		return s, err
+	}
+	if marked[role] == "" {
+		return s, absent.Fail(s, "no %s folder in %s", role, s.Path)
+	}
+	s.Path = marked[role]
+	return s, nil
+}
+
+var folderNames = []struct{ parent, en, zh string }{
+	{Name, "Secrets", "保险箱"}, {Name, "Playbooks", "武器库"}, {Name, "Projects", "工作区"},
+	{Name, "References", "案例库"}, {Name, "Materials", "资料箱"},
+	{"materials", "Reminders", "待办"}, {"materials", "Memories", "记忆"}, {"materials", "Issues", "议题"},
+	{"materials", "Notes", "笔记"}, {"materials", "Research", "调研"}, {"materials", "Clippings", "收藏"},
+	{"materials", "Attachments", "附件"}, {"materials", "Diagrams", "图表"}, {"materials", "Templates", "模板"},
+}
+
+var roles = func() []string {
+	names := make([]string, len(folderNames))
+	for i, n := range folderNames {
+		names[i] = strings.ToLower(n.en)
+	}
+	return names
+}()
+
+type Folder struct {
+	Role, Path string
+	Exists     bool
+}
+
+func duplicateFolder(role, a, b string) error {
+	return duplicate.Fail([]string{a, b}, "two folders for %s: %s and %s", role, a, b)
+}
+
+// A query only needs marks. Registration also collects unnamed directories.
+func scan(parent string, level int, marked map[string]string, plain map[string]bool) error {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return cli.IOFailed("reading", parent, err)
+	}
+	for _, d := range entries {
+		if !d.IsDir() || d.Name() == ".git" || d.Name() == basedir.MarkDir {
+			continue
+		}
+		dir := filepath.Join(parent, d.Name())
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return cli.IOFailed("checking", dir, err)
+		}
+		role, _, err := ReadMark(dir)
+		if err != nil {
+			return err
+		}
+		switch {
+		case role == Name:
+			continue
+		case role == "":
+			plain[dir] = true
+		case marked[role] != "":
+			return duplicateFolder(role, marked[role], dir)
+		default:
+			marked[role] = dir
+		}
+		if level < 2 {
+			if err := scan(dir, level+1, marked, plain); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Folders names only the places where a mark is missing. Marked folders
+// always win, even after moving or renaming.
+func Folders(root string, chinese bool) ([]Folder, error) {
+	marked, plain := map[string]string{Name: root}, map[string]bool{}
+	if err := scan(root, 0, marked, plain); err != nil {
+		return nil, err
+	}
+	var todo []Folder
+	for i, n := range folderNames {
+		role := roles[i]
+		if marked[role] != "" {
+			continue
+		}
+		parent := marked[n.parent]
+		en, zh := filepath.Join(parent, n.en), filepath.Join(parent, n.zh)
+		if plain[en] && plain[zh] {
+			return nil, duplicateFolder(role, en, zh)
+		}
+		if plain[zh] || !plain[en] && chinese {
+			en = zh
+		}
+		marked[role] = en
+		todo = append(todo, Folder{role, en, plain[en]})
+	}
+	return todo, nil
 }
