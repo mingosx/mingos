@@ -14,22 +14,16 @@ import (
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
-	"github.com/mingosx/mingos/shared/gittool"
 	"github.com/mingosx/mingos/shared/jsonl"
 )
 
 type Input struct {
 	spacecontract.Context
-	Base   basedir.Env
-	CwdErr error
+	Base basedir.Env
+	Args []string
 }
 
-var (
-	codes      = append(spacecontract.Codes, cli.CodeBaseDirUnknown, cli.CodeIOFailed, gittool.Unavailable)
-	unsafePath = codes.Add("unsafe_path", "this location cannot be used for a space", "choose a directory outside another space, Desktop, Downloads, Documents and OneDrive, never the home itself")
-	notEmpty   = codes.Add("not_empty", "the directory already has files", "ask before using mingos space add DIR, then mingos space new --path DIR")
-	version    = jsonl.Version{Reader: 1, Writer: 1}
-)
+var version = jsonl.Version{Reader: 1, Writer: 1}
 
 type result struct {
 	cli.Identity
@@ -58,92 +52,72 @@ func (r result) Human() string {
 	return strings.TrimLeft(note+"\n✓ "+r.Action+" "+r.Space.String(), "\n")
 }
 
-func (in Input) Run(o cli.Output, args []string) int {
-	own, baseErr := basedir.Mingos(in.Base)
-	file := filepath.Join(own, spacecontract.Name, "spaces.jsonl")
-	h := cli.Help{Words: spacecontract.Words, About: "Create, register and locate spaces.", ErrorCodes: codes,
-		Description: "Space marks and the local registry use format 1. Ask where to create a space and choose zh or en for this conversation. For other languages use en, then rename the folders. New spaces have no commits or history until committed. Ask before committing. Secrets can be tracked, keep that repository private. Before putting a separate repository under Projects, add its directory to the .gitignore in Projects"}
-	if baseErr == nil {
-		h.Places = map[string]string{"spaces": file}
+func Run(o cli.Output, in Input) int {
+	own, _ := basedir.Mingos(in.Base) // List reports a missing home only when running an action.
+	locate := func(l cli.Line) (cli.Result, error) {
+		s, err := spacecontract.Locate(in.Base, in.Context, l.Values["--space"], l.Argument)
+		return result{Identity: o.Identity, Action: l.Word, Space: s}, err
 	}
-	var reg spacecontract.Registry
-	var r result
-	action := func(do func(cli.Line) error) func(cli.Line) (cli.Result, error) {
-		return func(l cli.Line) (cli.Result, error) {
-			if baseErr != nil {
-				return nil, cli.BaseDirUnknown(baseErr)
-			}
-			if in.CwdErr != nil {
-				return nil, cli.IOFailed("reading", ".", in.CwdErr)
-			}
-			var err error
-			reg, err = spacecontract.List(file)
-			if err != nil {
-				return nil, err
-			}
-			r.Identity, r.Action = o.Identity, l.Word
-			return &r, do(l)
+	action := func(l cli.Line) (cli.Result, error) {
+		r := result{Identity: o.Identity, Action: l.Word}
+		reg, err := spacecontract.List(in.Base)
+		if err == nil && l.Word != "space list" {
+			return &r, in.update(&r, reg, own, l)
 		}
+		r.Spaces = reg
+		return r, err
 	}
-	locate := action(func(l cli.Line) error {
-		var err error
-		r.Space, err = reg.Locate(in.Context, l.Values["--space"], l.Argument)
-		return err
+	return o.Run(in.Args, help(own), map[string]func(cli.Line) (cli.Result, error){
+		"space current": locate, "space folder": locate,
+		"space list": action, "space remove": action,
+		"space add": action, "space new": action,
 	})
-	record := func(op, path string) error {
-		e := spacecontract.Entry{Version: version, Action: op, ID: r.ID, Path: path}
-		return jsonl.Append(file, e)
+}
+
+func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.Line) error {
+	file := spacecontract.RegistryFile(own)
+	if l.Word == "space remove" {
+		r.ID, r.Path = l.Argument, reg.ByID(l.Argument).Path
+		if r.Path == "" {
+			return spacecontract.Missing.Fail(nil, "no space registered as %q", l.Argument)
+		}
+		return jsonl.Append(file, spacecontract.Entry{Version: version, Action: "remove", ID: r.ID})
 	}
-	add := func(folders []spacecontract.Folder, err error) error {
-		if err != nil {
+	dir, lang := l.Argument, l.Values["--language"]
+	if l.Word == "space new" {
+		if lang != "" && lang != "zh" && lang != "en" {
+			return cli.WrongLine("mingos space new", "--language needs zh or en")
+		}
+		dir = cmp.Or(l.Values["--path"], filepath.Join(filepath.Dir(own), contract.Name))
+		in.Cwd = cmp.Or(in.Cwd, filepath.Dir(own))
+	}
+	folders, err := in.plan(r, reg, dir, lang == "zh")
+	if err == nil && l.Word == "space new" {
+		err = fill(folders)
+	}
+	if err != nil {
+		return err
+	}
+	r.MissingRoles = []string{}
+	for _, f := range folders {
+		if !f.Exists {
+			r.MissingRoles = append(r.MissingRoles, f.Role)
+		} else if err := mark(f.Path, f.Role, ""); err != nil {
 			return err
 		}
-		r.MissingRoles = []string{}
-		for _, f := range folders {
-			if !f.Exists {
-				r.MissingRoles = append(r.MissingRoles, f.Role)
-			} else if err := mark(f.Path, f.Role, ""); err != nil {
-				return err
-			}
-		}
-		if reg.ByID(r.ID).Path == r.Path {
-			return nil
-		}
-		return record("add", r.Path)
 	}
-	return o.Run(args, h, map[string]func(cli.Line) (cli.Result, error){
-		"space list": action(func(cli.Line) error {
-			r.Spaces = reg
-			return nil
-		}),
-		"space current": locate,
-		"space folder":  locate,
-		"space remove": action(func(l cli.Line) error {
-			r.ID, r.Path = l.Argument, reg.ByID(l.Argument).Path
-			if r.Path == "" {
-				return spacecontract.Missing.Fail(nil, "no space registered as %q", l.Argument)
-			}
-			return record("remove", "")
-		}),
-		"space add": action(func(l cli.Line) error { return add(in.plan(&r, reg, l.Argument, false)) }),
-		"space new": action(func(l cli.Line) error {
-			lang := cmp.Or(l.Values["--language"], "en")
-			if lang != "zh" && lang != "en" {
-				return cli.WrongLine("mingos space new", "--language needs zh or en")
-			}
-			dir := cmp.Or(l.Values["--path"], filepath.Join(filepath.Dir(own), contract.Name))
-			folders, err := in.plan(&r, reg, dir, lang == "zh")
-			if err == nil {
-				err = fill(folders)
-			}
-			return add(folders, err)
-		}),
-	})
+	if reg.ByID(r.ID).Path == r.Path {
+		return nil
+	}
+	return jsonl.Append(file, spacecontract.Entry{Version: version, Action: "add", ID: r.ID, Path: r.Path})
 }
 
 func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese bool) ([]spacecontract.Folder, error) {
 	creating := r.Action == "space new"
 	if !filepath.IsAbs(dir) {
+		if in.CwdErr != nil {
+			return nil, cli.IOFailed("reading", ".", in.CwdErr)
+		}
 		dir = in.Cwd + string(filepath.Separator) + dir
 	}
 	root, hasGit, err := in.MainTree(dir)

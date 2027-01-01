@@ -46,24 +46,20 @@ func Read(file string, visit func([]byte) error) error {
 }
 
 func Append(file string, record any) error {
-	if err := appendRecord(file, record); err != nil {
+	data, err := json.Marshal(record)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(file), 0755)
+	}
+	var f *os.File
+	if err == nil {
+		f, err = os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	}
+	if err == nil {
+		_, err = f.Write(append(data, '\n'))
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
 		return cli.IOFailed("appending", file, err)
 	}
 	return nil
-}
-
-func appendRecord(file string, record any) error {
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(data, '\n'))
-	return errors.Join(err, f.Close())
 }
