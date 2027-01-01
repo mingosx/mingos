@@ -122,6 +122,7 @@ func (w spaceWorld) tree(root string) map[string]spaceFile {
 		} else if info.Mode()&os.ModeSymlink != 0 {
 			data, err = os.Readlink(p)
 		}
+		os.SameFile(info, info) // Windows looks up file identity lazily.
 		files[p] = spaceFile{info, data}
 		return err
 	}))
@@ -316,9 +317,12 @@ func TestSpace(t *testing.T) {
 			w.Errorf("offered to recreate missing space: %s", a.raw)
 		}
 		id := w.run("", "new", "--path", filepath.Join(w.home, "other")).ID
-		a = w.run("multiple_spaces", "folder", "reminders")
-		if lost == "" || id == "" || !strings.Contains(a.raw, lost) || !strings.Contains(a.raw, id) || !strings.Contains(a.Hint, "--space") {
-			w.Errorf("expected a choice between %s and %s: %s", lost, id, a.raw)
+		for _, args := range [][]string{{"current"}, {"folder", "reminders"}} {
+			a = w.run("multiple_spaces", args...)
+			if lost == "" || id == "" || !strings.Contains(a.raw, lost) || !strings.Contains(a.raw, id) ||
+				strings.Contains(a.Hint, "--space") != (args[0] == "folder") {
+				w.Errorf("%v: expected a choice between %s and %s: %s", args, lost, id, a.raw)
+			}
 		}
 	})
 	// A truncated or newer entry must not be overwritten by an older writer.
