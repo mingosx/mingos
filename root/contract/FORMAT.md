@@ -67,13 +67,16 @@ at: no two of one release do, but one that an older release left may.
   It may still append a record of its own version. Adding a field to an existing
   format requires raising `min_writer_version`. An unknown field at the current
   writer version means the record is corrupt.
-- Read and validate the entire file with `shared/jsonl.Read` before appending.
-  Use `shared/jsonl.Append` for the object and its final newline in one write,
-  leaving the file and all earlier lines in place. Stop on a bad line, including
-  a missing final newline. Report `io_failed` with the path for unreadable files
-  and include the line number for a bad record.
-  The JSON is that of `encoding/json/v2`. A component asked to store text
-  that is not UTF-8 answers `usage`.
+- Embed `jsonl.Version` in the record and initialize it with
+  `jsonl.Version{Reader: 1, Writer: 1}` for the initial format. Before appending,
+  validate the whole file with `jsonl.Read` from `shared/jsonl`. It splits lines
+  and rejects a missing final newline. In the callback, use a fresh record per
+  line. Call `jsonl.Decode(line, &record)` to check versions and unknown fields,
+  then check the component-specific fields. Return any error. Read and append failures
+  report `io_failed` with the path and, for a bad record, its line number.
+  Use `jsonl.Append` to write the object and final newline in one write, leaving
+  earlier lines in place. The JSON uses `encoding/json/v2`. Before storing text,
+  check it with `utf8.ValidString` and return `cli.WrongLine` (`usage`) if invalid.
 - It leaves that data to the user. An uninstall removes the programs and the
   manifests, leaves the data, and says where: on the screen, and in `kept_dirs`.
   Such a directory is not a leftover: nobody deletes `~/.mingos` whole to tidy
