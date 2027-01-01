@@ -75,20 +75,16 @@ func Check(env Env, abs string) (real string, protected bool, err error) {
 		return "", false, err
 	}
 	for _, dir := range dirs {
-		root, err := physical(dir)
-		if err != nil {
-			return "", false, err
-		}
-		target, err := os.Stat(root)
+		target, err := os.Stat(dir)
 		if err != nil && !os.IsNotExist(err) {
 			return "", false, err
 		}
-		for p := real; ; p = filepath.Dir(p) {
+		for p := real; target != nil; p = filepath.Dir(p) {
 			info, err := os.Stat(p)
 			if err != nil && !os.IsNotExist(err) {
 				return "", false, err
 			}
-			if p == root || os.SameFile(info, target) {
+			if os.SameFile(info, target) {
 				if dir == base {
 					return "", false, nil
 				}
