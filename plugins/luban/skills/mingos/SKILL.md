@@ -53,10 +53,7 @@ irm https://github.com/mingosx/mingos/releases/latest/download/install.ps1 | iex
 
 只有这次选装 `space`（含多选和 `all`）时，才提前说清仓需要 Git，能用就沿用。缺时 Mac 会用 Homebrew 安装，没有 Homebrew 就请系统弹安装窗口。Windows 会用 winget 安装，Linux 只给下载地址。**等他答应选装再跑。**
 
-- macOS、Linux 把上面安装行末尾的 `| sh` 换成 `| sh -s -- install space`。
-- Windows 在上面安装行的 `irm` 前加 `$text = `，末尾的 `| iex` 换成 `-ErrorAction Stop`，在同一次 PowerShell 调用里拿到非空脚本后再跑 `iex "& { $text } install space"`。
-
-多选把末尾的 `space` 换成用逗号隔开的名字，中间不加空格。只有他说全装才换成 `all`。
+照 `mingos install --help` 给出的选装行执行。多选用逗号分隔名字，中间不加空格。只有他说全装才换成 `all`。
 
 Mac 弹出系统安装窗口时，告诉他「这次还没装成。点安装，装完再说一声」，等他回复再重跑。Linux 缺 Git 时转告 [Git 下载地址](https://git-scm.com/downloads)。
 
