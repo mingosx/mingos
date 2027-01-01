@@ -63,11 +63,13 @@ func (w spaceWorld) git(dir string, args ...string) string {
 type spaceItem struct {
 	ID, Path string
 	Missing  bool
+	Error    string
 }
 
 type spaceAnswer struct {
 	Program, Code, Message, Hint, ID, Path, Source string
 	Spaces                                         []spaceItem
+	MissingRoles                                   []string `json:"missing_roles"`
 	raw                                            string
 }
 
@@ -75,9 +77,9 @@ func (w spaceWorld) run(code string, args ...string) spaceAnswer {
 	w.Helper()
 	cmd := w.command(w.bin, append([]string{"space"}, args...)...)
 	cmd.Dir = w.home
-	cmd.Env = append(cmd.Env, "PATH="+w.tools)
+	cmd.Env = append(cmd.Env, "PATH="+w.tools, "OneDrive="+filepath.Join(w.home, "sync"))
 	if args[0] == "new" {
-		cmd.Env = append(cmd.Env, "GIT_DIR="+filepath.Join(w.home, "elsewhere"))
+		cmd.Env = append(cmd.Env, "GIT_DIR="+filepath.Join(w.home, "elsewhere"), "GIT_TEMPLATE_DIR="+filepath.Join(w.home, "template"))
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -175,12 +177,20 @@ func TestSpace(t *testing.T) {
 	}
 	// A first-time user must find every folder again and keep the same ID after removal.
 	test("new_and_readd", func(w spaceWorld, root string) {
+		w.check(os.Mkdir(filepath.Join(w.home, "template"), 0755))
+		w.check(os.WriteFile(filepath.Join(w.home, "template", "unexpected"), nil, 0600))
 		id := w.run("", "new").ID
 		if _, err := os.Lstat(filepath.Join(w.home, "elsewhere")); !os.IsNotExist(err) {
 			w.Errorf("new wrote to GIT_DIR: %v", err)
 		}
 		if id == "" || w.git(root, "rev-list", "--all") != "" {
 			w.Fatal("new needs an ID and a repository without history")
+		}
+		if _, err := os.Lstat(filepath.Join(root, ".git/unexpected")); !os.IsNotExist(err) {
+			w.Error("used GIT_TEMPLATE_DIR")
+		}
+		if got := w.git(root, "config", "--local", "--list"); !strings.Contains(got, "core.longpaths=true") {
+			w.Errorf("core.longpaths: %q", got)
 		}
 		for _, dir := range strings.Fields(`. Secrets Playbooks Projects References Materials
 			Materials/Reminders Materials/Memories Materials/Issues Materials/Notes Materials/Research
@@ -196,7 +206,7 @@ func TestSpace(t *testing.T) {
 				w.Errorf("%s: identity %v, want %v", dir, mark, expected)
 			}
 		}
-		w.list(spaceItem{id, root, false})
+		w.list(spaceItem{id, root, false, ""})
 		for _, q := range []struct {
 			args []string
 			path string
@@ -214,7 +224,7 @@ func TestSpace(t *testing.T) {
 		if w.run("", "add", root).ID != id {
 			w.Error("re-adding a space changed its ID")
 		}
-		w.list(spaceItem{id, root, false})
+		w.list(spaceItem{id, root, false, ""})
 	})
 	// A renamed collection must not send its owner's cases into history.
 	test("renamed_references", func(w spaceWorld, root string) {
@@ -261,8 +271,12 @@ func TestSpace(t *testing.T) {
 		before := w.tree(w.home)
 		w.run("not_empty", "new")
 		w.preserved(w.home, before, false)
-		id := w.run("", "add", root).ID
-		w.list(spaceItem{id, root, false})
+		addedSpace := w.run("", "add", root)
+		slices.Sort(addedSpace.MissingRoles)
+		if strings.Contains(addedSpace.raw, "Unknown") || !slices.Equal(addedSpace.MissingRoles, strings.Fields("attachments clippings diagrams issues materials memories notes playbooks projects reminders research secrets templates")) {
+			w.Errorf("expected only missing roles: %s", addedSpace.raw)
+		}
+		w.list(spaceItem{addedSpace.ID, root, false, ""})
 		w.preserved(w.home, before, true)
 		for p := range w.tree(root) {
 			if _, old := before[p]; !old && p != filepath.Join(root, ".mingos") && p != filepath.Join(root, spaceMark) &&
@@ -276,9 +290,8 @@ func TestSpace(t *testing.T) {
 		registered := w.tree(root)
 		registry := filepath.Join(w.home, ".mingos/space")
 		listed := w.tree(registry)
-		got := w.run("", "new", "--language", "zh")
-		if !strings.Contains(got.raw, "Unknown") {
-			w.Errorf("unknown directory not reported: %s", got.raw)
+		if got := w.run("", "new", "--language", "zh"); strings.Contains(got.raw, "Unknown") {
+			w.Errorf("unrelated directory reported: %s", got.raw)
 		}
 		w.preserved(root, registered, true)
 		w.preserved(registry, listed, false)
@@ -316,6 +329,39 @@ func TestSpace(t *testing.T) {
 		w.run("unsafe_path", "add", target)
 		w.preserved(w.home, before, false)
 	})
+	// A protected location can hold an existing space but must not receive a new one.
+	test("protected", func(w spaceWorld, root string) {
+		dirs := []string{"Desktop", "Documents", "Downloads"}
+		if runtime.GOOS == "windows" {
+			dirs = append(dirs, "sync/other")
+		}
+		for _, name := range dirs {
+			dir := filepath.Join(w.home, name)
+			w.check(os.MkdirAll(dir, 0755))
+			w.run("unsafe_path", "new", "--path", filepath.Join(dir, "fresh"))
+			if _, err := os.Lstat(filepath.Join(dir, "fresh")); !os.IsNotExist(err) {
+				w.Errorf("wrote in %s", dir)
+			}
+			if a := w.run("", "add", dir); !strings.Contains(strings.ToLower(a.raw), "warn") {
+				w.Errorf("missing warning: %s", a.raw)
+			}
+		}
+	})
+	// One damaged space must not hide another or prevent removal by ID.
+	test("damaged_entry", func(w spaceWorld, root string) {
+		id := w.run("", "new").ID
+		other := filepath.Join(w.home, "other")
+		good := w.run("", "new", "--path", other).ID
+		file := filepath.Join(root, spaceMark)
+		w.check(os.WriteFile(file, []byte("{"), 0600))
+		items := w.run("", "list").Spaces
+		healthy := spaceItem{good, other, false, ""}
+		if len(items) != 2 || !slices.Contains(items, healthy) || !slices.ContainsFunc(items, func(s spaceItem) bool { return s.ID == id && s.Path == root && strings.Contains(s.Error, file) }) {
+			w.Fatalf("wanted just %s marked broken: %+v", id, items)
+		}
+		w.run("", "remove", id)
+		w.list(healthy)
+	})
 	// Someone using the old ID must never be sent to a new space at the same address.
 	test("lost_identity", func(w spaceWorld, root string) {
 		old := w.run("", "new").ID
@@ -331,7 +377,7 @@ func TestSpace(t *testing.T) {
 		if old == "" || id == "" || id == old {
 			w.Fatalf("IDs before and after losing identity: %q, %q", old, id)
 		}
-		w.list(spaceItem{old, root, true}, spaceItem{id, root, false})
+		w.list(spaceItem{old, root, true, ""}, spaceItem{id, root, false, ""})
 		w.run("space_missing", "folder", "reminders", "--space", old)
 	})
 	// A plain copy is not permission to switch a user's space.
@@ -348,7 +394,17 @@ func TestSpace(t *testing.T) {
 				w.Errorf("duplicate report lacks %q: %s", s, a.raw)
 			}
 		}
-		w.list(spaceItem{id, root, false})
+		w.list(spaceItem{id, root, false, ""})
+	})
+	// Filling an existing space must leave a user's decision to track cases intact.
+	test("registered_references", func(w spaceWorld, root string) {
+		w.check(os.MkdirAll(filepath.Join(root, "References"), 0755))
+		w.run("", "add", root)
+		w.read(filepath.Join(root, "References", spaceMark))
+		w.run("", "new")
+		if _, err := os.Lstat(filepath.Join(root, "References/.gitignore")); !os.IsNotExist(err) {
+			w.Errorf("changed ignore policy of registered References: %v", err)
+		}
 	})
 	// An unplugged drive must not be mistaken for an empty registry or silently dropped.
 	test("missing_still_counts", func(w spaceWorld, root string) {
@@ -418,6 +474,6 @@ func TestSpace(t *testing.T) {
 		w.list()
 		w.preserved(file, listed, false)
 		appended("add", root)
-		w.list(spaceItem{id, root, false})
+		w.list(spaceItem{id, root, false, ""})
 	})
 }

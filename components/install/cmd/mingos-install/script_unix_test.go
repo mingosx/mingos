@@ -271,13 +271,14 @@ func TestOnlyChoosingSpaceNeedsWorkingGit(t *testing.T) {
 		w.writeFile(filepath.Join(w.aux, name), []byte(`#!/bin/sh
 echo "${0##*/} $*" >>"${0%/*}/calls"
 case "${0##*/} $*" in
-"brew install git") exit 0 ;;
-"git --version"|"git version") [ -f "${0%/*}/ready" ] && echo "git version 2.46.1" ;;
+"brew install git") /bin/ln -s "$0" "${0%/*}/git" ;;
+"git --version"|"git version") echo "broken Git client" >&2; exit 1 ;;
 *) exit 1 ;;
 esac
 `), 0o755)
 	}
-	env := w.withPath(w.aux, "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
+	next := t.TempDir()
+	env := w.withPath(w.aux+":"+next, "https_proxy=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1")
 	a, b := built(t, "A"), built(t, "B")
 	line := func(p *page, args string) result {
 		return w.run("/bin/sh", env, "-c", p.local(installLine+args))
@@ -304,25 +305,44 @@ esac
 	}
 	p := newPage(t, b.files, nil)
 	const selectSpace = " -s -- install space"
+	git := filepath.Join(w.aux, "git")
+	if err := os.Remove(git); err != nil {
+		t.Fatal(err)
+	}
+	w.writeFile(trace, nil, 0600)
 	r := line(p, selectSpace)
 	calls, err := os.ReadFile(trace)
-	if err != nil || !bytes.Contains(calls, []byte("git ")) {
-		t.Errorf("Git not tried: %q (%v)", calls, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var e struct{ Code, Message, Hint string }
 	if r.code != 3 || json.Unmarshal(r.stdout, &e) != nil || e.Code != "git_unavailable" || !strings.Contains(strings.ToLower(e.Message+e.Hint), "git") {
 		t.Errorf("want a Git failure, got %d, %s %s", r.code, r.stdout, r.stderr)
 	}
 	if runtime.GOOS == "darwin" {
-		if before, after, ok := strings.Cut(string(calls), "brew install git\n"); !ok || !strings.Contains(before, "git ") || !strings.Contains(after, "git ") {
-			t.Errorf("want Git tried before and after brew succeeded, calls: %q", calls)
+		if _, after, ok := strings.Cut(string(calls), "brew install git\n"); !ok || !strings.Contains(after, "git ") {
+			t.Errorf("want Git tried after brew succeeded, calls: %q", calls)
 		}
 	} else if !strings.Contains(e.Hint+e.Message, "https://git-scm.com/downloads") || strings.Contains(string(calls), "brew ") {
 		t.Errorf("want only the Git download page, got %s, calls: %q", r.stdout, calls)
 	}
 	unchanged()
 	w.writeFile(trace, nil, 0o644)
-	w.writeFile(filepath.Join(w.aux, "ready"), nil, 0o644)
+	if runtime.GOOS != "darwin" {
+		if err := os.Symlink("brew", git); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r = line(p, selectSpace)
+	calls, err = os.ReadFile(trace)
+	if err != nil || r.code != 3 || !bytes.Contains(r.stdout, []byte("broken Git client")) || bytes.Contains(calls, []byte("brew ")) || bytes.Contains(calls, []byte("xcode-select --install")) {
+		t.Errorf("a broken Git must be reported, not replaced: %s, calls %q (%v)", r.stdout, calls, err)
+	}
+	unchanged()
+	w.writeFile(trace, nil, 0600)
+	w.writeFile(filepath.Join(next, "git"), []byte(`#!/bin/sh
+case "$*" in --version|version) echo 'git version 2.46.1';; *) exit 1;; esac
+`), 0o755)
 
 	broken := maps.Clone(b.files)
 	name := relName("mingos-space")
