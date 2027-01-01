@@ -75,9 +75,14 @@ type spaceAnswer struct {
 
 func (w spaceWorld) run(code string, args ...string) spaceAnswer {
 	w.Helper()
+	return w.from(w.home, code, args...)
+}
+
+func (w spaceWorld) from(dir, code string, args ...string) spaceAnswer {
+	w.Helper()
 	cmd := w.command(w.bin, append([]string{"space"}, args...)...)
-	cmd.Dir = w.home
-	cmd.Env = append(cmd.Env, "PATH="+w.tools, "OneDrive="+filepath.Join(w.home, "sync"))
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Env, "PWD="+dir, "PATH="+w.tools, "OneDrive="+filepath.Join(w.home, "sync"))
 	if args[0] == "new" {
 		cmd.Env = append(cmd.Env, "GIT_DIR="+filepath.Join(w.home, "elsewhere"), "GIT_TEMPLATE_DIR="+filepath.Join(w.home, "template"))
 	}
@@ -225,6 +230,48 @@ func TestSpace(t *testing.T) {
 			w.Error("re-adding a space changed its ID")
 		}
 		w.list(spaceItem{id, root, false, ""})
+	})
+	// A project checkout and a shell's directory alias must not send work to the wrong space.
+	test("enclosing", func(w spaceWorld, root string) {
+		a := w.run("", "new").ID
+		other := filepath.Join(w.home, "other")
+		b := w.run("", "new", "--path", other).ID
+		w.run("", "remove", a)
+		if runtime.GOOS != "windows" {
+			link := filepath.Join(root, "Projects", "alias")
+			w.check(os.Symlink(filepath.Join(other, "Projects"), link))
+			if got := w.from(link, "", "current"); got.ID != b {
+				w.Errorf("shell alias points into %s: %s", other, got.raw)
+			}
+		}
+		project, tree := filepath.Join(root, "Projects", "nested"), filepath.Join(w.home, "checkout")
+		w.check(os.Mkdir(project, 0755))
+		w.git(project, "init")
+		w.git(project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-m", "sample")
+		w.git(project, "worktree", "add", "--detach", tree, "HEAD")
+		if got := w.from(tree, "", "folder", "reminders"); got.ID != a || got.Path != filepath.Join(root, "Materials/Reminders") {
+			w.Errorf("wanted the space around %s: %s", project, got.raw)
+		}
+	})
+	// An existing Git directory, even reached through an alias, must not be reconfigured.
+	test("existing_git", func(w spaceWorld, root string) {
+		w.check(os.Mkdir(root, 0755))
+		repo := root
+		if runtime.GOOS != "windows" {
+			repo = w.TempDir()
+			link, lower := filepath.Join(root, ".GIT"), filepath.Join(root, ".git")
+			w.check(os.Symlink(filepath.Join(repo, ".git"), link))
+			if _, err := os.Lstat(lower); os.IsNotExist(err) {
+				w.check(os.Rename(link, lower))
+			}
+		}
+		w.git(repo, "init")
+		w.git(repo, "config", "--local", "core.longpaths", "false")
+		dir := filepath.Join(repo, ".git")
+		before := w.tree(dir)
+		w.run("", "add", root)
+		w.run("", "new")
+		w.preserved(dir, before, false)
 	})
 	// A renamed collection must not send its owner's cases into history.
 	test("renamed_references", func(w spaceWorld, root string) {
