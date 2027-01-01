@@ -63,16 +63,12 @@ func below(name, dir string, elems ...string) (string, error) {
 	return filepath.Join(append([]string{dir}, elems...)...), nil
 }
 
-// Check resolves abs for registration. Home itself has no usable path.
-func Check(env Env, abs string) (real string, protected bool, err error) {
+// Check rejects home itself and marks directories where only registration is allowed.
+func Check(env Env, real string) (string, bool, error) {
 	_, base := home(env)
 	dirs := []string{base, filepath.Join(base, "Desktop"), filepath.Join(base, "Documents"), filepath.Join(base, "Downloads")}
 	if runtime.GOOS == "windows" && filepath.IsAbs(env.OneDrive) {
 		dirs = append(dirs, env.OneDrive)
-	}
-	real, err = physical(abs)
-	if err != nil {
-		return "", false, err
 	}
 	for _, dir := range dirs {
 		target, err := os.Stat(dir)
@@ -99,9 +95,9 @@ func Check(env Env, abs string) (real string, protected bool, err error) {
 }
 
 // Resolve existing parents, failing on a dangling link.
-func physical(name string) (string, error) {
+func Physical(name string) (string, error) {
 	if _, err := os.Lstat(name); os.IsNotExist(err) && name != filepath.Dir(name) {
-		dir, err := physical(filepath.Dir(name))
+		dir, err := Physical(filepath.Dir(name))
 		return filepath.Join(dir, filepath.Base(name)), err
 	}
 	return filepath.EvalSymlinks(name)

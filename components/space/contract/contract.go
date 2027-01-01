@@ -138,23 +138,28 @@ func (c Context) Git(dir string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
-func (c Context) MainTree(dir string) (string, error) {
-	file := filepath.Join(dir, ".git")
-	info, err := os.Lstat(file)
-	if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
-		return dir, nil
-	}
+func (c Context) MainTree(path string) (string, bool, error) {
+	dir, err := basedir.Physical(path)
 	if err != nil {
-		return "", cli.IOFailed("checking", file, err)
+		return "", false, cli.IOFailed("resolving", path, err)
 	}
-	common, err := c.Git(dir, "rev-parse", "--git-common-dir")
-	if err != nil || filepath.Base(common) != ".git" {
-		return dir, err
+	info, err := os.Lstat(filepath.Join(dir, ".git"))
+	if err != nil && !os.IsNotExist(err) {
+		return "", false, cli.IOFailed("checking", dir, err)
 	}
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(dir, common)
+	if info != nil && info.Mode().IsRegular() {
+		common, err := c.Git(dir, "rev-parse", "--git-common-dir")
+		if err != nil {
+			return "", false, err
+		}
+		if !filepath.IsAbs(common) {
+			common = filepath.Join(dir, common)
+		}
+		if filepath.Base(common) == ".git" {
+			dir = filepath.Dir(common)
+		}
 	}
-	return filepath.Dir(common), nil
+	return dir, info != nil, nil
 }
 
 type Space struct {
@@ -173,10 +178,8 @@ func (s Space) String() string {
 }
 
 func (r Registry) ByID(id string) Space {
-	for _, s := range r {
-		if s.ID == id {
-			return s
-		}
+	if i := slices.IndexFunc(r, func(s Space) bool { return s.ID == id }); i >= 0 {
+		return r[i]
 	}
 	return Space{ID: id, Missing: true}
 }
@@ -196,15 +199,15 @@ func (r Registry) CheckCopy(s Space) error {
 	return nil
 }
 
-func (c Context) Enclosing(dir string) (Space, error) {
+func (c Context) Enclosing(dir string) (s Space, err error) {
 	for ; ; dir = filepath.Dir(dir) {
-		root, err := c.MainTree(dir)
+		dir, _, err = c.MainTree(dir)
 		if err != nil {
-			return Space{}, err
+			return s, err
 		}
-		_, id, err := ReadMark(root)
+		_, id, err := ReadMark(dir)
 		if err != nil || id != "" || dir == filepath.Dir(dir) {
-			return Space{ID: id, Path: root, Source: "current"}, err
+			return Space{ID: id, Path: dir, Source: "current"}, err
 		}
 	}
 }

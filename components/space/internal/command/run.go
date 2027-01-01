@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -150,7 +149,7 @@ func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese 
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(in.Cwd, dir)
 	}
-	root, err := in.MainTree(dir)
+	root, hasGit, err := in.MainTree(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +183,7 @@ func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese 
 	}
 	folders, err := spacecontract.Folders(root, chinese)
 	if err == nil && creating {
-		err = in.init(r)
+		err = in.init(r, hasGit)
 	}
 	if err == nil && id == "" {
 		r.ID = in.NewID()
@@ -193,7 +192,7 @@ func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese 
 	return folders, err
 }
 
-func (in Input) init(r *result) error {
+func (in Input) init(r *result, hasGit bool) error {
 	entries, err := os.ReadDir(r.Path)
 	if err != nil && !os.IsNotExist(err) {
 		return cli.IOFailed("reading", r.Path, err)
@@ -205,12 +204,14 @@ func (in Input) init(r *result) error {
 	if r.ID == "" && len(names) > 0 {
 		return notEmpty.Fail(names, "%s contains %s", r.Path, strings.Join(names, ", "))
 	}
-	if !slices.Contains(names, ".git") {
+	if !hasGit {
 		if _, err := in.Git(in.Cwd, "init", "-q", "--", r.Path); err != nil {
 			return err
 		}
 		if _, err := in.Git(r.Path, "config", "--local", "core.longpaths", "true"); err != nil {
-			return err
+			e := cli.IOFailed("setting core.longpaths in", r.Path, err)
+			e.Hint = "fix the error, then run git config --local core.longpaths true and mingos space add . in that directory. Repeat the original mingos space new command"
+			return e
 		}
 		r.Note = "No commits yet. There is no history until the first commit. Ask before committing."
 	}
