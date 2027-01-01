@@ -186,7 +186,7 @@ func TestAWordThatCannotBeForwardedSaysWhy(t *testing.T) {
 			if out := w.run(cmd); json.Unmarshal([]byte(out), &e) != nil || e.Type != "error" || e.Code != r.code || e.Program != "mingos" {
 				t.Errorf("%s; want the root's error %s", out, r.code)
 			}
-			if r.code == "word_not_found" && (!strings.Contains(e.Hint, "mingos install --help") || strings.Contains(e.Hint, "install.sh") || strings.Contains(e.Hint, "space")) {
+			if r.code == "word_not_found" && (!strings.Contains(e.Hint, "mingos install --help") || strings.Contains(e.Hint, "releases/latest/download") || strings.Contains(e.Hint, "space")) {
 				t.Errorf("wrong hint for a missing word: %s", e.Hint)
 			}
 			if code := cmd.ProcessState.ExitCode(); code != r.exit {

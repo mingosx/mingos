@@ -271,7 +271,7 @@ func TestOnlyChoosingSpaceNeedsWorkingGit(t *testing.T) {
 		w.writeFile(filepath.Join(w.aux, name), []byte(`#!/bin/sh
 echo "${0##*/} $*" >>"${0%/*}/calls"
 case "${0##*/} $*" in
-"brew install git") [ -f "${0%/*}/deny" ] && { echo "request cancelled" >&2; exit 19; }
+"brew install git") [ -f "${0%/*}/allowed" ] || { echo "request cancelled" >&2; exit 19; }
  /bin/ln -s "$0" "${0%/*}/git" ;;
 "git --version"|"git version") echo "broken Git client" >&2; exit 1 ;;
 *) exit 1 ;;
@@ -286,9 +286,10 @@ esac
 	}
 	components := func(r result, want []string) {
 		t.Helper()
-		var obj struct{ Components []string }
-		if json.Unmarshal(r.stdout, &obj) != nil || obj.Components == nil || !slices.Equal(obj.Components, want) {
-			t.Errorf("installed components %#v; want %#v", obj.Components, want)
+		var obj map[string]json.RawMessage
+		var actual []string
+		if json.Unmarshal(r.stdout, &obj) != nil || json.Unmarshal(obj["components"], &actual) != nil || actual == nil || !slices.Equal(actual, want) {
+			t.Errorf("installed components %#v; want %#v", actual, want)
 		}
 	}
 	r := line(newPage(t, a.files, nil), "")
@@ -319,26 +320,6 @@ esac
 	if err := os.Remove(git); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "darwin" {
-		deny := filepath.Join(w.aux, "deny")
-		w.writeFile(deny, nil, 0600)
-		cancelled := line(p, selectSpace)
-		var e struct{ Code, Message, Hint string }
-		if cancelled.code != 3 || json.Unmarshal(cancelled.stdout, &e) != nil || e.Code != "git_unavailable" || !strings.Contains(e.Message, "request cancelled") ||
-			!strings.Contains(e.Hint, "https://git-scm.com/downloads") || !regexp.MustCompile(`(?i)(mingos.*(unchanged|not|nothing)|nothing.*(replaced|changed|installed))`).MatchString(e.Hint) || !regexp.MustCompile(`(?i)again|retry|repeat|re-run|rerun`).MatchString(e.Hint) {
-			t.Errorf("missing recovery after cancellation: %s", cancelled.stdout)
-		}
-		unchanged()
-		if err := os.Remove(deny); err != nil {
-			t.Fatal(err)
-		}
-	}
-	w.writeFile(trace, nil, 0600)
-	r = line(p, selectSpace)
-	calls, err := os.ReadFile(trace)
-	if err != nil {
-		t.Fatal(err)
-	}
 	gitError := func(r result) string {
 		t.Helper()
 		var e struct{ Code, Message, Hint string }
@@ -346,6 +327,22 @@ esac
 			t.Errorf("want a Git failure, got %d, %s %s", r.code, r.stdout, r.stderr)
 		}
 		return e.Message + e.Hint
+	}
+	if runtime.GOOS == "darwin" {
+		why := gitError(line(p, selectSpace))
+		for _, key := range []string{"exit status 19", "request cancelled", "https://git-scm.com/downloads", "same line", "allow", "nothing"} {
+			if !strings.Contains(strings.ToLower(why), key) {
+				t.Errorf("cancellation lacks %q: %s", key, why)
+			}
+		}
+		unchanged()
+		w.writeFile(filepath.Join(w.aux, "allowed"), nil, 0600)
+	}
+	w.writeFile(trace, nil, 0600)
+	r = line(p, selectSpace)
+	calls, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
 	}
 	reason := gitError(r)
 	if runtime.GOOS == "darwin" {
