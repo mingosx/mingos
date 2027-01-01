@@ -27,10 +27,14 @@ type Help struct {
 func (o Output) Help(h Help) Help {
 	h.Identity, h.Options, h.ExitCodes, h.InstallLine = o.Identity, options, exits, InstallLine
 	usage := ""
-	for _, w := range h.Words {
+	for _, w := range h.commands() {
 		usage += strings.TrimRight(" | mingos "+w.Name+" "+w.Argument, " ")
 		for _, o := range w.Options {
-			usage += " " + o.Name + " " + o.Value
+			option := o.Name + " " + o.Value
+			if o.Optional {
+				option = "[" + option + "]"
+			}
+			usage += " " + option
 		}
 	}
 	h.Usage = cmp.Or(h.Usage, strings.TrimPrefix(usage, " | "))
@@ -39,11 +43,30 @@ func (o Output) Help(h Help) Help {
 	return h
 }
 
+func (h Help) commands() []Word {
+	var commands []Word
+	for _, w := range h.Words {
+		if len(w.Actions) == 0 {
+			commands = append(commands, w)
+		}
+		for _, action := range w.Actions {
+			action.Name = w.Name + " " + action.Name
+			commands = append(commands, action)
+		}
+	}
+	return commands
+}
+
 // Human is the help at a terminal.
 func (h Help) Human() string {
 	s := h.About + "\n\nusage: " + h.Usage + "\n\n"
-	for _, w := range h.Words {
-		s += fmt.Sprintf("  %-10s %s\n", w.Name, w.Description)
+	commands := h.commands()
+	width := 10
+	for _, w := range commands {
+		width = max(width, len(w.Name))
+	}
+	for _, w := range commands {
+		s += fmt.Sprintf("  %-*s %s\n", width, w.Name, w.Description)
 	}
 	return s + "\ninstall or update: " + h.InstallLine
 }
