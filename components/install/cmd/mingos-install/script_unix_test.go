@@ -315,15 +315,20 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	var e struct{ Code, Message, Hint string }
-	if r.code != 3 || json.Unmarshal(r.stdout, &e) != nil || e.Code != "git_unavailable" || !strings.Contains(strings.ToLower(e.Message+e.Hint), "git") {
-		t.Errorf("want a Git failure, got %d, %s %s", r.code, r.stdout, r.stderr)
+	gitError := func(r result) string {
+		t.Helper()
+		var e struct{ Code, Message, Hint string }
+		if r.code != 3 || json.Unmarshal(r.stdout, &e) != nil || e.Code != "git_unavailable" || !strings.Contains(strings.ToLower(e.Message+e.Hint), "git") {
+			t.Errorf("want a Git failure, got %d, %s %s", r.code, r.stdout, r.stderr)
+		}
+		return e.Message + e.Hint
 	}
+	reason := gitError(r)
 	if runtime.GOOS == "darwin" {
 		if _, after, ok := strings.Cut(string(calls), "brew install git\n"); !ok || !strings.Contains(after, "git ") {
 			t.Errorf("want Git tried after brew succeeded, calls: %q", calls)
 		}
-	} else if !strings.Contains(e.Hint+e.Message, "https://git-scm.com/downloads") || strings.Contains(string(calls), "brew ") {
+	} else if !strings.Contains(reason, "https://git-scm.com/downloads") || strings.Contains(string(calls), "brew ") {
 		t.Errorf("want only the Git download page, got %s, calls: %q", r.stdout, calls)
 	}
 	unchanged()
@@ -335,7 +340,7 @@ esac
 	}
 	r = line(p, selectSpace)
 	calls, err = os.ReadFile(trace)
-	if err != nil || r.code != 3 || !bytes.Contains(r.stdout, []byte("broken Git client")) || bytes.Contains(calls, []byte("brew ")) || bytes.Contains(calls, []byte("xcode-select --install")) {
+	if err != nil || !strings.Contains(gitError(r), "broken Git client") || bytes.Contains(calls, []byte("brew ")) || bytes.Contains(calls, []byte("xcode-select --install")) {
 		t.Errorf("a broken Git must be reported, not replaced: %s, calls %q (%v)", r.stdout, calls, err)
 	}
 	unchanged()

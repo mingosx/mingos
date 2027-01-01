@@ -189,7 +189,7 @@ func TestSpace(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(root, ".git/unexpected")); !os.IsNotExist(err) {
 			w.Error("used GIT_TEMPLATE_DIR")
 		}
-		if got := w.git(root, "config", "--local", "--list"); !strings.Contains(got, "core.longpaths=true") {
+		if got := strings.TrimSpace(w.git(root, "config", "--local", "--bool", "--get", "core.longpaths")); got != "true" {
 			w.Errorf("core.longpaths: %q", got)
 		}
 		for _, dir := range strings.Fields(`. Secrets Playbooks Projects References Materials
