@@ -258,6 +258,16 @@ func TestSpace(t *testing.T) {
 		}
 		w.check(os.CopyFS(old, os.DirFS(moved)))
 		w.run("duplicate_folder", "folder", "reminders")
+		// Neither filling nor registering a conflicting space may start writing.
+		w.check(os.Rename(filepath.Join(root, ".git"), filepath.Join(w.home, "saved")))
+		for _, args := range [][]string{{"new"}, {"add", root}} {
+			if args[0] == "add" {
+				w.check(os.Remove(filepath.Join(root, spaceMark)))
+			}
+			before := w.tree(w.home)
+			w.run("duplicate_folder", args...)
+			w.preserved(w.home, before, false)
+		}
 	})
 	// Adding a populated directory must not silently rebuild or replace the owner's files.
 	test("only_fill_on_request", func(w spaceWorld, root string) {
