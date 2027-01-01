@@ -70,10 +70,11 @@ const (
 
 // Result is what an install did.
 type Result struct {
-	Outcome         Outcome `json:"outcome"`
-	InstalledCommit string  `json:"installed_commit"` // the commit of the release now in place
-	PathHint        string  `json:"path_hint"`        // what became of the user's PATH and what to do now, as a person reads it; "" when nothing is to do
-	ShadowedBy      string  `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
+	Outcome         Outcome  `json:"outcome"`
+	Components      []string `json:"components"`
+	InstalledCommit string   `json:"installed_commit"` // the commit of the release now in place
+	PathHint        string   `json:"path_hint"`        // what became of the user's PATH and what to do now, as a person reads it; "" when nothing is to do
+	ShadowedBy      string   `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
 }
 
 // Selection is what was asked for. What is installed can only be read under the lock.
@@ -157,6 +158,7 @@ func (s Selection) Install(rel release.Release, check func([]layout.Program) err
 	if err != nil {
 		return Result{}, err
 	}
+	r.Components = layout.OptionalNames(c.Places.Programs)
 	_, r.ShadowedBy = lookPath(c.PathList, c.Places.Command().Path)
 	return r, nil
 }

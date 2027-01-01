@@ -25,8 +25,11 @@ func TestACommandLineIsDoneAsWrittenOrNotAtAll(t *testing.T) {
 	list := cli.Word{Name: "list"}
 	help := cli.Help{Words: []cli.Word{note, list, {Name: "book", Actions: []cli.Word{note, list}}}}
 	does := map[string]func(cli.Line) (cli.Result, error){"note": do, "list": do, "book note": do, "book list": do, "unlisted": do}
+	// Legacy Windows pipes must preserve every character of a path.
+	const path = "D:\\中文\\🗂&<>\x7f"
 	for args, want := range map[string]string{
-		"list": "list", "note hello": "note hello", "note hello --in d": "note hello d", "note --in d hello": "note hello d",
+		"note " + path: "note " + path,
+		"list":         "list", "note hello": "note hello", "note hello --in d": "note hello d", "note --in d hello": "note hello d",
 		"note --in=d hello": "note hello d", "note --in --help hello": "note hello --help", "note -- --in": "note --in", "list --": "list",
 
 		"book note hello --in d": "book note hello d", "book list": "book list",
@@ -47,6 +50,9 @@ func TestACommandLineIsDoneAsWrittenOrNotAtAll(t *testing.T) {
 		}
 		if err := json.Unmarshal(out.Bytes(), &said); err != nil {
 			t.Fatalf("%q: %v", args, err)
+		}
+		if args == "note "+path && (bytes.IndexFunc(out.Bytes(), func(r rune) bool { return r > 0x7e }) >= 0 || bytes.Count(out.Bytes(), []byte("\n")) != 1 || !bytes.HasSuffix(out.Bytes(), []byte("\n")) || !bytes.Contains(out.Bytes(), []byte("&<>"))) {
+			t.Errorf("wanted one ASCII JSON line without HTML escapes: %q", out.Bytes())
 		}
 		got := said.Did
 		switch {

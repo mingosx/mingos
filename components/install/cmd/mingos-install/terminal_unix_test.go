@@ -60,6 +60,7 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		{"bare", w.rootPath(), nil, zsh, bare, 2, "", 0, nil},
 		{"a wrong word", w.rootPath(), []string{"frob"}, zsh, bare, 2, "✗ ", 0, []string{"fatal: ", "frob", "hint: ", "word_not_found"}},
 		{"a wrong option to the installer", installer, []string{"install", "--frob"}, zsh, bare, 2, "✗ the install did not finish", 0, []string{"fatal: ", "frob", "hint: ", "mingos install --help", "usage"}},
+		{"select", installer, []string{"install", "--from", dir, "--components", "space"}, zsh, w.aux, 0, "✓ ", 0, nil},
 		{"new space", filepath.Join(dir, relName("mingos-space")), []string{"space", "new"}, zsh, w.aux, 0, "✓ ", 0, []string{"commit", "history"}},
 		{"uninstall", installer, []string{"uninstall"}, zsh, bare, 0, "✓ ", 0, []string{".zshrc", filepath.Join(w.home, ".mingos") + "\n"}},
 	} {
@@ -74,6 +75,9 @@ func TestAPersonAtATerminalReadsWordsAndTheOutcomeLast(t *testing.T) {
 		last := out[strings.LastIndex(out, "\n")+1:]
 		if res.code != r.exit || !strings.HasPrefix(last, r.last) || strings.Contains(out, `{"`) || strings.Contains(out, "\x1b") {
 			t.Errorf("%s: exit %d, last line %q; want %d, %q, and words without a colour:\n%s", r.name, res.code, last, r.exit, r.last, out)
+		}
+		if r.name == "select" && !strings.Contains(last, "space") {
+			t.Errorf("selected component missing from last line: %s", last)
 		}
 		if n := strings.Count(out, "warning: "); n != r.warnings {
 			t.Errorf("%s: %d warnings; want %d:\n%s", r.name, n, r.warnings, out)

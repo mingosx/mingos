@@ -14,7 +14,9 @@ import (
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-var Unavailable = cli.Code{Code: "git_unavailable", Meaning: "Git is unavailable", Hint: "install Git from https://git-scm.com/downloads and try again"}
+const downloads = "https://git-scm.com/downloads"
+
+var Unavailable = cli.Code{Code: "git_unavailable", Meaning: "Git is unavailable", Hint: "install Git from " + downloads + " and try again"}
 var missing = Unavailable.Fail(nil, "could not run Git")
 
 func Find(pathList string, env []string) (string, error) {
@@ -91,6 +93,11 @@ func Ensure(pathList string, env []string, terminal bool) error {
 	}
 	if err == nil {
 		_, err = Find(pathList, env)
+	}
+	if e, ok := err.(*cli.Error); ok {
+		failed := *e // missing is shared with callers that only look for Git.
+		failed.Hint = "Nothing was replaced in mingos. Allow Git to finish installing or install it from " + downloads + ", then paste the same line again"
+		return &failed
 	}
 	return err
 }
