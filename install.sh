@@ -43,7 +43,11 @@ main() {
 		fetch "$name"
 	done
 
-	[ $# -gt 0 ] || set -- install --from "$dir"
+	if [ "$#" -eq 0 ]; then
+		set -- install --from "$dir"
+	elif [ "$#" -eq 2 ] && [ "$1" = install ]; then
+		set -- install --from "$dir" --components "$2"
+	fi
 	chmod +x "$dir/mingos-install_$system"
 	set +e # under -e, the sh of macOS makes 1 of the 126 of a program it cannot start
 	"$dir/mingos-install_$system" "$@"
