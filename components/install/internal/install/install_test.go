@@ -18,17 +18,24 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// put installs rel, which must go through, and checks that every file
-// is its.
-func put(t *testing.T, c Config, rel release.Release) {
+func (c Config) install(rel release.Release) (Result, error) {
+	s, err := c.of(rel.Commit).Selection()
+	if err != nil {
+		return Result{}, err
+	}
+	return s.Install(rel, func([]layout.Program) error { return nil })
+}
+
+func put(t *testing.T, c Config, rel release.Release) Result {
 	t.Helper()
-	if _, err := Install(c.of(rel.Commit), rel); err != nil {
+	r, err := c.install(rel)
+	if err != nil {
 		t.Fatal(err)
 	}
 	holdsAll(t, c, rel)
+	return r
 }
 
-// holdsAll reads the installed programs and the words they register.
 func holdsAll(t *testing.T, c Config, rel release.Release) {
 	t.Helper()
 	for _, p := range c.Places.Programs {
@@ -54,10 +61,9 @@ func holds(t *testing.T, path string, want []byte) {
 	}
 }
 
-// words are the two that change a home, install putting the release in place.
 var words = map[string]func(Config, release.Release) (Outcome, error){
 	"install": func(c Config, rel release.Release) (Outcome, error) {
-		r, err := Install(c.of(rel.Commit), rel)
+		r, err := c.install(rel)
 		return r.Outcome, err
 	},
 	"uninstall": func(c Config, _ release.Release) (Outcome, error) {
@@ -111,9 +117,8 @@ func TestTheSameReleaseAgainWritesNothing(t *testing.T) {
 				then(t, path)
 			}
 			before := tree(t, dir)
-			outcome, err := words["install"](c, releaseOf("A"))
-			if err != nil || outcome != AlreadyInstalled {
-				t.Errorf("got %q, %v; want %q", outcome, err, AlreadyInstalled)
+			if got := put(t, c, releaseOf("A")).Outcome; got != AlreadyInstalled {
+				t.Errorf("got %q; want %q", got, AlreadyInstalled)
 			}
 			after := tree(t, dir)
 			sameTree(t, before, after)
@@ -145,6 +150,9 @@ func TestWhatIsBrokenOrGoneIsPutRightByTheNextLine(t *testing.T) {
 		"the manifest of a home moved here since, naming its old place": func(c Config) error {
 			data, err := os.ReadFile(c.manifest())
 			return errors.Join(err, os.WriteFile(c.manifest(), bytes.Replace(data, []byte(".mingos"), []byte("old"), 1), 0o644))
+		},
+		"the command changed but still mingos": func(c Config) error {
+			return os.WriteFile(c.command(), append(goProgram(rootPackage, "B"), "changed"...), 0o755)
 		},
 		"the installer gone": func(c Config) error { return os.Remove(c.installer()) },
 		"the manifest gone":  func(c Config) error { return os.Remove(c.manifest()) },
@@ -236,7 +244,7 @@ func TestAnInstallUpdatesRegisteredComponentsAndAddsOnlyTheChosenOnes(t *testing
 		}
 		c.Components = step.selection
 		rel := releaseOf(step.commit)
-		if _, err := Install(c.of(step.commit), rel); err != nil {
+		if _, err := c.install(rel); err != nil {
 			t.Fatal(err)
 		}
 		want := choose(base, step.want...)
@@ -260,7 +268,7 @@ func TestAnInvalidSelectionInstallsNothing(t *testing.T) {
 		c := choose(homeIn(t, dir), "blue")
 		before := tree(t, dir)
 		c.Components = selection
-		_, err := Install(c.of("A"), releaseOf("A"))
+		_, err := c.install(releaseOf("A"))
 		if e, ok := errors.AsType[*cli.Error](err); !ok || e.Code != "usage" {
 			t.Errorf("%q: got %v; want usage", c.Components, err)
 		}

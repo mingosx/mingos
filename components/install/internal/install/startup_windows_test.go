@@ -65,9 +65,7 @@ func TestTheUsersPathGetsOneEntryAndKeepsTheRest(t *testing.T) {
 				set(r.kind, r.value)
 			}
 			for range 2 {
-				if _, err := Install(c.of("A"), releaseOf("A")); err != nil {
-					t.Fatal(err)
-				}
+				put(t, c, releaseOf("A"))
 				if kind, value := c.userPath(); value != r.rest+filepath.Dir(c.command()) || r.kind != "" && kind != r.kind {
 					t.Errorf("installed, Path is %s %q; want %s, %q and the command's directory", kind, value, r.kind, r.rest)
 				}

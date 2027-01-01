@@ -17,13 +17,13 @@ import (
 const downloads = "https://git-scm.com/downloads"
 
 var Unavailable = cli.Code{Code: "git_unavailable", Meaning: "Git is unavailable", Hint: "install Git from " + downloads + " and try again"}
-var missing = Unavailable.Fail(nil, "could not run Git")
 
+// Find returns the last path tried so a broken Git does not trigger installation.
 func Find(pathList string, env []string) (string, error) {
 	return run(pathList, env, false, "git", "--version")
 }
 
-func run(pathList string, env []string, terminal bool, name string, args ...string) (string, error) {
+func run(pathList string, env []string, terminal bool, name string, args ...string) (tried string, failure error) {
 	dirs, program := filepath.SplitList(pathList), name
 	if runtime.GOOS == "windows" {
 		program += ".exe"
@@ -31,7 +31,7 @@ func run(pathList string, env []string, terminal bool, name string, args ...stri
 			dirs = append(dirs, basedir.GitPaths(env)...)
 		}
 	}
-	var failure error = missing
+	failure = Unavailable.Fail(nil, "could not run Git")
 	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) {
 			continue
@@ -46,11 +46,12 @@ func run(pathList string, env []string, terminal bool, name string, args ...stri
 				continue
 			}
 		}
-		if failure = execute(p, env, terminal, args); failure == nil || name != "git" {
-			return p, failure
+		tried, failure = p, execute(p, env, terminal, args)
+		if failure == nil || name != "git" {
+			break
 		}
 	}
-	return "", failure
+	return tried, failure
 }
 
 func execute(p string, env []string, terminal bool, args []string) error {
@@ -75,8 +76,8 @@ func execute(p string, env []string, terminal bool, args []string) error {
 }
 
 func Ensure(pathList string, env []string, terminal bool) error {
-	_, err := Find(pathList, env)
-	if err != missing || runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+	p, err := Find(pathList, env)
+	if p != "" || runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		return err
 	}
 	if terminal {
@@ -84,7 +85,7 @@ func Ensure(pathList string, env []string, terminal bool) error {
 	}
 	if runtime.GOOS == "windows" {
 		_, err = run(pathList, env, terminal, "winget", "install", "--exact", "--id", "Git.Git", "--source", "winget", "--no-upgrade", "--disable-interactivity")
-	} else if _, err = run(pathList, env, terminal, "brew", "install", "git"); err == missing {
+	} else if p, err = run(pathList, env, terminal, "brew", "install", "git"); p == "" {
 		if _, err = run(pathList, env, terminal, "xcode-select", "--install"); err == nil {
 			e := Unavailable.Fail(nil, "requested Apple's developer tools for Git. Installation is not complete")
 			e.Hint = "click Install, then tell your assistant when it finishes"
@@ -95,9 +96,7 @@ func Ensure(pathList string, env []string, terminal bool) error {
 		_, err = Find(pathList, env)
 	}
 	if e, ok := err.(*cli.Error); ok {
-		failed := *e // missing is shared with callers that only look for Git.
-		failed.Hint = "Nothing was replaced in mingos. Allow Git to finish installing or install it from " + downloads + ", then paste the same line again"
-		return &failed
+		e.Hint = "Nothing was replaced in mingos. Allow Git to finish installing or install it from " + downloads + ", then paste the same line again"
 	}
 	return err
 }

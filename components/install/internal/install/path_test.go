@@ -45,10 +45,7 @@ func TestWhichMingosPathFinds(t *testing.T) {
 	}
 	for _, r := range rows {
 		c.PathList = strings.Join(r.path, string(filepath.ListSeparator))
-		got, err := Install(c.of("A"), releaseOf("A"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		got := put(t, c, releaseOf("A"))
 		if (got.PathHint == "") != r.onPath || got.ShadowedBy != r.before {
 			t.Errorf("PATH %q: hint %q, shadowed by %q; on PATH: %v, want %q", r.path, got.PathHint, got.ShadowedBy, r.onPath, r.before)
 		}

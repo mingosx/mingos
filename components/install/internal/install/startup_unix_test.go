@@ -139,9 +139,9 @@ func TestTheLineComesAndGoesAndTheRestStaysToTheLetter(t *testing.T) {
 				if i == 2 && r.installed[r.hint] == L {
 					_ = os.Remove(filepath.Join(c.Places.Home, r.hint))
 				}
-				got, err := Install(c.of("A"), releaseOf("A"))
-				if err != nil || got.Outcome != want {
-					t.Fatalf("install: %q, %v; want %q", got.Outcome, err, want)
+				got := put(t, c, releaseOf("A"))
+				if got.Outcome != want {
+					t.Fatalf("install: %q; want %q", got.Outcome, want)
 				}
 				holds("install", r.installed)
 				file, toPaste := strings.CutPrefix(r.hint, paste)
