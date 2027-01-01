@@ -64,8 +64,11 @@ at: no two of one release do, but one that an older release left may.
   and `min_writer_version`, both initially 1. Check them before the other fields.
   A reader below the first must stop. A writer below the second may read the
   record and ignore fields it does not know, but may never change that record.
-  It may still append a record of its own version.
-- Use `shared/jsonl` to append the object and its final newline in one write,
+  It may still append a record of its own version. Adding a field to an existing
+  format requires raising `min_writer_version`. An unknown field at the current
+  writer version means the record is corrupt.
+- Read and validate the entire file with `shared/jsonl.Read` before appending.
+  Use `shared/jsonl.Append` to write the object and its final newline together,
   leaving the file and all earlier lines in place. Stop on a bad line, including
   a missing final newline. Report `io_failed` with the path for unreadable files
   and include the line number for a bad record.
