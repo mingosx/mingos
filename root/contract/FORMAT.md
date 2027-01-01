@@ -68,7 +68,7 @@ at: no two of one release do, but one that an older release left may.
   format requires raising `min_writer_version`. An unknown field at the current
   writer version means the record is corrupt.
 - Read and validate the entire file with `shared/jsonl.Read` before appending.
-  Use `shared/jsonl.Append` to write the object and its final newline together,
+  Use `shared/jsonl.Append` for the object and its final newline in one write,
   leaving the file and all earlier lines in place. Stop on a bad line, including
   a missing final newline. Report `io_failed` with the path for unreadable files
   and include the line number for a bad record.

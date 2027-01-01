@@ -38,7 +38,7 @@
 
 找仓调用 `spacecontract.Locate(base, ctx, id, role)`。在 `main.go` 读 `basedir.Env` 和 `spacecontract.Context`（`Cwd`、`CwdErr` 接 `os.Getwd()`，`PathList`、`Env` 接 PATH 和环境）。`id` 留空按当前位置和名单选仓，`role` 留空查仓根，填 `reminders` 这类用途名查目录。没装 `space` 也能读。帮助列 `spacecontract.Codes`，出错原样返回，保留提示。
 
-测试里只用真命令造仓。照 `components/space/cmd/mingos-space/space_test.go` 的 `TestSpace`，把 `github.com/mingosx/mingos/components/space/cmd/mingos-space` 编进临时目录，在临时家跑 `mingos-space space new`。被测组件用同一临时家，仓路径和编号从回执取。
+测试里只用真命令造仓。照 `components/space/cmd/mingos-space/space_test.go` 的 `TestSpace`，在测试包里跑 `go build -buildvcs=false -o <临时目录>/mingos-space.exe github.com/mingosx/mingos/components/space/cmd/mingos-space`。子进程的 HOME、USERPROFILE 和 LOCALAPPDATA 与 `Run` 的 `basedir.Env` 都指向同一个临时家。运行编出的程序，参数给 `space new`，从回执取路径和编号。
 
 组件先不改名、不退役。新版不带的组件，更新与卸载都不删它的程序与登记，更新后旧词照样敲得到。改了组件名而词不变的更糟：两张登记都认这个词，老文件名排在前面时，敲它一直起旧程序，再贴一次也救不回。今天的表放不下「只删不装」的名字；第一次有组件要改名或退役的那张单，先把它加上，再改名。
 
