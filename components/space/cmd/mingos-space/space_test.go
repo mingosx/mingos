@@ -253,30 +253,32 @@ func TestSpace(t *testing.T) {
 			w.Errorf("wanted the space around %s: %s", project, got.raw)
 		}
 		if runtime.GOOS != "windows" {
-			parent := filepath.Join(w.home, "real")
-			alias := filepath.Join(w.home, "alias")
+			left, parent := w.TempDir(), filepath.Join(w.home, "real")
+			alias := filepath.Join(left, "alias")
 			w.check(os.MkdirAll(filepath.Join(parent, "inner"), 0755))
 			w.check(os.Symlink(filepath.Join(parent, "inner"), alias))
-			for _, base := range []string{w.home, parent} {
+			for _, base := range []string{left, parent} {
 				w.check(os.Mkdir(filepath.Join(base, "existing"), 0755))
 			}
+			before, listed := w.tree(left), w.run("", "list").Spaces
 			// Joining the arguments before the call would erase the very ".." being checked.
 			for _, sample := range []struct {
 				cwd, name string
 				args      []string
 			}{
-				{w.home, "existing", []string{"add", "alias/../existing"}},
+				{left, "existing", []string{"add", "alias/../existing"}},
 				{alias, "relative", []string{"new", "--path", "../relative"}},
 				{w.home, "absolute", []string{"new", "--path", alias + "/../absolute"}},
 			} {
 				got := w.from(sample.cwd, "", sample.args...)
 				want := filepath.Join(parent, sample.name)
-				_, wrong := os.Lstat(filepath.Join(w.home, sample.name, spaceMark))
-				listed := slices.Contains(w.run("", "list").Spaces, spaceItem{got.ID, want, false, ""})
-				if _, err := os.Stat(filepath.Join(want, spaceMark)); !listed || got.Path != want || err != nil || !os.IsNotExist(wrong) {
+				listed = append(listed, spaceItem{got.ID, want, false, ""})
+				if _, err := os.Stat(filepath.Join(want, spaceMark)); got.Path != want || err != nil {
 					w.Errorf("%v should register %s alone: %s", sample.args, want, got.raw)
 				}
 			}
+			w.preserved(left, before, false)
+			w.list(listed...)
 		}
 	})
 	// An existing Git directory, even reached through an alias, must not be reconfigured.
