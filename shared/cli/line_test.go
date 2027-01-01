@@ -28,19 +28,21 @@ func TestACommandLineIsDoneAsWrittenOrNotAtAll(t *testing.T) {
 	// Legacy Windows pipes must preserve every character of a path.
 	const path = "D:\\中文\\🗂&<>\x7f"
 	for args, want := range map[string]string{
-		"note " + path: "note " + path,
-		"list":         "list", "note hello": "note hello", "note hello --in d": "note hello d", "note --in d hello": "note hello d",
-		"note --in=d hello": "note hello d", "note --in --help hello": "note hello --help", "note -- --in": "note --in", "list --": "list",
+		"note --in d " + path: "note " + path + " d",
+		"list":                "list", "note hello": "usage", "note hello --in d": "note hello d", "note --in d hello": "note hello d",
+		"note --in=d hello": "note hello d", "note --in --help hello": "note hello --help", "note --in d -- --in": "note --in d", "list --": "list",
 
 		"book note hello --in d": "book note hello d", "book list": "book list",
 		"book": "usage", "book frob": "usage", "book note": "usage", "book list --in d": "usage",
-		"book --help": "book help", "book note --help": "book help", "book --version": "version",
+		"book --help": "book help", "book note --help": "book help", "book --version": "version", "book note --version": "version",
 
-		"": "usage", "frob": "usage", "unlisted": "usage", "--frob": "usage", "note": "usage", "note hello there": "usage", "note hello --on d": "usage",
+		"": "usage", "frob": "usage", "unlisted": "usage", "--frob": "usage", "note --in d": "usage", "note --in d hello there": "usage", "note hello --in d --on d": "usage",
+		"note hello --in=": "usage", "note --in d hello --in e": "usage", "book note hello": "usage",
 		"note hello --in": "usage", "note -- hello --in d": "usage", "list hello": "usage", "list --in d": "usage", "list -- --help": "usage",
 
 		"--help": "help", "-h": "help", "note --help": "help", "note --in d --help": "help", "--help list": "help", "list -h": "help",
 		"--version": "version", "list --version": "version", "--version note": "version",
+		"--help -h": "usage", "--help book note -h": "usage", "--version book note --version": "usage",
 	} {
 		var out bytes.Buffer
 		code := cli.Output{Stdout: &out}.Run(strings.Fields(args), help, does)
@@ -51,7 +53,7 @@ func TestACommandLineIsDoneAsWrittenOrNotAtAll(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &said); err != nil {
 			t.Fatalf("%q: %v", args, err)
 		}
-		if args == "note "+path && (bytes.IndexFunc(out.Bytes(), func(r rune) bool { return r > 0x7e }) >= 0 || bytes.Count(out.Bytes(), []byte("\n")) != 1 || !bytes.HasSuffix(out.Bytes(), []byte("\n")) || !bytes.Contains(out.Bytes(), []byte("&<>"))) {
+		if args == "note --in d "+path && (bytes.IndexFunc(out.Bytes(), func(r rune) bool { return r > 0x7e }) >= 0 || bytes.Count(out.Bytes(), []byte("\n")) != 1 || !bytes.HasSuffix(out.Bytes(), []byte("\n")) || !bytes.Contains(out.Bytes(), []byte("&<>"))) {
 			t.Errorf("wanted one ASCII JSON line without HTML escapes: %q", out.Bytes())
 		}
 		got := said.Did

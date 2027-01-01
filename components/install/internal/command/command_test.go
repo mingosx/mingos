@@ -66,6 +66,11 @@ func TestAnInstallNeedsAReleaseDirectory(t *testing.T) {
 	if f := h.fails(t, "install"); f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, line) {
 		t.Errorf("exit %d, %+v; want 2, usage and the install line in the hint", f.exit, f)
 	}
+	for _, args := range []string{"--components=", "--components space --components space"} {
+		if f := h.fails(t, strings.Fields("install --from gone "+args)...); f.exit != 2 || f.Code != "usage" {
+			t.Errorf("%s: exit %d, %+v; want 2, usage", args, f.exit, f)
+		}
+	}
 	if f := h.fails(t, "install", "--from", "gone"); f.exit != 3 || f.Code != "release_unusable" || f.Details.Source != filepath.Join(h.env.Home, "gone") {
 		t.Errorf("exit %d, %+v; want 3, release_unusable and gone below the working directory", f.exit, f)
 	}
@@ -74,7 +79,10 @@ func TestAnInstallNeedsAReleaseDirectory(t *testing.T) {
 // Somebody whose home cannot be found must still get help.
 func TestHelpNeedsNoHome(t *testing.T) {
 	var out bytes.Buffer
-	if code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: []string{"--help"}}); code != 0 || !strings.Contains(out.String(), `"exit_codes"`) {
+	if code := command.Run(cli.Output{Stdout: &out}, command.Input{Args: []string{"install", "--help"}}); code != 0 || !strings.Contains(out.String(), `"exit_codes"`) {
 		t.Errorf("exit %d, %s; want 0 and the help", code, out.Bytes())
+	}
+	if runtime.GOOS == "windows" && !strings.Contains(out.String(), "install.ps1 -ErrorAction Stop;") {
+		t.Errorf("the line for adding space must stop if the download fails: %s", out.Bytes())
 	}
 }
