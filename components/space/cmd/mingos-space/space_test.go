@@ -68,6 +68,7 @@ type spaceItem struct {
 
 type spaceAnswer struct {
 	Program, Code, Message, Hint, ID, Path, Source string
+	Places                                         map[string]string
 	Spaces                                         []spaceItem
 	MissingRoles                                   []string `json:"missing_roles"`
 	raw                                            string
@@ -287,11 +288,7 @@ func TestSpace(t *testing.T) {
 		repo := root
 		if runtime.GOOS != "windows" {
 			repo = w.TempDir()
-			link, lower := filepath.Join(root, ".GIT"), filepath.Join(root, ".git")
-			w.check(os.Symlink(filepath.Join(repo, ".git"), link))
-			if _, err := os.Lstat(lower); os.IsNotExist(err) {
-				w.check(os.Rename(link, lower))
-			}
+			w.check(os.Symlink(filepath.Join(repo, ".git"), filepath.Join(root, ".git")))
 		}
 		w.git(repo, "init")
 		w.git(repo, "config", "--local", "core.longpaths", "false")
@@ -514,7 +511,7 @@ func TestSpace(t *testing.T) {
 	// A truncated or newer entry must not be overwritten by an older writer.
 	test("registry", func(w spaceWorld, root string) {
 		id := w.run("", "new").ID
-		file := filepath.Join(w.home, ".mingos/space/spaces.jsonl")
+		file := w.run("", "--help").Places["spaces"]
 		appended := func(action, args string) []byte {
 			before := w.tree(file)[file]
 			w.run("", action, args)

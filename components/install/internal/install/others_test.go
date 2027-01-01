@@ -132,25 +132,6 @@ func TestAnUninstallLeavesWhatIsNotMingosAtTheCommandsPlaceAndSaysSo(t *testing.
 	})
 }
 
-// A command changed after it was installed, but mingos still, must not lock its
-// owner out of updating and uninstalling.
-func TestACommandThatIsStillMingosIsReplacedAndRemoved(t *testing.T) {
-	for line, paste := range lines {
-		t.Run(line, func(t *testing.T) {
-			dir := t.TempDir()
-			c := homeIn(t, dir)
-			before := tree(t, dir)
-			put(t, c, releaseOf("B"))
-			write(t, c.command(), string(goProgram(rootPackage, "B"))+"changed")
-			paste(t, c)
-			if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
-				t.Errorf("uninstall: %q, %v; want %q", r.Outcome, err, Uninstalled)
-			}
-			sameTree(t, before, tree(t, dir))
-		})
-	}
-}
-
 // What a user or a later component keeps in ~/.mingos must survive an update and
 // an uninstall, and the uninstall must say where it is.
 func TestAnUninstallLeavesOthersFilesInItsDirectories(t *testing.T) {

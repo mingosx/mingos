@@ -20,7 +20,7 @@ import (
 func help(base basedir.Env) cli.Help {
 	example := cli.InstallLine + " -s -- install " + spacecontract.Name
 	if runtime.GOOS == "windows" {
-		example = `$text = ` + strings.TrimSuffix(cli.InstallLine, " | iex") + `; iex "& { $text } install ` + spacecontract.Name + `"`
+		example = `$text = ` + strings.TrimSuffix(cli.InstallLine, " | iex") + ` -ErrorAction Stop; iex "& { $text } install ` + spacecontract.Name + `"`
 	}
 	options := "Optional components: " + strings.Join(layout.Options(), ", ") +
 		". Use comma-separated names or all by itself.\nThe usual line installs the core and updates registered components.\nTo add " + spacecontract.Name + " (requires Git), run\n" + example

@@ -106,7 +106,7 @@ func TestAProgramLeftWithoutItsManifestIsNotReinstalled(t *testing.T) {
 	onlyLeft(t, c, p.Path, err)
 	unpin()
 	c.Components = ""
-	if _, err := Install(c.of("B"), releaseOf("B")); err != nil {
+	if _, err := c.install(releaseOf("B")); err != nil {
 		t.Fatal(err)
 	}
 	holds(t, c.command(), releaseOf("B").Files["mingos"])

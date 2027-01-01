@@ -120,16 +120,7 @@ func (s Selection) programs() ([]layout.Program, error) {
 	return selected, nil
 }
 
-// Install puts rel, a release already checked and tried, in place.
-func Install(c Config, rel release.Release) (Result, error) {
-	s, err := c.Selection()
-	if err != nil {
-		return Result{}, err
-	}
-	return s.Install(rel, nil)
-}
-
-// Install checks the selected programs, if needed, before changing the home.
+// Install checks the selected programs before changing the home.
 func (s Selection) Install(rel release.Release, check func([]layout.Program) error) (Result, error) {
 	c := s.config
 	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit}
@@ -143,10 +134,8 @@ func (s Selection) Install(rel release.Release, check func([]layout.Program) err
 		if err != nil {
 			return err
 		}
-		if check != nil {
-			if err := check(programs); err != nil {
-				return err
-			}
+		if err := check(programs); err != nil {
+			return err
 		}
 		if len(todo.files) > 0 {
 			r.Outcome = Installed

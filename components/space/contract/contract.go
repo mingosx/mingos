@@ -36,13 +36,14 @@ var Words = []cli.Word{{Name: Name, Description: "create, register and locate sp
 }}}
 
 var (
-	Codes     cli.Codes
-	duplicate = Codes.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
-	Missing   = Codes.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
-	Duplicate = Codes.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR")
-	multiple  = Codes.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
-	none      = Codes.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
-	absent    = Codes.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
+	lookup   cli.Codes
+	sameRole = lookup.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
+	Missing  = lookup.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
+	sameID   = lookup.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR")
+	multiple = lookup.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
+	none     = lookup.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
+	absent   = lookup.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
+	Codes    = append(lookup, cli.CodeBaseDirUnknown, cli.CodeIOFailed, gittool.Unavailable)
 )
 
 type Mark struct {
@@ -79,9 +80,15 @@ type Entry struct {
 
 type Registry []Space
 
-func List(file string) (Registry, error) {
+func RegistryFile(own string) string { return filepath.Join(own, Name, "spaces.jsonl") }
+
+func List(base basedir.Env) (Registry, error) {
+	own, err := basedir.Mingos(base)
+	if err != nil {
+		return nil, cli.BaseDirUnknown(err)
+	}
 	r := map[string]string{}
-	err := jsonl.Read(file, func(data []byte) error {
+	err = jsonl.Read(RegistryFile(own), func(data []byte) error {
 		var e Entry
 		if err := jsonl.Decode(data, &e); err != nil {
 			return err
@@ -97,7 +104,7 @@ func List(file string) (Registry, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, cli.IOFailed("reading", file, err)
+		return nil, err
 	}
 	list := Registry{}
 	for _, id := range slices.Sorted(maps.Keys(r)) {
@@ -115,6 +122,7 @@ func List(file string) (Registry, error) {
 // Context carries the caller's directory and Git environment.
 type Context struct {
 	Cwd, PathList string
+	CwdErr        error
 	Env           []string
 }
 
@@ -126,8 +134,8 @@ func (c Context) Git(dir string, args ...string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, git, append([]string{"-C", dir}, args...)...)
-	cmd.Env, cmd.WaitDelay = c.Env, 5*time.Second
+	cmd := exec.CommandContext(ctx, git, args...)
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, c.Env, 5*time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		if e, ok := err.(*exec.ExitError); ok {
@@ -193,7 +201,7 @@ func (r Registry) CheckCopy(s Space) error {
 		a, _ := os.Stat(old.Path)
 		b, _ := os.Stat(s.Path)
 		if !os.SameFile(a, b) {
-			return Duplicate.Fail([]string{old.Path, s.Path}, "space %s is at both %s and %s", s.ID, old.Path, s.Path)
+			return sameID.Fail([]string{old.Path, s.Path}, "space %s is at both %s and %s", s.ID, old.Path, s.Path)
 		}
 	}
 	return nil
@@ -214,6 +222,9 @@ func (c Context) Enclosing(dir string) (s Space, err error) {
 
 func (r Registry) choose(c Context, id, role string) (Space, error) {
 	if id == "" {
+		if c.CwdErr != nil {
+			return Space{}, cli.IOFailed("reading", ".", c.CwdErr)
+		}
 		s, err := c.Enclosing(c.Cwd)
 		if err != nil {
 			return s, err
@@ -249,7 +260,11 @@ func (r Registry) choose(c Context, id, role string) (Space, error) {
 }
 
 // Locate returns the root or a role's folder. An explicit ID always wins.
-func (r Registry) Locate(c Context, id, role string) (Space, error) {
+func Locate(base basedir.Env, c Context, id, role string) (Space, error) {
+	r, err := List(base)
+	if err != nil {
+		return Space{}, err
+	}
 	if role != "" && !slices.Contains(roles, role) {
 		return Space{}, cli.WrongLine("mingos space folder", "unknown role %q", role)
 	}
@@ -290,7 +305,7 @@ type Folder struct {
 }
 
 func duplicateFolder(role, a, b string) error {
-	return duplicate.Fail([]string{a, b}, "two folders for %s: %s and %s", role, a, b)
+	return sameRole.Fail([]string{a, b}, "two folders for %s: %s and %s", role, a, b)
 }
 
 // For unmarked directories keep whether they are empty: only an empty

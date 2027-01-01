@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -20,11 +21,11 @@ type Word struct {
 
 // Option is one option.
 type Option struct {
-	Name        string `json:"name"`                 // as it is typed: --from
-	Value       string `json:"value,omitempty"`      // what its value is called; a word's option always takes one
-	Optional    bool   `json:"optional,omitempty"`   // omit it or give a nonempty value
-	CommaList   bool   `json:"comma_list,omitempty"` // repetitions add to the list
-	Description string `json:"description"`
+	Name        string            `json:"name"`               // as it is typed: --from
+	Value       string            `json:"value,omitempty"`    // what its value is called; a word's option always takes one
+	Optional    bool              `json:"optional,omitempty"` // omit it or give a nonempty value
+	Missing     func(Line) *Error `json:"-"`                  // a more helpful usage error for a missing required option
+	Description string            `json:"description"`
 }
 
 // options are those of every program, before or after the word.
@@ -38,82 +39,87 @@ type Line struct {
 	Word          string // the word and, if it has one, the action, separated by a space
 	Argument      string // the word's
 	Help, Version bool
-	Values        map[string]string // of the word's options, by name, those given
+	Values        map[string]string // options given, by name
 	Rest          []string          // from the first argument on that is no option
 }
 
-func parse(program string, words []Word, args []string) (Line, error) {
-	line, err := ReadOptions(args, Word{})
+func parse(command string, words []Word, args []string) (Line, error) {
+	line, err := ReadOptions(args)
 	if err != nil {
-		return line, WrongLine(program, "%v", err)
+		return line, WrongLine(command, "%v", err)
 	}
-	line, w, err := line.take(program, words)
-	if err == nil && len(w.Actions) != 0 {
-		line, w, err = line.take("mingos "+line.Word, w.Actions)
+	w := Word{Actions: words}
+	for line.Word == "" || len(w.Actions) > 0 {
+		if len(line.Rest) == 0 && (line.Help || line.Version) {
+			return line, nil
+		}
+		var names []string
+		for _, word := range w.Actions {
+			names = append(names, word.Name)
+		}
+		if len(line.Rest) == 0 {
+			return line, WrongLine(command, "no word given; the words are %s", strings.Join(names, ", "))
+		}
+		i := slices.Index(names, line.Rest[0])
+		if i < 0 {
+			return line, WrongLine(command, "unknown word %q; the words are %s", line.Rest[0], strings.Join(names, ", "))
+		}
+		w = w.Actions[i]
+		line.Word = strings.TrimPrefix(line.Word+" "+w.Name, " ")
+		command = "mingos " + line.Word
+		line, err = line.read(line.Rest[1:], w)
+		if err != nil {
+			return line, WrongLine(command, "%s: %v", line.Word, err)
+		}
 	}
 	switch {
-	case err != nil:
-		return line, err
 	case len(line.Rest) > 0:
-		return line, WrongLine("mingos "+line.Word, "%s does not take %q", line.Word, line.Rest[0])
-	case line.Argument == "" && w.Argument != "" && !line.Help && !line.Version:
-		return line, WrongLine("mingos "+line.Word, "%s needs %s", line.Word, w.Argument)
+		return line, WrongLine(command, "%s does not take %q", line.Word, line.Rest[0])
+	case line.Help || line.Version:
+		return line, nil
+	case line.Argument == "" && w.Argument != "":
+		return line, WrongLine(command, "%s needs %s", line.Word, w.Argument)
+	}
+	for _, o := range w.Options {
+		if !o.Optional && line.Values[o.Name] == "" {
+			if o.Missing != nil {
+				return line, o.Missing(line)
+			}
+			return line, WrongLine(command, "%s needs %s %s", line.Word, o.Name, o.Value)
+		}
 	}
 	return line, nil
 }
 
-func (line Line) take(command string, words []Word) (Line, Word, error) {
-	if len(line.Rest) == 0 && (line.Help || line.Version) {
-		return line, Word{}, nil
-	}
-	var names []string
-	for _, w := range words {
-		names = append(names, w.Name)
-	}
-	if len(line.Rest) == 0 {
-		return line, Word{}, WrongLine(command, "no word given; the words are %s", strings.Join(names, ", "))
-	}
-	word := line.Rest[0]
-	i := slices.Index(names, word)
-	if i < 0 {
-		return line, Word{}, WrongLine(command, "unknown word %q; the words are %s", word, strings.Join(names, ", "))
-	}
-	after, err := ReadOptions(line.Rest[1:], words[i])
-	after.Word = strings.TrimPrefix(line.Word+" "+word, " ")
-	after.Help, after.Version = after.Help || line.Help, after.Version || line.Version
-	if err != nil {
-		err = WrongLine("mingos "+after.Word, "%s: %v", after.Word, err)
-	}
-	return after, words[i], err
+// ReadOptions stops at the first word. Its options belong to the component.
+func ReadOptions(args []string) (Line, error) {
+	return Line{Values: map[string]string{}}.read(args, Word{})
 }
 
-// ReadOptions reads the options args begin with, up to -- or the first
-// argument that is none: every program's own and those of word. When word takes
-// an argument it reads that too, and the options after it. The root calls it by
-// itself, since what follows a word is the component's to read.
-func ReadOptions(args []string, word Word) (Line, error) {
-	line := Line{Values: map[string]string{}}
+func (line Line) read(args []string, word Word) (Line, error) {
 	fs := flag.NewFlagSet("", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // it would write what is wrong to stderr itself
-	fs.BoolVar(&line.Help, "help", false, "")
-	fs.BoolVar(&line.Help, "h", false, "")
-	fs.BoolVar(&line.Version, "version", false, "")
-	for _, o := range word.Options {
-		fs.Func(strings.TrimPrefix(o.Name, "--"), "", func(value string) error {
-			if o.Optional && value == "" {
-				return errors.New("omit the option or give it a value")
-			}
-			if prior, given := line.Values[o.Name]; given {
-				switch {
-				case o.CommaList:
-					value = prior + "," + value
-				case o.Optional:
-					return errors.New("give the option only once")
+	option := func(name string, dst *bool) func(string) error {
+		return func(value string) (err error) {
+			switch {
+			case value == "":
+				return errors.New("give the option a value")
+			case line.Values[name] != "":
+				return errors.New("give the option only once")
+			case dst != nil:
+				if *dst, err = strconv.ParseBool(value); err != nil {
+					return errors.New("parse error")
 				}
 			}
-			line.Values[o.Name] = value
+			line.Values[name] = value
 			return nil
-		})
+		}
+	}
+	fs.BoolFunc("help", "", option("--help", &line.Help))
+	fs.BoolFunc("h", "", option("--help", &line.Help))
+	fs.BoolFunc("version", "", option("--version", &line.Version))
+	for _, o := range word.Options {
+		fs.Func(strings.TrimPrefix(o.Name, "--"), "", option(o.Name, nil))
 	}
 	err := fs.Parse(args)
 	line.Rest = fs.Args()
