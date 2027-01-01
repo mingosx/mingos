@@ -119,6 +119,7 @@ type Context struct {
 }
 
 func (c Context) Git(dir string, args ...string) (string, error) {
+	c.Env = slices.DeleteFunc(slices.Clone(c.Env), func(v string) bool { return strings.HasPrefix(strings.ToUpper(v), "GIT_") })
 	git, err := gittool.Find(c.PathList, c.Env)
 	if err != nil {
 		return "", err
@@ -126,8 +127,7 @@ func (c Context) Git(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, git, append([]string{"-C", dir}, args...)...)
-	cmd.Env = slices.DeleteFunc(slices.Clone(c.Env), func(v string) bool { return strings.HasPrefix(strings.ToUpper(v), "GIT_") })
-	cmd.WaitDelay = 5 * time.Second
+	cmd.Env, cmd.WaitDelay = c.Env, 5*time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		if e, ok := err.(*exec.ExitError); ok {
@@ -282,19 +282,23 @@ var roles = func() []string {
 }()
 
 type Folder struct {
-	Role, Path string
-	Exists     bool
+	Role, Path    string
+	Exists, Empty bool
 }
 
 func duplicateFolder(role, a, b string) error {
 	return duplicate.Fail([]string{a, b}, "two folders for %s: %s and %s", role, a, b)
 }
 
-// A query only needs marks. Registration also collects unnamed directories.
+// For unmarked directories keep whether they are empty: only an empty
+// References folder may receive a new ignore rule.
 func scan(parent string, level int, marked map[string]string, plain map[string]bool) error {
 	entries, err := os.ReadDir(parent)
-	if err != nil {
+	if err != nil && (level > 0 || !os.IsNotExist(err)) {
 		return cli.IOFailed("reading", parent, err)
+	}
+	if _, ok := plain[parent]; ok {
+		plain[parent] = len(entries) == 0
 	}
 	for _, d := range entries {
 		if !d.IsDir() || d.Name() == ".git" || d.Name() == basedir.MarkDir {
@@ -314,7 +318,7 @@ func scan(parent string, level int, marked map[string]string, plain map[string]b
 		case role == Name:
 			continue
 		case role == "":
-			plain[dir] = true
+			plain[dir] = false
 		case marked[role] != "":
 			return duplicateFolder(role, marked[role], dir)
 		default:
@@ -344,14 +348,18 @@ func Folders(root string, chinese bool) ([]Folder, error) {
 		}
 		parent := marked[n.parent]
 		en, zh := filepath.Join(parent, n.en), filepath.Join(parent, n.zh)
-		if plain[en] && plain[zh] {
+		_, hasEN := plain[en]
+		_, hasZH := plain[zh]
+		if hasEN && hasZH {
 			return nil, duplicateFolder(role, en, zh)
 		}
-		if plain[zh] || !plain[en] && chinese {
-			en = zh
+		dir := en
+		if hasZH || !hasEN && chinese {
+			dir = zh
 		}
-		marked[role] = en
-		todo = append(todo, Folder{role, en, plain[en]})
+		empty, exists := plain[dir]
+		marked[role] = dir
+		todo = append(todo, Folder{role, dir, exists, !exists || empty})
 	}
 	return todo, nil
 }

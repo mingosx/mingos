@@ -42,8 +42,8 @@ type result struct {
 }
 
 func (r result) Human() string {
-	var lines []string
 	if r.Spaces != nil {
+		var lines []string
 		for _, s := range r.Spaces {
 			lines = append(lines, s.String())
 		}
@@ -52,13 +52,11 @@ func (r result) Human() string {
 	if r.Source != "" {
 		return r.Path + " (" + r.ID + ", " + r.Source + ")"
 	}
-	if r.Note != "" {
-		lines = append(lines, r.Note)
-	}
+	note := r.Note
 	if len(r.MissingRoles) > 0 {
-		lines = append(lines, "Missing folders: "+strings.Join(r.MissingRoles, ", "))
+		note += "\nMissing folders: " + strings.Join(r.MissingRoles, ", ")
 	}
-	return strings.Join(append(lines, "✓ "+r.Action+" "+r.Space.String()), "\n")
+	return strings.TrimLeft(note+"\n✓ "+r.Action+" "+r.Space.String(), "\n")
 }
 
 func (in Input) Run(o cli.Output, args []string) int {
@@ -100,7 +98,10 @@ func (in Input) Run(o cli.Output, args []string) int {
 		}
 		return nil
 	}
-	add := func(folders []spacecontract.Folder) error {
+	add := func(folders []spacecontract.Folder, err error) error {
+		if err != nil {
+			return err
+		}
 		r.MissingRoles = []string{}
 		for _, f := range folders {
 			if !f.Exists {
@@ -115,7 +116,10 @@ func (in Input) Run(o cli.Output, args []string) int {
 		return record("add", r.Path)
 	}
 	return o.Run(args, h, map[string]func(cli.Line) (cli.Result, error){
-		"space list":    action(func(cli.Line) error { r.Spaces = reg; return nil }),
+		"space list": action(func(cli.Line) error {
+			r.Spaces = reg
+			return nil
+		}),
 		"space current": locate,
 		"space folder":  locate,
 		"space remove": action(func(l cli.Line) error {
@@ -125,13 +129,7 @@ func (in Input) Run(o cli.Output, args []string) int {
 			}
 			return record("remove", "")
 		}),
-		"space add": action(func(l cli.Line) error {
-			folders, err := in.plan(&r, reg, l.Argument, false)
-			if err != nil {
-				return err
-			}
-			return add(folders)
-		}),
+		"space add": action(func(l cli.Line) error { return add(in.plan(&r, reg, l.Argument, false)) }),
 		"space new": action(func(l cli.Line) error {
 			lang := cmp.Or(l.Values["--language"], "en")
 			if lang != "zh" && lang != "en" {
@@ -139,13 +137,10 @@ func (in Input) Run(o cli.Output, args []string) int {
 			}
 			dir := cmp.Or(l.Values["--path"], filepath.Join(filepath.Dir(own), contract.Name))
 			folders, err := in.plan(&r, reg, dir, lang == "zh")
-			if err != nil {
-				return err
+			if err == nil {
+				err = fill(folders)
 			}
-			if err := fill(folders); err != nil {
-				return err
-			}
-			return add(folders)
+			return add(folders, err)
 		}),
 	})
 }
@@ -187,18 +182,15 @@ func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese 
 	if err := reg.CheckCopy(r.Space); err != nil {
 		return nil, err
 	}
-	if creating {
-		if err := in.init(r); err != nil {
-			return nil, err
-		}
+	folders, err := spacecontract.Folders(root, chinese)
+	if err == nil && creating {
+		err = in.init(r)
 	}
-	if id == "" {
+	if err == nil && id == "" {
 		r.ID = in.NewID()
-		if err := mark(root, spacecontract.Name, r.ID); err != nil {
-			return nil, err
-		}
+		err = mark(root, spacecontract.Name, r.ID)
 	}
-	return spacecontract.Folders(root, chinese)
+	return folders, err
 }
 
 func (in Input) init(r *result) error {
@@ -222,7 +214,7 @@ func (in Input) init(r *result) error {
 		}
 		r.Note = "No commits yet. There is no history until the first commit. Ask before committing."
 	}
-	return create(filepath.Join(r.Path, ".gitattributes"), []byte("* text=auto eol=lf\n"), true)
+	return create(r.Path, ".gitattributes", []byte("* text=auto eol=lf\n"), true)
 }
 
 func fill(folders []spacecontract.Folder) error {
@@ -233,16 +225,9 @@ func fill(folders []spacecontract.Folder) error {
 			}
 			folders[i].Exists = true
 		}
-		if f.Role != "references" {
-			continue
-		}
-		entries, err := os.ReadDir(f.Path)
-		if err != nil {
-			return cli.IOFailed("reading", f.Path, err)
-		}
-		if len(entries) == 0 {
+		if f.Role == "references" && f.Empty {
 			rules := "*\n!/.gitignore\n!/" + basedir.MarkDir + "/\n!/" + basedir.MarkDir + "/identity.json\n"
-			if err := create(filepath.Join(f.Path, ".gitignore"), []byte(rules), true); err != nil {
+			if err := create(f.Path, ".gitignore", []byte(rules), true); err != nil {
 				return err
 			}
 		}
@@ -250,8 +235,13 @@ func fill(folders []spacecontract.Folder) error {
 	return nil
 }
 
-func create(path string, data []byte, keep bool) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0644)
+func create(dir, name string, data []byte, keep bool) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return cli.IOFailed("opening", dir, err)
+	}
+	defer root.Close()
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0644)
 	if keep && os.IsExist(err) {
 		return nil
 	}
@@ -260,7 +250,7 @@ func create(path string, data []byte, keep bool) error {
 		err = errors.Join(err, f.Close())
 	}
 	if err != nil {
-		return cli.IOFailed("creating", path, err)
+		return cli.IOFailed("creating", filepath.Join(dir, name), err)
 	}
 	return nil
 }
@@ -270,18 +260,13 @@ func mark(root, role, id string) error {
 	err := os.Mkdir(dir, 0755)
 	if err == nil {
 		err = basedir.Hide(dir)
-	} else if os.IsExist(err) {
-		info, e := os.Lstat(dir)
-		if e == nil && info.IsDir() {
-			err = nil
-		}
 	}
-	if err != nil {
+	if err != nil && !os.IsExist(err) {
 		return cli.IOFailed("creating", dir, err)
 	}
 	data, err := json.Marshal(spacecontract.Mark{Version: version, Role: role, ID: id})
 	if err != nil {
 		return cli.IOFailed("encoding", dir, err)
 	}
-	return create(filepath.Join(dir, "identity.json"), append(data, '\n'), false)
+	return create(root, filepath.Join(basedir.MarkDir, "identity.json"), append(data, '\n'), false)
 }

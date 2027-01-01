@@ -14,7 +14,8 @@ import (
 func main() {
 	cli.Main(contract.ProgramOf(spacecontract.Name), func(o cli.Output) int {
 		cwd, err := os.Getwd()
-		input := command.Input{Context: spacecontract.Context{Cwd: cwd, PathList: os.Getenv("PATH"), Env: os.Environ()}, Base: basedir.Read(os.Getenv), CwdErr: err, NewID: rand.Text}
+		ctx := spacecontract.Context{Cwd: cwd, PathList: os.Getenv("PATH"), Env: os.Environ()}
+		input := command.Input{Context: ctx, Base: basedir.Read(os.Getenv), CwdErr: err, NewID: rand.Text}
 		return input.Run(o, os.Args[1:])
 	})
 }
