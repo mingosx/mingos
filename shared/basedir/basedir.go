@@ -15,6 +15,9 @@ import (
 	"path/filepath"
 )
 
+const MarkDir = ".mingos"
+const SystemGit = "/usr/bin/git"
+
 // Names of the environment variables read.
 const (
 	varHome         = "HOME"
@@ -39,7 +42,7 @@ func Read(getenv func(string) string) Env {
 // the command.
 func Mingos(env Env) (string, error) {
 	name, dir := home(env)
-	return below(name, dir, ".mingos")
+	return below(name, dir, MarkDir)
 }
 
 // below is dir, the value of the variable name, joined with elems. dir must
