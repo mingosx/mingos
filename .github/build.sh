@@ -10,7 +10,7 @@
 #                                  programs as built from a changed tree
 #
 # The names and SHA256SUMS are the release format's, which the installer reads
-# (install/internal/release).
+# (components/install/internal/release).
 set -euo pipefail
 export LC_ALL=C CGO_ENABLED=0
 

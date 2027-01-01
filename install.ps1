@@ -34,7 +34,15 @@ param([string]$MingosWord)
             throw
         }
         $words = @('install', '--from', $dir)
-        if ($MingosWord) { $words = @($MingosWord) }
+        if ($args.Count) {
+            # PowerShell parses an unquoted comma list as an array. Windows PowerShell
+            # can drop literal quotes and empty arguments when starting a program.
+            $components = $args[0] -join ','
+            if ($MingosWord -cne 'install' -or $args.Count -ne 1 -or $components -match '["\x00]') {
+                throw 'Use install followed by one comma-separated list of component names.'
+            }
+            $words += "--components=$components"
+        } elseif ($MingosWord) { $words = @($MingosWord) }
         try { & "$dir\mingos-install_windows_amd64.exe" $words } catch {
             # It never started: the system refused, or a virus scanner had deleted it. Anything
             # else goes on as it is: PowerShell 5.1 comes here too when an installer that did
@@ -48,4 +56,4 @@ param([string]$MingosWord)
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $dir) { Start-Sleep 1; Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
-}
+} @args

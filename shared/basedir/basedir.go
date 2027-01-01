@@ -12,14 +12,20 @@ package basedir
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 )
+
+const MarkDir = ".mingos"
+const SystemGit = "/usr/bin/git"
 
 // Names of the environment variables read.
 const (
 	varHome         = "HOME"
 	varLocalAppData = "LOCALAPPDATA"
 	varUserProfile  = "USERPROFILE"
+	varOneDrive     = "OneDrive"
 )
 
 // Env holds the values the entry read; an empty string means the variable
@@ -28,18 +34,19 @@ type Env struct {
 	Home         string
 	LocalAppData string
 	UserProfile  string
+	OneDrive     string
 }
 
 // Read is the Env that getenv, the entry's os.Getenv, gives.
 func Read(getenv func(string) string) Env {
-	return Env{Home: getenv(varHome), LocalAppData: getenv(varLocalAppData), UserProfile: getenv(varUserProfile)}
+	return Env{Home: getenv(varHome), LocalAppData: getenv(varLocalAppData), UserProfile: getenv(varUserProfile), OneDrive: getenv(varOneDrive)}
 }
 
 // Mingos returns mingos's own directory, which holds everything of mingos but
 // the command.
 func Mingos(env Env) (string, error) {
 	name, dir := home(env)
-	return below(name, dir, ".mingos")
+	return below(name, dir, MarkDir)
 }
 
 // below is dir, the value of the variable name, joined with elems. dir must
@@ -54,4 +61,46 @@ func below(name, dir string, elems ...string) (string, error) {
 		return "", fmt.Errorf("%s is not an absolute path: %q", name, dir)
 	}
 	return filepath.Join(append([]string{dir}, elems...)...), nil
+}
+
+// Check rejects home itself and marks directories where only registration is allowed.
+func Check(env Env, real string) (canAdd, canCreate bool, err error) {
+	_, base := home(env)
+	dirs := []string{base, filepath.Join(base, "Desktop"), filepath.Join(base, "Documents"), filepath.Join(base, "Downloads")}
+	if runtime.GOOS == "windows" && filepath.IsAbs(env.OneDrive) {
+		dirs = append(dirs, env.OneDrive)
+	}
+	for _, dir := range dirs {
+		target, err := os.Stat(dir)
+		if err != nil && !os.IsNotExist(err) {
+			return false, false, err
+		}
+		for p := real; target != nil; p = filepath.Dir(p) {
+			info, err := os.Stat(p)
+			if err != nil && !os.IsNotExist(err) {
+				return false, false, err
+			}
+			if os.SameFile(info, target) {
+				return dir != base, false, nil
+			}
+			if dir == base || p == filepath.Dir(p) {
+				break
+			}
+		}
+	}
+	return true, true, nil
+}
+
+// Preserve .. until existing links are resolved. A missing directory
+// followed by .. cannot be traversed, so leave that failure to the system.
+func Physical(name string) (string, error) {
+	for len(name) > len(filepath.VolumeName(name))+1 && os.IsPathSeparator(name[len(name)-1]) {
+		name = name[:len(name)-1]
+	}
+	parent, leaf := filepath.Split(name)
+	if _, err := os.Lstat(name); os.IsNotExist(err) && leaf != "" && leaf != ".." {
+		dir, err := Physical(parent)
+		return filepath.Join(dir, leaf), err
+	}
+	return filepath.EvalSymlinks(name)
 }

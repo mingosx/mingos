@@ -10,3 +10,5 @@ const ProgramsInHome = ".local/bin"
 
 // Programs returns the per-user programs base directory.
 func Programs(env Env) (string, error) { return below(varHome, env.Home, ProgramsInHome) }
+
+func Hide(string) error { return nil }
