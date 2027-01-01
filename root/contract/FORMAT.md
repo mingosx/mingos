@@ -60,11 +60,17 @@ at: no two of one release do, but one that an older release left may.
   for each component, never in `bin`. `shared/basedir` gives `~/.mingos`. The
   directory has the mode 0755, the file 0600: what it holds is the user's own.
 - A data file holds one JSON object on each line, never a bare value, so that a
-  field can be added later. A new line goes to the end of the file in one write:
-  were the whole file read and written again, two windows at once could lose
-  one. The JSON is that of `encoding/json/v2`, which takes no text that is not
-  UTF-8: a component given such text to keep answers `usage`. A file whose
-  content it cannot understand is `io_failed`, as one that cannot be read is.
+  field can be added later. Each object carries two integers, `min_reader_version`
+  and `min_writer_version`, both initially 1. Check them before the other fields.
+  A reader below the first must stop. A writer below the second may read the
+  record and ignore fields it does not know, but may never change that record.
+  It may still append a record of its own version.
+- Use `shared/jsonl` to append the object and its final newline in one write,
+  leaving the file and all earlier lines in place. Stop on a bad line, including
+  a missing final newline. Report `io_failed` with the path for unreadable files
+  and include the line number for a bad record.
+  The JSON is that of `encoding/json/v2`. A component asked to store text
+  that is not UTF-8 answers `usage`.
 - It leaves that data to the user. An uninstall removes the programs and the
   manifests, leaves the data, and says where: on the screen, and in `kept_dirs`.
   Such a directory is not a leftover: nobody deletes `~/.mingos` whole to tidy

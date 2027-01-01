@@ -8,7 +8,7 @@
 	- `cmd/<程序名>/`：只有 `main.go`，把环境读一次，往下传。
 	- `internal/command/`：它的 `--help`、每个词做什么。代码先放 `run.go`，大到一个文件看不完再另开包。
 	- `contract/`：别的组件能引用的全部，至少有组件名与一份词的清单。
-- `shared/` 是每个程序都用的：`cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
+- `shared/` 放程序共用的包，包括 `cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`jsonl`（逐行读写数据）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
 - 引用方向：别的组件只经它的 `contract/` 引用；`contract/` 不引用任何组件的 `internal/`、`cmd/`；`shared/` 不引用组件。
 - 根的 `contract` 引用时用原名，组件的一律起别名 `<组件名>contract`（如 `installcontract`）。
 - 错误码：哪个程序都用得上的在 `shared/cli`；组件自己的放它的 `command` 包，跟根一样。更里层的包也要报时才单开 `internal/codes`，今天只有 `install` 是这样。
@@ -18,9 +18,10 @@
 
 ## 加一个组件
 
-以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。
+以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。组件名不能用 `all`，它表示全选。
 
-1. `components/note/contract/contract.go`：只给两样，组件名 `Name`（`"note"`）与词的清单 `Words`（每个是 `cli.Word`：名字、一句说明、它的选项）。照 `components/install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `components/note/internal/`。
+1. `components/note/contract/contract.go`：先给两样，组件名 `Name`（`"note"`）与词的清单 `Words`（每个是 `cli.Word`：名字、一句说明、它的选项）。照 `components/install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `components/note/internal/`。
+	- 一个词带一层动作时，动作填在它的 `Actions []cli.Word` 里，登记只认这个词。执行表用全名，如 `space add`。
 2. `components/note/internal/command/command.go`：`--help` 说的话，词填 `Words: notecontract.Words`（漏了这一项，每个词都不认）。照 `components/install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来：`h.Places = map[string]string{"notes": path}`。
 3. `components/note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里按词名写它做什么（漏了的词，敲到时报 `internal`）；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
 	- 结果是一个内嵌 `cli.Identity` 的结构，机读是它的 JSON：回显做成了什么，结果不止一种的才有 `outcome`。
@@ -29,10 +30,10 @@
 	- 做不成就返回错误：参数给得不对用 `cli.WrongLine("mingos note", "哪里不对")`，家目录找不到用 `cli.BaseDirUnknown`，读写文件不成用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列；只用公用的就写 `ErrorCodes: cli.Codes{cli.CodeBaseDirUnknown, cli.CodeIOFailed}`。
 4. `components/note/cmd/mingos-note/main.go`：读环境，调 `Run`。程序名从 `contract.ProgramOf(notecontract.Name)` 取，目录名跟它一样，发布里的文件名照目录名起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。一个词测三样：做成了什么、做不成怎么报、人看见的字；命令行写错不重测，`shared/cli` 测过了。
-6. `components/install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名由它算。`components/install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`components/install/internal/layout` 的测试红。
+6. `components/install/internal/layout/layout.go` 的 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名和帮助里的可选项都由这张表算。`components/install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`components/install/internal/layout` 的测试红。
 7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`，两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
-组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。数据文件夹的名字就用 `notecontract.Name`，不另写一遍。
+组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。数据文件夹的名字就用 `notecontract.Name`，逐行读写用 `shared/jsonl`。别的组件要找仓或查用途目录，直接用 `components/space/contract` 的只读入口。
 
 组件先不改名、不退役。新版不带的组件，更新与卸载都不删它的程序与登记，更新后旧词照样敲得到。改了组件名而词不变的更糟：两张登记都认这个词，老文件名排在前面时，敲它一直起旧程序，再贴一次也救不回。今天的表放不下「只删不装」的名字；第一次有组件要改名或退役的那张单，先把它加上，再改名。
 
@@ -42,7 +43,7 @@
 out=$(mktemp -d)/release home=$(mktemp -d)
 bash .github/build.sh "$out" darwin/arm64
 try() { env -i HOME="$home" SHELL=/bin/zsh PATH="$home/.local/bin:/usr/bin:/bin" "$@"; }
-try "$out/mingos-install_darwin_arm64" install --from "$out"
+try "$out/mingos-install_darwin_arm64" install --from "$out" --components note
 try mingos --help
 try mingos note hello
 try "$out/mingos-install_darwin_arm64" uninstall
@@ -142,6 +143,7 @@ README、skill、版本号都不用动。
 在托管机器上走 `.github/workflows/release.yml`，只能手动触发、只认主干；开发机上不编、不发。`gh` 的起法照「合回走 PR」第 3 步。
 
 1. 抬 `shared/cli/cli.go` 的 `Version` 一个次版本号，各程序共用这一处，经 PR 合进主干。用过的版本号永不重用，毛病在下一版修。
+	- **起草稿前**，在 Windows 11 家用版上用候选版走完整趟。让脚本和程序都从候选版取，从贴 README 那一行开始，选装 `space`，经根建仓，按原行更新，最后卸载，核仓和名单都还在。托管机的企业版验不出家用版的提权弹窗。
 2. `gh workflow run release.yml -f stage=draft`：发的是主干此刻的头。它编、扫词、在 macOS 26 与 27 上跑全部测试、在每台机器上照 README 真装真卸，最后建草稿；草稿在，就等于前面全绿。
 3. `gh run view <运行号> --log`：末尾有草稿号（`draft_id`）、清单与清单的指纹（`fingerprint`）。把清单摆给仓库主人看：第一行是标签、目标提交、是不是预发布，下面是每个文件的指纹与名字。之后哪一样变了，指纹都会变。日志里没交出草稿号的草稿一律作废，下一趟会先删掉它。
 4. 仓库主人说「发」，才按 `gh workflow run release.yml -f stage=publish -f draft_id=<草稿号> -f fingerprint=<指纹>`：指纹不同就拒，相同就公开，再在几台机器上照 README 原句装、卸。
@@ -156,18 +158,19 @@ README、skill、版本号都不用动。
 
 ## 装上以后怎么转
 
-- 发布的样子与安装程序认什么，写在 `components/install/internal/release` 的包注释里。编得对不对由发版流程管，安装程序只核下载完不完整、跑一次根。
-- 安装程序不联网、不记来源。四份脚本把最新发布里这个系统的文件下到临时目录，起其中的安装程序（装是 `install --from <那个目录>`，卸是 `uninstall`），再删掉那个目录。
+- 发布的样子与安装程序认什么，写在 `components/install/internal/release` 的包注释里。编得对不对由发版流程管，安装程序核文件完整，试跑根和要装的组件。
+- 安装程序不下载 mingos、不记来源。四份脚本把最新发布里这个系统的文件下到临时目录，起其中的安装程序（装是 `install --from <那个目录>`，卸是 `uninstall`），再删掉那个目录。
 - 照那一行更新，干活的是新发布自己的安装程序。直接敲 `mingos install --from <目录>`，干活的是已装的旧代码。
 - 不保留前一版，也不自动退回。新版出了毛病，往前再发一版，各台机器再贴那一行；不把「最新」指回更早的发布。
-- 装了什么看盘，不另记账。`~/.mingos/bin` 里按文件名认，坏了直接换、直接删。
+- 按普通安装行首次只装根和安装程序。拿到锁后从 `~/.mingos/bin` 认已装组件，正式登记还在就更新，内容坏了也修，只剩程序不算。加上这次 `--components` 点名的选装件，一起装，根最后换。卸载按全表清。
+- 装或更新 `space` 时安装程序才查 Git。缺 Git 时，Windows 用 winget，macOS 用 Homebrew。Mac 没有 Homebrew 就请系统弹窗，本次报未完成，用户装好再重跑。Linux 只给指引。
 - 命令在各家共用的文件夹里，要读它的构建信息，主包路径是根的才算自己的。不是的，装就拒绝，卸就把其余的卸净再报错。
 - 所以 `root/contract` 的 `Package` 是对外约定。改了它，那一版与之后每一版都要新旧两条都认，直到没有老机器；理由在它的注释里。
 - 加不上、撤不掉 PATH 那一行，都不算装或卸失败，写进 `path_hint`。
 - 卸载撤空了的启动文件留着不删。代价是 macOS 上留下的空 `.bash_profile` 会挡住以后新建的 `.profile`，少见，不处理。
 - 卸载只删 mingos 自己的文件夹，而且空了才删。留下的列在 `kept_dirs` 里，不算失败，里面多半是用户的数据：不要去整个删掉 `~/.mingos`。
 - 系统不让删的文件，卸载不猜为什么：删完别的，报 `not_removed`，带系统的原话。Windows 对「正在跑」与「没权限」说的是同一句，分不开。
-- Windows 上正在跑的程序盖不掉、删不掉，只能改名。换文件时先把旧的挪开，删不掉的留给下一次更新或卸载清，份数不设上限：旧程序可以一直开着，更新多少次都要成。
+- Windows 上登记直接替换，挪开登记会让更新中断后的下一次安装漏掉组件。只有换程序时才先把旧的挪开，删不掉的留给下一次更新或卸载清，份数不设上限：旧程序可以一直开着，更新多少次都要成。
 - 同一个道理，Windows 上已装的安装程序卸不掉自己，报 `self_uninstall`，提示给出卸载那一行：那一行起的是临时目录里的另一份。
 
 ## 已知缺口
@@ -177,6 +180,6 @@ README、skill、版本号都不用动。
 	- 已装的程序自己取更新之前，先补上不归这个仓库权限管的信任根。
 - Go 在 Apple 芯片上给程序做的是临时签名，源码一改身份就变（Go 1.27.4，2026-12-08 实测）。系统授权按路径认还是按签名认没验过。根不碰受系统保护的目录；第一个会碰的组件来时先验。
 - Windows 上按 Ctrl-C，根等组件自己收尾（`root/internal/command/start_windows.go`）。这一行没有常驻测试，改它要在托管 Windows 上当场验。根被杀时不带走组件。
-- 合并队列里的 Windows 是服务器版。桌面版只在发版时跑，是 `windows-11-arm`，转译着跑 x64 的程序。
+- 合并队列里的 Windows 是服务器版。发版工作流里的桌面版是 `windows-11-arm`，转译着跑 x64 的程序。
 - 装与卸在半路真的失败的测试（`components/install/internal/install/halfway_test.go`）只在 macOS 与 Windows 上编：Linux 的普通用户钉不住文件。
 - 私有词表不在公开仓里。测试经 `MINGOS_FORBIDDEN_WORDS_FILE` 拿到它的绝对路径；托管机器上从加密变量 `MINGOS_FORBIDDEN_WORDS` 写进 `$RUNNER_TEMP`，只在要它的那一步。
