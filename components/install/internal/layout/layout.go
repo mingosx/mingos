@@ -89,9 +89,12 @@ func (p Program) OptionalName() string {
 }
 
 // Options lists the choices even when there is no home to resolve.
-func Options() []string {
-	var names []string
-	for _, p := range components("") {
+func Options() []string { return OptionalNames(components("")) }
+
+// OptionalNames omits the core from the given list of programs.
+func OptionalNames(programs []Program) []string {
+	names := []string{}
+	for _, p := range programs {
 		if name := p.OptionalName(); name != "" {
 			names = append(names, name)
 		}

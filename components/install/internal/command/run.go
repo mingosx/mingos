@@ -65,7 +65,11 @@ func (r installOut) Human() string {
 	if r.ShadowedBy != "" {
 		said += "\nwarning: " + r.ShadowedBy + " comes first on your PATH: " + contract.Name + " runs that one, not this"
 	}
-	return ending(said, installed+" is installed")
+	installed += " is installed"
+	if len(r.Components) > 0 {
+		installed += " with " + strings.Join(r.Components, ", ")
+	}
+	return ending(said, installed)
 }
 
 type uninstallOut struct {

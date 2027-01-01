@@ -17,10 +17,11 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"unicode/utf16"
 )
 
 // Version is the version every mingos program carries.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // Identity is what every output of a program says about the program itself;
 // --version prints it alone. By Program the root's output is told apart from a
@@ -200,7 +201,18 @@ func (o Output) writeJSON(exit int, v any) int {
 	if err := enc.Encode(v); err != nil {
 		panic(fmt.Sprintf("cli: unencodable output %T: %v", v, err))
 	}
-	return o.write(exit, line.Bytes())
+	// Windows PowerShell 5.1 reads pipes in the local code page.
+	var ascii bytes.Buffer
+	for _, r := range line.String() {
+		if r <= '~' {
+			ascii.WriteByte(byte(r))
+			continue
+		}
+		for _, unit := range utf16.AppendRune(nil, r) {
+			fmt.Fprintf(&ascii, `\u%04x`, unit)
+		}
+	}
+	return o.write(exit, ascii.Bytes())
 }
 
 // write writes data to stdout and returns exit. A failed write is a failure —
