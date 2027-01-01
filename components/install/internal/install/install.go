@@ -7,10 +7,10 @@
 // is judged by its build information, without being run (stranger); anything
 // else in its place is never touched.
 //
-// An install is given a release already in memory, checked and tried
-// (package release). It puts its programs and their manifests in place, all
-// the same way, the command last. An uninstall goes the other way round, the
-// command first, so that no word leads to a program already gone. An install also
+// An install takes a checked release (package release). It puts the selected
+// programs and their manifests in place, the command last. An uninstall goes
+// the other way round, the command first, so that no word leads to a
+// program already gone. An install also
 // adds the command's directory to the user's PATH, an uninstall takes it out
 // again, and neither fails by that. Both do everything, looking included, while
 // they hold the home's lock (package lock).
@@ -34,6 +34,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/mingosx/mingos/components/install/internal/codes"
 	"github.com/mingosx/mingos/components/install/internal/layout"
@@ -54,7 +55,7 @@ type Config struct {
 	ZDotDir string // ZDOTDIR
 	// On Windows, the key below HKEY_CURRENT_USER that holds the user's Path.
 	PathKey    string
-	Components string
+	Components string // names to add, "all", or "" to update just what is installed
 }
 
 // Outcome is how an install or uninstall ended.
@@ -75,13 +76,71 @@ type Result struct {
 	ShadowedBy      string  `json:"shadowed_by"`      // a mingos that PATH finds first; "" when none
 }
 
+// Selection is what was asked for. What is installed can only be read under the lock.
+type Selection struct {
+	config Config
+	names  []string
+}
+
+// Selection checks the names before any download is read or run.
+func (c Config) Selection() (Selection, error) {
+	s := Selection{config: c}
+	if c.Components == "" || c.Components == "all" {
+		return s, nil
+	}
+	s.names = strings.Split(c.Components, ",")
+	for _, name := range s.names {
+		if name == "" || !slices.ContainsFunc(c.Places.Programs, func(p layout.Program) bool { return name == p.OptionalName() }) {
+			return Selection{}, cli.WrongLine("mingos install", "invalid component %q: use listed names separated by commas, or all by itself", name)
+		}
+	}
+	return s, nil
+}
+
+// Only the manifest says a component is installed. An uninstall may have
+// removed it but been unable to remove a program still running.
+func (s Selection) programs() ([]layout.Program, error) {
+	var selected []layout.Program
+	for _, p := range s.config.Places.Programs {
+		if name := p.OptionalName(); name != "" && s.config.Components != "all" && !slices.Contains(s.names, name) {
+			if _, err := os.Lstat(p.Manifest); errors.Is(err, fs.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, cli.IOFailed("looking at", p.Manifest, err)
+			}
+		}
+		selected = append(selected, p)
+	}
+	return selected, nil
+}
+
 // Install puts rel, a release already checked and tried, in place.
 func Install(c Config, rel release.Release) (Result, error) {
+	s, err := c.Selection()
+	if err != nil {
+		return Result{}, err
+	}
+	return s.Install(rel, nil)
+}
+
+// Install checks the selected programs, if needed, before changing the home.
+func (s Selection) Install(rel release.Release, check func([]layout.Program) error) (Result, error) {
+	c := s.config
 	r := Result{Outcome: AlreadyInstalled, InstalledCommit: rel.Commit}
 	err := alone(c, func() error {
+		programs, err := s.programs()
+		if err != nil {
+			return err
+		}
+		c.Places.Programs = programs
 		todo, err := look(c, rel)
 		if err != nil {
 			return err
+		}
+		if check != nil {
+			if err := check(programs); err != nil {
+				return err
+			}
 		}
 		if len(todo.files) > 0 {
 			r.Outcome = Installed

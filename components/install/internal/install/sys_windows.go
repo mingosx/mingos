@@ -20,13 +20,15 @@ func runnable(fs.FileInfo) bool { return true }
 // OwnedByOther: Windows has no root.
 func OwnedByOther(string) bool { return false }
 
-// replacing puts target's temporary file in its place. Windows cannot replace
-// the file of a running program, only rename it, so the old file is first
-// moved aside, to a name no other has (layout.NextAside), then the new one
-// renamed into place. Between the two target is absent: stopped or failed
-// there, the next install puts the file in place. The moved-aside file is
-// removed when nothing runs it any more, else by a later run (layout.Asides).
-func replacing(target string) []func() error {
+// A manifest must stay in place until replaced: a stop would lose the selection.
+// Windows can only rename a running program. While it is aside and the new
+// one not yet in place, the next install can restore it by its manifest.
+// The old program goes once unused, here or on a later run (layout.Asides).
+func replacing(f file) []func() error {
+	target := f.path
+	if f.mode&0o111 == 0 {
+		return []func() error{renaming(target)}
+	}
 	var aside string
 	return []func() error{
 		func() error {

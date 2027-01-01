@@ -1,15 +1,17 @@
 // Package layout is the one table of the programs mingos is made of — name,
 // place, words — and says where the installer puts them, below the directories
 // shared/basedir gives. A new component is one more entry at the end of
-// components (Resolve).
+// components.
 //
 // What each family of systems spells its own way is in a file per system.
 package layout
 
 import (
 	"path/filepath"
+	"strings"
 
 	installcontract "github.com/mingosx/mingos/components/install/contract"
+	spacecontract "github.com/mingosx/mingos/components/space/contract"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
@@ -71,6 +73,32 @@ func component(bin, name string, words []cli.Word) Program {
 	return Program{Name: program, Path: filepath.Join(bin, program+Exe), Words: words, Manifest: filepath.Join(bin, name+".json")}
 }
 
+func components(bin string) []Program {
+	return []Program{
+		component(bin, installcontract.Name, installcontract.Words),
+		component(bin, spacecontract.Name, spacecontract.Words),
+	}
+}
+
+// OptionalName is empty for the core, which every user gets.
+func (p Program) OptionalName() string {
+	if p.Manifest == "" || p.Name == contract.ProgramOf(installcontract.Name) {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.Base(p.Manifest), ".json")
+}
+
+// Options lists the choices even when there is no home to resolve.
+func Options() []string {
+	var names []string
+	for _, p := range components("") {
+		if name := p.OptionalName(); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // Resolve builds the places on the directories of env.
 func Resolve(env basedir.Env) (Places, error) {
 	programs, err := basedir.Programs(env)
@@ -82,12 +110,9 @@ func Resolve(env basedir.Env) (Places, error) {
 		return Places{}, err
 	}
 	own := filepath.Dir(bin)
-	components := []Program{
-		component(bin, installcontract.Name, installcontract.Words),
-	}
 	command := Program{Name: contract.Name, Path: filepath.Join(programs, commandFile), Package: contract.Package}
 	p := Places{
-		Programs: append(components, command),
+		Programs: append(components(bin), command),
 		Dirs:     []string{bin, own},
 		Home:     filepath.Dir(own),
 	}

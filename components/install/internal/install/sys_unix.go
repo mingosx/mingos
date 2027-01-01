@@ -25,4 +25,4 @@ func OwnedByOther(dir string) bool {
 // replacing puts target's temporary file in its place: one rename, so target
 // is the old file or the new one at every moment. A running program's file
 // can be renamed over; the process keeps the old one.
-func replacing(target string) []func() error { return []func() error{renaming(target)} }
+func replacing(f file) []func() error { return []func() error{renaming(f.path)} }

@@ -1,5 +1,5 @@
-// Command mingos-install puts the root and itself where they can be run,
-// registers the words install and uninstall, and takes them away again.
+// Command mingos-install installs the root, itself and selected components,
+// registers their words and takes them away again.
 //
 // This file only reads the outside world — arguments, environment, the
 // working directory, the user — once, and hands it down.

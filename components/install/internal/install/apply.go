@@ -33,7 +33,7 @@ func (todo *changes) steps(c Config) []func() error {
 		steps = append(steps, writing(f))
 	}
 	for _, f := range todo.files {
-		steps = append(steps, replacing(f.path)...)
+		steps = append(steps, replacing(f)...)
 	}
 	return append(steps, func() error { todo.pathHint = addToPath(c); return nil })
 }

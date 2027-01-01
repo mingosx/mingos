@@ -72,13 +72,17 @@ func unusable(dir string, why error) error {
 	return codes.ReleaseUnusable.Fail(map[string]string{"source": dir}, "nothing can be installed from %s: %v", dir, why)
 }
 
-// Starts runs the release's root where it lies, as `mingos --version` with
-// env, and fails with release_wont_start unless it ends with 0 within limit.
+// Starts tries the root before the installer takes the home lock.
+func (r Release) Starts(env []string, limit time.Duration) error {
+	return r.Try(contract.Name, env, limit)
+}
+
+// Try runs a release program with --version before replacing its installed copy.
 // Windows' Smart App Control judges unsigned programs file by file and does
 // let the installer run and stop the root: without this step the screen would
 // say that mingos is installed, and the command then not start.
-func (r Release) Starts(env []string, limit time.Duration) error {
-	path := filepath.Join(r.Dir, fileName(contract.Name))
+func (r Release) Try(program string, env []string, limit time.Duration) error {
+	path := filepath.Join(r.Dir, fileName(program))
 	if info, err := os.Stat(path); err == nil && info.Mode()&0o111 == 0 { // as downloaded
 		_ = os.Chmod(path, info.Mode()|0o111)
 	}
@@ -99,5 +103,5 @@ func (r Release) Starts(env []string, limit time.Duration) error {
 		why = fmt.Sprintf("no answer in %v seconds", limit.Seconds())
 	}
 	return codes.ReleaseWontStart.Fail(map[string]string{"path": path},
-		"%s was downloaded but does not run on this computer: %s", contract.Name, why)
+		"%s was downloaded but does not run on this computer: %s", program, why)
 }

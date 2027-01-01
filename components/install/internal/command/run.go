@@ -11,12 +11,14 @@ import (
 	"github.com/mingosx/mingos/components/install/internal/install"
 	"github.com/mingosx/mingos/components/install/internal/layout"
 	"github.com/mingosx/mingos/components/install/internal/release"
+	spacecontract "github.com/mingosx/mingos/components/space/contract"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/shared/gittool"
 )
 
-// versionLimit bounds the trial run of a release's root.
+// versionLimit bounds each trial run.
 const versionLimit = 15 * time.Second
 
 // Input is everything the entry read from the outside world.
@@ -25,7 +27,7 @@ type Input struct {
 	Base     basedir.Env // the variables the base directories are built on
 	Cwd      string      // the working directory; "" when it could not be read
 	PathList string      // PATH
-	Env      []string    // the environment, for the trial run of a release's root
+	Env      []string    // the environment for child processes
 	Self     string      // this program's absolute path; "" when it could not be read
 	Shell    string      // SHELL
 	ZDotDir  string      // ZDOTDIR
@@ -37,7 +39,7 @@ type Input struct {
 func Run(o cli.Output, in Input) int {
 	return o.Run(in.Args, help(in.Base), map[string]func(cli.Line) (cli.Result, error){
 		"install": func(line cli.Line) (cli.Result, error) {
-			r, err := runInstall(in, line.Values[installcontract.From])
+			r, err := runInstall(in, line.Values, o.Terminal)
 			return installOut{o.Identity, r}, err
 		},
 		"uninstall": func(cli.Line) (cli.Result, error) {
@@ -77,13 +79,21 @@ func (r uninstallOut) Human() string { return ending(r.Stays(), "mingos is unins
 // ending is what was said, "" when there is nothing, and then how it ended.
 func ending(said, end string) string { return strings.TrimPrefix(said+"\n✓ "+end, "\n") }
 
-func runInstall(in Input, from string) (install.Result, error) {
+func runInstall(in Input, values map[string]string, terminal bool) (install.Result, error) {
+	from := values[installcontract.From]
 	if from == "" {
 		e := cli.WrongLine("mingos install", "install needs a release directory: %s DIR", installcontract.From)
-		e.Hint = "run " + cli.InstallLine // it downloads a release and names it
+		if values[installcontract.Components] == "" {
+			e.Hint = "run " + cli.InstallLine // it downloads a release and names it
+		}
 		return install.Result{}, e
 	}
 	c, err := config(in)
+	if err != nil {
+		return install.Result{}, err
+	}
+	c.Components = values[installcontract.Components]
+	selection, err := c.Selection()
 	if err != nil {
 		return install.Result{}, err
 	}
@@ -92,12 +102,30 @@ func runInstall(in Input, from string) (install.Result, error) {
 	}
 	rel, err := release.Take(from, c.Places.Programs)
 	if err != nil {
+		if e, ok := err.(*cli.Error); ok && c.Components != "" {
+			e.Hint = "see mingos install --help for how to download the selected components"
+		}
 		return install.Result{}, err
 	}
 	if err := rel.Starts(in.Env, versionLimit); err != nil {
 		return install.Result{}, err
 	}
-	return install.Install(c, rel)
+	return selection.Install(rel, func(programs []layout.Program) error {
+		needsGit := false
+		for _, p := range programs {
+			if p.Manifest == "" {
+				continue
+			}
+			if err := rel.Try(p.Name, in.Env, versionLimit); err != nil {
+				return err
+			}
+			needsGit = needsGit || p.Name == contract.ProgramOf(spacecontract.Name)
+		}
+		if needsGit {
+			return gittool.Ensure(in.PathList, in.Env, terminal)
+		}
+		return nil
+	})
 }
 
 func runUninstall(in Input) (install.UninstallResult, error) {
