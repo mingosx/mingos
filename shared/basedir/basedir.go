@@ -64,7 +64,7 @@ func below(name, dir string, elems ...string) (string, error) {
 }
 
 // Check rejects home itself and marks directories where only registration is allowed.
-func Check(env Env, real string) (string, bool, error) {
+func Check(env Env, real string) (canAdd, canCreate bool, err error) {
 	_, base := home(env)
 	dirs := []string{base, filepath.Join(base, "Desktop"), filepath.Join(base, "Documents"), filepath.Join(base, "Downloads")}
 	if runtime.GOOS == "windows" && filepath.IsAbs(env.OneDrive) {
@@ -73,32 +73,34 @@ func Check(env Env, real string) (string, bool, error) {
 	for _, dir := range dirs {
 		target, err := os.Stat(dir)
 		if err != nil && !os.IsNotExist(err) {
-			return "", false, err
+			return false, false, err
 		}
 		for p := real; target != nil; p = filepath.Dir(p) {
 			info, err := os.Stat(p)
 			if err != nil && !os.IsNotExist(err) {
-				return "", false, err
+				return false, false, err
 			}
 			if os.SameFile(info, target) {
-				if dir == base {
-					return "", false, nil
-				}
-				return real, true, nil
+				return dir != base, false, nil
 			}
 			if dir == base || p == filepath.Dir(p) {
 				break
 			}
 		}
 	}
-	return real, false, nil
+	return true, true, nil
 }
 
-// Resolve existing parents, failing on a dangling link.
+// Preserve .. until existing links are resolved. A missing directory
+// followed by .. cannot be traversed, so leave that failure to the system.
 func Physical(name string) (string, error) {
-	if _, err := os.Lstat(name); os.IsNotExist(err) && name != filepath.Dir(name) {
-		dir, err := Physical(filepath.Dir(name))
-		return filepath.Join(dir, filepath.Base(name)), err
+	for len(name) > len(filepath.VolumeName(name))+1 && os.IsPathSeparator(name[len(name)-1]) {
+		name = name[:len(name)-1]
+	}
+	parent, leaf := filepath.Split(name)
+	if _, err := os.Lstat(name); os.IsNotExist(err) && leaf != "" && leaf != ".." {
+		dir, err := Physical(parent)
+		return filepath.Join(dir, leaf), err
 	}
 	return filepath.EvalSymlinks(name)
 }

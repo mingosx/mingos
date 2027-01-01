@@ -147,34 +147,32 @@ func (in Input) Run(o cli.Output, args []string) int {
 func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese bool) ([]spacecontract.Folder, error) {
 	creating := r.Action == "space new"
 	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(in.Cwd, dir)
+		dir = in.Cwd + string(filepath.Separator) + dir
 	}
 	root, hasGit, err := in.MainTree(dir)
 	if err != nil {
 		return nil, err
 	}
-	root, protected, err := basedir.Check(in.Base, root)
+	canAdd, canCreate, err := basedir.Check(in.Base, root)
 	if err != nil {
 		return nil, cli.IOFailed("resolving", dir, err)
 	}
 	if !utf8.ValidString(root) {
 		return nil, cli.WrongLine("mingos space", "path is not UTF-8")
 	}
-	if root == "" || protected && creating {
+	if !canAdd || !canCreate && creating {
 		return nil, unsafePath.Fail(nil, "cannot use %s for this space", dir)
 	}
-	if protected {
+	if !canCreate {
 		r.Note = "warning: this location can require system permission or cloud access"
-	}
-	outer, err := in.Enclosing(filepath.Dir(root))
-	if err != nil {
-		return nil, err
 	}
 	role, id, err := spacecontract.ReadMark(root)
 	if err != nil {
 		return nil, err
 	}
-	if outer.ID != "" || role != "" && role != spacecontract.Name {
+	if outer, err := in.Enclosing(filepath.Dir(root)); err != nil {
+		return nil, err
+	} else if outer.ID != "" || role != "" && role != spacecontract.Name {
 		return nil, unsafePath.Fail(nil, "%s is inside another space", root)
 	}
 	r.ID, r.Path = id, root
