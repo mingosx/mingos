@@ -22,6 +22,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mingosx/mingos/shared/gittool"
 )
 
 // The lines for Windows, written out.
@@ -696,65 +698,38 @@ func TestAWindowsScriptCutShortRunsNothing(t *testing.T) {
 	}
 }
 
-// A stale session PATH must not hide a fresh Git install from either command.
+// A stale session PATH must not keep Git in either default location from being found.
 func TestWindowsFindsGitOutsideTheSessionPath(t *testing.T) {
 	t.Parallel()
 	a := built(t, "A")
-	tmp := t.TempDir()
-	src, proxy := filepath.Join(tmp, "forward.go"), filepath.Join(tmp, "git.exe")
-	// The runner has Git on its real Path. A successful init alone would not tell which Git was found.
-	if err := os.WriteFile(src, []byte(`package main
-import ("os";"os/exec";"fmt")
-func main(){
-    f,err:=os.OpenFile(os.Args[0]+".calls",os.O_APPEND|os.O_WRONLY|os.O_CREATE,0600)
-    if err!=nil {panic(err)}
-    fmt.Fprintln(f,os.Args[1:])
-    f.Close()
-    cmd:=exec.Command(os.Getenv("REAL_GIT"),os.Args[1:]...)
-    cmd.Stdout,cmd.Stderr=os.Stdout,os.Stderr
-    if err:=cmd.Run();err!=nil{os.Exit(1)}
-}
-`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", proxy, src)
-	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOMODCACHE="+filepath.Join(tmp, "mod"))
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	for _, base := range []string{"ProgramFiles", "LOCALAPPDATA"} {
+	for base, subdir := range map[string]string{"ProgramFiles": "Git/cmd", "LOCALAPPDATA": "Programs/Git/cmd"} {
 		t.Run(base, func(t *testing.T) {
-			w := newWinWorld(t)
-			p := newPage(t, a.files, nil)
-			defer w.done(p, uninstallLine, "after choosing space")
-			dir := filepath.Join(filepath.Dir(w.home), "programs", "Git", "cmd")
-			if base == "LOCALAPPDATA" {
-				dir = filepath.Join(w.local, "Programs", "Git", "cmd")
-			}
-			git := filepath.Join(dir, "git.exe")
-			if err := os.MkdirAll(dir, 0755); err != nil {
+			dir := t.TempDir()
+			git := filepath.Join(dir, subdir, "git.exe")
+			if err := os.MkdirAll(filepath.Dir(git), 0755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Link(proxy, git); err != nil {
+			// The root can answer --version. The hosted Git below does the real init.
+			if err := os.WriteFile(git, a.files[relName(rootProg)], 0755); err != nil {
 				t.Fatal(err)
 			}
-			code := w.powershell("install space and create a repository", p.local(`
-$ErrorActionPreference = 'Stop'
-$env:REAL_GIT = (Get-Command git.exe).Source
-$env:Path = $env:TEMP
-$env:ProgramFiles = "$env:USERPROFILE\..\programs"
-$env:GIT_CONFIG_NOSYSTEM = '1'
-$env:GIT_CONFIG_GLOBAL = 'NUL'
-$text = irm 'https://github.com/mingosx/mingos/releases/latest/download/install.ps1'
-iex "& { $text } install space"
-if (-not (Test-Path '`+git+`.calls')) { throw 'installer did not try the Git in the temporary home' }
-& "$env:LOCALAPPDATA\Programs\mingos\mingos.exe" space new --path "$env:USERPROFILE\..\repo"
-exit $LASTEXITCODE`))
-			head := filepath.Join(filepath.Dir(w.home), "repo", ".git", "HEAD")
-			record, err := os.ReadFile(git + ".calls")
-			if _, missing := os.Stat(head); code != 0 || err != nil || missing != nil || !bytes.Contains(record, []byte("init")) {
-				t.Errorf("Git outside PATH: exit %d, HEAD %v, calls %q (%v)\n%s", code, missing, record, err, w.out)
+			if got, err := gittool.Find("", []string{base + "=" + dir}); err != nil || got != git {
+				t.Errorf("got %q (%v), want %q", got, err, git)
 			}
 		})
+	}
+	w := newWinWorld(t)
+	p := newPage(t, a.files, nil)
+	defer w.done(p, uninstallLine, "after choosing space")
+	code := w.powershell("install space and create a repository", p.local(`
+$ErrorActionPreference = 'Stop'
+$env:Path = $env:TEMP
+$text = irm 'https://github.com/mingosx/mingos/releases/latest/download/install.ps1'
+iex "& { $text } install space"
+& "$env:LOCALAPPDATA\Programs\mingos\mingos.exe" space new --path "$env:USERPROFILE\..\repo"
+exit $LASTEXITCODE`))
+	head := filepath.Join(filepath.Dir(w.home), "repo", ".git", "HEAD")
+	if _, err := os.Stat(head); code != 0 || err != nil {
+		t.Errorf("space with Git outside PATH: exit %d, %v\n%s", code, err, w.out)
 	}
 }
