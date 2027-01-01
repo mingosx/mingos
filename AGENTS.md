@@ -4,7 +4,7 @@
 
 - `mingos` 是用户敲的命令，叫根。它只做一件事：把 `mingos <词>` 转交给认领这个词的组件。
 - 组件是各自独立的程序，装在 `~/.mingos/bin`，不在 PATH 上，每个旁边有一张登记写明它认领哪些词。`install` 组件管装、更新、卸载，也是新组件照着抄的样板。
-- 一个组件一个顶层目录：
+- 根放在 `root/`，每个组件各占 `components/` 下的一个目录：
 	- `cmd/<程序名>/`：只有 `main.go`，把环境读一次，往下传。
 	- `internal/command/`：它的 `--help`、每个词做什么。代码先放 `run.go`，大到一个文件看不完再另开包。
 	- `contract/`：别的组件能引用的全部，至少有组件名与一份词的清单。
@@ -20,16 +20,16 @@
 
 以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。
 
-1. `note/contract/contract.go`：只给两样，组件名 `Name`（`"note"`）与词的清单 `Words`（每个是 `cli.Word`：名字、一句说明、它的选项）。照 `install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `note/internal/`。
-2. `note/internal/command/command.go`：`--help` 说的话，词填 `Words: notecontract.Words`（漏了这一项，每个词都不认）。照 `install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来：`h.Places = map[string]string{"notes": path}`。
-3. `note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里按词名写它做什么（漏了的词，敲到时报 `internal`）；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
+1. `components/note/contract/contract.go`：只给两样，组件名 `Name`（`"note"`）与词的清单 `Words`（每个是 `cli.Word`：名字、一句说明、它的选项）。照 `components/install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `components/note/internal/`。
+2. `components/note/internal/command/command.go`：`--help` 说的话，词填 `Words: notecontract.Words`（漏了这一项，每个词都不认）。照 `components/install/internal/command`。有数据文件的，把它的路径放进 `Places`，`--help` 的机读就报出来：`h.Places = map[string]string{"notes": path}`。
+3. `components/note/internal/command/run.go`：`Run` 把上面的帮助与一张表交给 `o.Run`，表里按词名写它做什么（漏了的词，敲到时报 `internal`）；读命令行、帮助、版本、报错、退出码都归 `o.Run`。
 	- 结果是一个内嵌 `cli.Identity` 的结构，机读是它的 JSON：回显做成了什么，结果不止一种的才有 `outcome`。
 	- 人读是它的 `Human()`：做成了一件事的最后一行是 `✓ …`，只列东西的没有这一行。
 	- 列出来是空的：机读给空数组（Go 的 nil 切片会印成 `null`），对人说一句还没有。
 	- 做不成就返回错误：参数给得不对用 `cli.WrongLine("mingos note", "哪里不对")`，家目录找不到用 `cli.BaseDirUnknown`，读写文件不成用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列；只用公用的就写 `ErrorCodes: cli.Codes{cli.CodeBaseDirUnknown, cli.CodeIOFailed}`。
-4. `note/cmd/mingos-note/main.go`：读环境，调 `Run`。程序名从 `contract.ProgramOf(notecontract.Name)` 取，目录名跟它一样，发布里的文件名照目录名起。
+4. `components/note/cmd/mingos-note/main.go`：读环境，调 `Run`。程序名从 `contract.ProgramOf(notecontract.Name)` 取，目录名跟它一样，发布里的文件名照目录名起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。一个词测三样：做成了什么、做不成怎么报、人看见的字；命令行写错不重测，`shared/cli` 测过了。
-6. `install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名由它算。`install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`install/internal/layout` 的测试红。
+6. `components/install/internal/layout/layout.go` 的 `Resolve`：在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名由它算。`components/install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`components/install/internal/layout` 的测试红。
 7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`，两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。数据文件夹的名字就用 `notecontract.Name`，不另写一遍。
@@ -61,10 +61,10 @@ README、skill、版本号都不用动。
 - 要拿结果放行的地方（合并队列、发版前、推之前）一律用 `bash .github/test.sh`，参数照 `go test` 的写。`go test` 遇到跳过、一条都没跑到照样退 0，它不会。没给私有词表时扫词那条是跳过，经它跑就是红。
 - 每个测试包都要有那一句 `testseal.Main(m)`：它让测试碰不到真家目录，只看得见白名单里的环境变量。漏了的包，仓库根有一条测试会判红，可那时它已经带着真家目录跑过了，所以先写它。
 - 产品代码里不埋测试开关。
-- 别在自己的 Windows 上跑 `install/cmd/mingos-install` 的测试：假家目录隔不住注册表，它会改真的用户级 Path。
-- 改了四份装卸脚本，合并前在 macOS 27 的开发机上跑一遍 `go test -count=1 ./install/cmd/mingos-install`：合并队列只有 macOS 15。
-- 改 `install/internal/install` 时守住：装与卸要写的是一串步骤，每步至多动一个文件，装的由 `look(…).steps(…)` 给、卸的由 `removal` 给，除此之外不写盘。测试靠它停在每一步之后。
-- 改 `install/internal/lock`，或改拿锁的先后，要重跑压测：两边同时装、装与卸混着，在三个系统的托管机器上。常驻测试只守「另一个在装就报 `busy`」，守不到「两边都停下以后不掺着两版」。
+- 别在自己的 Windows 上跑 `components/install/cmd/mingos-install` 的测试：假家目录隔不住注册表，它会改真的用户级 Path。
+- 改了四份装卸脚本，合并前在 macOS 27 的开发机上跑一遍 `go test -count=1 ./components/install/cmd/mingos-install`：合并队列只有 macOS 15。
+- 改 `components/install/internal/install` 时守住：装与卸要写的是一串步骤，每步至多动一个文件，装的由 `look(…).steps(…)` 给、卸的由 `removal` 给，除此之外不写盘。测试靠它停在每一步之后。
+- 改 `components/install/internal/lock`，或改拿锁的先后，要重跑压测：两边同时装、装与卸混着，在三个系统的托管机器上。常驻测试只守「另一个在装就报 `busy`」，守不到「两边都停下以后不掺着两版」。
 
 ## 怕什么、不怕什么
 
@@ -91,7 +91,7 @@ README、skill、版本号都不用动。
 - 那几行取的是最新发布附件里的四份脚本：`install.sh`、`install.ps1`、`uninstall.sh`、`uninstall.ps1`，所以每一版的附件里都得有这四个名字；`build.sh` 把仓库根的原样拷进去。
 - 主干上那四份，只有旧 README 与旧 skill 还在取：不改名、不挪；合进主干，就等于对他们发布，装的是已公开的那一版，而同一份又是下一版的附件。所以要改发布里有什么、清单怎么列时，先把装的脚本写成新旧两版都装得上，合进去，新版公开之后再删旧的那一支；反过来，照旧 README 贴的人当场装不上。
 - 装的脚本也被卸的脚本拿去用，所以它说给人的话，装与卸都要说得通。
-- 往用户 PATH 加的那一行（`install/internal/install/startup_unix.go` 的 `exportLine`）字面不许改：卸载按整行认它，以后每一版都要认得老机器上的。
+- 往用户 PATH 加的那一行（`components/install/internal/install/startup_unix.go` 的 `exportLine`）字面不许改：卸载按整行认它，以后每一版都要认得老机器上的。
 - 这个仓同时是 Claude Code 的插件市场 `mingosx`：清单在 `.claude-plugin/marketplace.json`，唯一的插件 `luban` 在 `plugins/luban/`。
 - 改了 `plugins/luban/` 里任何一个字节，就照 0.x 抬 `plugins/luban/.claude-plugin/plugin.json` 的 `version`：漏抬了，装过的人晚收到更新。第三方市场默认不自动更新。
 - 改了 `plugins/luban/` 或 `.claude-plugin/`，合回前在本机用真 `claude` 验一遍（托管机器上没有它）。不碰自己真的 Claude Code 配置与家目录：用临时的 `CLAUDE_CONFIG_DIR` 与 `HOME`，清掉 `XDG_DATA_HOME` 与 `XDG_CACHE_HOME`，用完删掉。
@@ -156,7 +156,7 @@ README、skill、版本号都不用动。
 
 ## 装上以后怎么转
 
-- 发布的样子与安装程序认什么，写在 `install/internal/release` 的包注释里。编得对不对由发版流程管，安装程序只核下载完不完整、跑一次根。
+- 发布的样子与安装程序认什么，写在 `components/install/internal/release` 的包注释里。编得对不对由发版流程管，安装程序只核下载完不完整、跑一次根。
 - 安装程序不联网、不记来源。四份脚本把最新发布里这个系统的文件下到临时目录，起其中的安装程序（装是 `install --from <那个目录>`，卸是 `uninstall`），再删掉那个目录。
 - 照那一行更新，干活的是新发布自己的安装程序。直接敲 `mingos install --from <目录>`，干活的是已装的旧代码。
 - 不保留前一版，也不自动退回。新版出了毛病，往前再发一版，各台机器再贴那一行；不把「最新」指回更早的发布。
@@ -178,5 +178,5 @@ README、skill、版本号都不用动。
 - Go 在 Apple 芯片上给程序做的是临时签名，源码一改身份就变（Go 1.27.4，2026-12-08 实测）。系统授权按路径认还是按签名认没验过。根不碰受系统保护的目录；第一个会碰的组件来时先验。
 - Windows 上按 Ctrl-C，根等组件自己收尾（`root/internal/command/start_windows.go`）。这一行没有常驻测试，改它要在托管 Windows 上当场验。根被杀时不带走组件。
 - 合并队列里的 Windows 是服务器版。桌面版只在发版时跑，是 `windows-11-arm`，转译着跑 x64 的程序。
-- 装与卸在半路真的失败的测试（`install/internal/install/halfway_test.go`）只在 macOS 与 Windows 上编：Linux 的普通用户钉不住文件。
+- 装与卸在半路真的失败的测试（`components/install/internal/install/halfway_test.go`）只在 macOS 与 Windows 上编：Linux 的普通用户钉不住文件。
 - 私有词表不在公开仓里。测试经 `MINGOS_FORBIDDEN_WORDS_FILE` 拿到它的绝对路径；托管机器上从加密变量 `MINGOS_FORBIDDEN_WORDS` 写进 `$RUNNER_TEMP`，只在要它的那一步。
