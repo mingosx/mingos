@@ -365,8 +365,25 @@ case "$*" in --version|version) echo 'git version 2.46.1';; *) exit 1;; esac
 	if got, err := os.ReadFile(trace); err != nil || bytes.Contains(got, []byte("brew ")) || bytes.Contains(got, []byte("xcode-select --install")) {
 		t.Errorf("Git already works, calls: %q (%v)", got, err)
 	}
-	v := w.run(w.rootPath(), env, "space", "--version").says(t, 0, "mingos-space")
-	if got := str(t, v, "commit"); got != b.commit {
-		t.Errorf("space reports commit %s, want %s", got, b.commit)
+	installed := func(rel release) {
+		t.Helper()
+		w.hasVersion(rel)
+		v := w.run(w.rootPath(), env, "space", "--version").says(t, 0, "mingos-space")
+		if got := str(t, v, "commit"); got != rel.commit {
+			t.Errorf("space reports commit %s, want %s", got, rel.commit)
+		}
 	}
+	installed(b)
+
+	// A broken Git must not strand users on an old version when they paste the usual line.
+	if err := os.Remove(filepath.Join(next, "git")); err != nil {
+		t.Fatal(err)
+	}
+	gitError(line(p, " -s -- install all"))
+	w.writeFile(trace, nil, 0600)
+	r = line(newPage(t, a.files, nil), "")
+	if calls, err := os.ReadFile(trace); err != nil || len(calls) != 0 || r.code != 0 {
+		t.Fatalf("plain update: exit %d, calls %q (%v), %s %s", r.code, calls, err, r.stdout, r.stderr)
+	}
+	installed(a)
 }
