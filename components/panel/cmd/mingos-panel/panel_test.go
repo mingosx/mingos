@@ -29,9 +29,14 @@ import (
 
 func TestMain(m *testing.M) { testseal.Main(m) }
 
-// claude notes where it is and how the terminal is, reads a line, then waits to
+// claude stands before codex among the tools: started, it was not the one chosen.
+const claude = `#!/bin/sh
+echo 'claude was started' | tee -a "$LOG"
+`
+
+// codex notes where it is and how the terminal is, reads a line, then waits to
 // be interrupted. Not a shell script: a shell sets PWD right by itself.
-const claude = `#!/usr/bin/perl
+const codex = `#!/usr/bin/perl
 use strict;
 use warnings;
 use Cwd;
@@ -173,9 +178,9 @@ func write(t *testing.T, file, content string) {
 	}
 }
 
-// The user types mingos, presses enter and types into his tool: it must be in the
-// space, on the terminal as he had it, and ctrl+c must still stop it. His check
-// before it has the last word.
+// The user types mingos, picks a space and a tool, presses enter and types: it
+// must be that tool in that space, on the terminal as he had it, and ctrl+c must
+// still stop it. His check before it has the last word.
 func TestEnterInThePanelHandsTheTerminalToTheTool(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -202,27 +207,34 @@ func TestEnterInThePanelHandsTheTerminalToTheTool(t *testing.T) {
 
 	env := []string{"HOME=" + home, "PWD=" + home, "PATH=" + tools + ":/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm"}
 	succeed(t, env, filepath.Join(release, "mingos-install"+system), "install", "--from", release, "--components", "space,panel")
-	succeed(t, env, filepath.Join(home, ".local/bin/mingos"), "space", "new", "--path", space, "--language", "en")
+	for _, dir := range []string{filepath.Join(home, "willow"), space} {
+		succeed(t, env, filepath.Join(home, ".local/bin/mingos"), "space", "new", "--path", dir, "--language", "en")
+	}
 
 	script, check := filepath.Join(tools, "start"), filepath.Join(tools, "check")
 	write(t, script, start)
 	write(t, filepath.Join(tools, "claude"), claude)
-	settings, err := json.Marshal(map[string]any{"language": "en", "before_start": map[string][]string{"claude": {check, "two words"}}})
+	write(t, filepath.Join(tools, "codex"), codex)
+	settings, err := json.Marshal(map[string]any{"language": "en", "before_start": map[string][]string{"codex": {check, "two words"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(home, ".mingos/settings.json"), string(settings))
 
-	// enter opens the panel with checking as the check, and presses enter on
-	// the one space.
+	// enter opens the panel with checking as the check, moves to the second space
+	// and the second tool, and presses enter. What the panel remembers of the run
+	// before is removed, so that every run has to choose.
 	enter := func(t *testing.T, checking string) (tm *terminal, log, before string) {
 		t.Helper()
 		write(t, check, checking)
+		if err := os.RemoveAll(filepath.Join(home, ".mingos/panel")); err != nil {
+			t.Fatal(err)
+		}
 		dir := t.TempDir()
 		log, before = filepath.Join(dir, "log"), filepath.Join(dir, "before")
 		tm = open(t, script, append(env, "LOG="+log, "BEFORE="+before))
 		tm.wait("harbor")
-		tm.send("\r")
+		tm.send("\x1b[B\x1b[C\r") // down, right, enter
 		return tm, log, before
 	}
 

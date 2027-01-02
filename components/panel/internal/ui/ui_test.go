@@ -397,10 +397,16 @@ func TestALostSpaceOneStandsInIsTakenBack(t *testing.T) {
 	w.write(w.registry(), fmt.Sprintf(`{"min_reader_version":1,"min_writer_version":1,"action":"add","id":%q,"path":%s}`+"\n", id, quoted))
 	moved := filepath.Join(w.home, "larch")
 	w.check(os.Rename(path, moved))
-	if s := w.open(w.home); s.mark("willow") != "○" {
-		t.Errorf("seen from outside it is not shown as lost:\n%s", s.text())
-	}
 	before := w.read(w.registry())
+	outside := w.open(w.home)
+	if outside.mark("willow") != "○" {
+		t.Errorf("seen from outside it is not shown as lost:\n%s", outside.text())
+	}
+	// With nothing else listed, enter must not put an empty space where it was.
+	outside.press("enter")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) || w.read(w.registry()) != before {
+		t.Errorf("enter from outside made a space again at %s (%v)", path, err)
+	}
 	s := w.open(filepath.Join(moved, "Projects"))
 	if !strings.Contains(s.cursor(), "larch") || s.mark("larch") != "✔" || w.read(w.registry()) != before {
 		t.Errorf("want the cursor on larch, shown ✔, and nothing written:\n%s", s.text())
