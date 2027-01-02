@@ -735,6 +735,20 @@ func TestSpace(t *testing.T) {
 		w.preserved(w.home, before, false)
 		w.run("", "new", "--path", other, "--language", "en")
 	})
+	// A misspelt tool is the panel's to tell of and must not keep the user from
+	// making a space. A misspelt item does, so the error must name the file and
+	// the word, or he cannot mend it.
+	test("misspelt_settings", func(w spaceWorld, _ string) {
+		w.system = true // new is left without --language
+		file := filepath.Join(w.home, ".mingos/settings.json")
+		w.check(os.Mkdir(filepath.Dir(file), 0755))
+		w.check(os.WriteFile(file, []byte(`{"before_start":{"cluade":["gatekeeper"]}}`), 0600))
+		w.run("", "new", "--path", filepath.Join(w.home, "one"))
+		w.check(os.WriteFile(file, []byte(`{"before_strat":{"claude":["gatekeeper"]}}`), 0600))
+		if a := w.run("io_failed", "new", "--path", filepath.Join(w.home, "two")); !strings.Contains(a.Message, file) || !strings.Contains(a.Message, "before_strat") {
+			w.Errorf("want the file and the misspelt item named: %s", a.raw)
+		}
+	})
 	// A truncated or newer entry must not be overwritten by an older writer.
 	test("registry", func(w spaceWorld, root string) {
 		id := w.run("", "new").ID

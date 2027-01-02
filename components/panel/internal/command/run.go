@@ -65,6 +65,9 @@ func show(o cli.Output, in Input) (int, error) {
 	if chosen == nil {
 		return 0, nil
 	}
+	if chosen.Says != "" { // the line to be run can be silent for seconds
+		fmt.Fprintln(o.Stderr, chosen.Says)
+	}
 	code, failed := start(*chosen, in.Env)
 	if failed != nil {
 		o.Word, o.Headings = panelcontract.Name, chosen.Failure.Headings
@@ -73,29 +76,39 @@ func show(o cli.Output, in Input) (int, error) {
 	return code, nil
 }
 
-// start hands the terminal to the tool, once the user's own check, if there is
-// one, has said yes. PWD is put right first: neither changing the directory nor
-// starting a program does that, and tools read it.
+// start hands the terminal to what was chosen, once what is to run first, if
+// anything, has done its part. PWD is put right first: neither changing the
+// directory nor starting a program does that, and tools read it.
 func start(s ui.Start, env []string) (int, *cli.Error) {
-	env = append(slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, "PWD=") }), "PWD="+s.Dir)
-	say := s.Failure
+	if s.Dir != "" {
+		env = append(slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, "PWD=") }), "PWD="+s.Dir)
+	}
+	say, argv := s.Failure, []string{s.Path}
 	if s.Check != nil {
-		if why := check(s.Check, env, say); why != "" {
-			e := checkFailed.Fail(nil, say.Check, s.Name, why)
+		why := check(s.Check, env, say)
+		done, failed := why == "", checkFailed
+		if s.Installed != nil {
+			// Both are needed: cut off from the network the line passes with nothing
+			// installed, and broken off at its last step it leaves it registered.
+			panel, there := s.Installed()
+			done, failed, argv = done && there, installFailed, []string{panel, panelcontract.Name}
+		}
+		if !done {
+			e := failed.Fail(nil, say.Check, s.Name, why)
 			e.Hint = cmp.Or(say.CheckHint, e.Hint)
 			return 0, e
 		}
 	}
-	code, err := handover.To(s.Path, []string{s.Path}, env)
+	code, err := handover.To(argv[0], argv, env)
 	if err != nil {
-		e := toolFailed.Fail(map[string]string{"program": s.Path, "error": err.Error()}, say.Start, s.Path, err)
+		e := toolFailed.Fail(map[string]string{"program": argv[0], "error": err.Error()}, say.Start, argv[0], err)
 		e.Hint = cmp.Or(say.StartHint, e.Hint)
 		return 0, e
 	}
 	return code, nil
 }
 
-// check runs the user's command in front of them, for as long as it takes, and
+// check runs a command in front of the user, for as long as it takes, and
 // answers why it did not pass, "" when it did. Ctrl-C is caught while it runs,
 // so that the panel stays and waits for it; having been pressed it means no,
 // whatever the command then answers. Caught, not ignored: the tool would

@@ -31,7 +31,7 @@
 	- 参数有误就报 `cli.WrongLine`。存文字前，组件自己用 `utf8.ValidString` 检查，不通过就报 `cli.WrongLine("mingos note", "text must be UTF-8")`。家目录找不到留到需要它的动作里才报 `cli.BaseDirUnknown`，`--help` 照常，只省去算不出的路径。读写失败用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列。只用公用的就写 `ErrorCodes: cli.Codes{cli.CodeBaseDirUnknown, cli.CodeIOFailed}`。
 4. `components/note/cmd/mingos-note/main.go`：读环境，调 `Run`。程序名从 `contract.ProgramOf(notecontract.Name)` 取，目录名跟它一样，发布里的文件名照目录名起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。默认在 `internal/command` 里直接调 `Run`，必须走真进程才编出来。每个词都要测成功结果、失败提示和人看见的字。测人读时给 `cli.Output` 设 `Terminal: true`，成功看 stdout，报错看 stderr。命令行写错不重测，`shared/cli` 测过了。
-6. 在 `components/install/internal/layout/layout.go` 加一行导入 `notecontract`，在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名和帮助里的可选项都由这张表算。`components/install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`components/install/internal/layout` 的测试红。
+6. 在 `components/install/internal/layout/layout.go` 加一行导入 `notecontract`，在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名和帮助里的可选项都由这张表算。`components/install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`components/install/internal/layout` 的测试红。可选组件还要在 `components/panel/internal/ui/components.go` 的 `components` 表里加一行（组件名与中英显示名），面板的组件页只列表里的。
 7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`，两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。数据文件夹的名字就用 `notecontract.Name`，逐行读写用 `shared/jsonl`。

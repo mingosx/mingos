@@ -1,11 +1,13 @@
 // Package ui is the panel's screen: its pages, what each key and click does
 // there, and what is to be started once the screen is gone. It reads the
-// registry of spaces and changes it only by running mingos-space.
+// registry of spaces and changes it only by running mingos-space, and
+// uninstalls a component only by running mingos-install.
 package ui
 
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,19 +28,29 @@ type Input struct {
 	Base basedir.Env
 }
 
-// Start is the tool the user chose, for once the screen is gone.
+// Start is what the user chose to run once the screen is gone: the tool of a
+// space, or the install of a component.
 type Start struct {
-	Name  string   // of the tool, as shown
-	Path  string   // its program
-	Dir   string   // the root of the space, where it starts
-	Check []string // the user's command to run first, its program found; nil when there is none
+	Name  string   // of the tool or the component, as shown
+	Path  string   // the tool's program
+	Dir   string   // the root of the space, where the tool starts; "" to stay
+	Check []string // to run first, its program found: the user's command, or the install line; nil when there is none
+	Says  string   // printed before Check runs, "" for nothing
 
-	Failure FailureWords // to say if the tool does not start after all
+	// Installed is set for an install, and asked once Check has run: the panel's
+	// program, to start in the tool's place, and whether the component is there.
+	Installed func() (panel string, there bool)
+
+	Failure FailureWords // to say if it does not start after all
 }
 
-// The pages, in the order of their tabs.
+// tab names a page that has a tab, not where the tab stands: that moves when a
+// page before it is not there.
+type tab int
+
 const (
-	spacesTab = iota
+	spacesTab tab = iota
+	componentsTab
 	settingsTab
 )
 
@@ -49,7 +61,9 @@ type Model struct {
 	say    words
 	tools  []installed
 	picked map[string]string // the program of the tool last chosen for a space, by ID
-	tab    int               // the page shown
+	tab    tab               // the tab in front
+	has    map[string]bool   // the optional components installed, by name
+	part   int               // the component the cursor is on, on their page
 	rows   []row             // the spaces, the invalid ones last
 	cursor int               // the row it is on, or addRow
 	form   *form             // the create page, open in place of the list; nil when it is not
@@ -80,8 +94,8 @@ func New(in Input) (Model, error) {
 	if err != nil {
 		return Model{}, cli.BaseDirUnknown(err)
 	}
-	set, _ := settings.Read(own) // a damaged file is told of when something is to be started
-	m := Model{in: in, own: own, say: english, picked: map[string]string{}, cursor: addRow}
+	set, _ := settings.Read(own) // a refused file is told of when something is to be started
+	m := Model{in: in, own: own, say: english, picked: map[string]string{}, has: map[string]bool{}, cursor: addRow}
 	if set.Lang(in.Env) == "zh" {
 		m.say = chinese
 	}
@@ -94,6 +108,13 @@ func New(in Input) (Model, error) {
 	choices, _ := readChoices(ChoicesFile(own)) // what cannot be read counts as nothing chosen
 	for _, c := range choices {
 		m.picked[c.ID], last = c.Tool, c.ID
+	}
+	for _, c := range components {
+		m.has[c.name] = m.registered(c.name)
+	}
+	m.tab = m.tabs()[0]
+	if !m.has[spacecontract.Name] { // no spaces to list, nor anything to make one with
+		return m, nil
 	}
 	here, err := m.load()
 	if err != nil {
@@ -130,9 +151,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		cmd = m.press(msg.String(), msg.Text)
 	case tea.PasteMsg:
-		if m.tab == spacesTab && m.form != nil {
+		if paste := m.current().paste; paste != nil {
 			m.notice = ""
-			m.write(m.dropped(m.form.typed, msg.Content))
+			paste(msg.Content)
 		}
 	case tea.MouseWheelMsg:
 		switch msg.Button {
@@ -149,50 +170,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// press does what key does on the page shown; typed is the text it stands for,
-// "" when none.
+// press does what key does; typed is the text it stands for, "" when none.
+// What does not mean the same on every page goes to the one shown.
 func (m *Model) press(key, typed string) tea.Cmd {
 	m.notice = ""
-	tabs := len(m.tabNames())
-	switch {
-	case key == "ctrl+c":
+	switch p := m.current(); {
+	case key == "ctrl+c", key == "esc" && p.back == nil:
 		return tea.Quit
 	case key == "esc":
-		return m.back()
-	case key == "tab":
-		m.tab = (m.tab + 1) % tabs
-	case key == "shift+tab":
-		m.tab = (m.tab + tabs - 1) % tabs
-	case m.tab == settingsTab:
-		if key == "left" || key == "right" {
-			m.turnLanguage()
+		p.back()
+	case key == "tab" || key == "shift+tab":
+		tabs := m.tabs()
+		if key == "shift+tab" {
+			slices.Reverse(tabs)
 		}
-	case m.form != nil:
-		m.edit(key, typed)
+		m.tab = tabs[(slices.Index(tabs, m.tab)+1)%len(tabs)]
+	default:
+		p.press(key, typed)
+		if m.start != nil { // a tool is chosen: the screen has done its part
+			return tea.Quit
+		}
+	}
+	return nil
+}
+
+// pressList is a key on the list of spaces.
+func (m *Model) pressList(key, _ string) {
+	switch {
 	case key == "up":
 		m.move(-1)
 	case key == "down":
 		m.move(1)
 	case m.cursor != addRow:
-		return m.act(m.rows[m.cursor], key)
+		m.act(m.rows[m.cursor], key)
 	case key == "enter" || key == "space":
 		m.openForm("")
 	}
-	return nil
-}
-
-// back leaves the create page for the list, and else the screen. With no space
-// at all there is no list behind that page.
-func (m *Model) back() tea.Cmd {
-	if m.tab == spacesTab && m.form != nil && len(m.rows) > 0 {
-		m.form = nil
-		return nil
-	}
-	return tea.Quit
 }
 
 // act does what key does to the space r.
-func (m *Model) act(r row, key string) tea.Cmd {
+func (m *Model) act(r row, key string) {
 	switch {
 	case r.invalid():
 		switch key {
@@ -211,9 +228,8 @@ func (m *Model) act(r row, key string) tea.Cmd {
 	case key == "right":
 		m.turn(r.ID, 1)
 	case key == "enter":
-		return m.open(r)
+		m.open(r)
 	}
-	return nil
 }
 
 // click does what is drawn where it lands. A tab shows its page. A row takes
@@ -232,6 +248,11 @@ func (m *Model) click(x, y int) tea.Cmd {
 	case row == languageRow:
 		name, value := languageColumns()
 		return m.arrow(x, name, value)
+	case row <= componentRow:
+		m.part, m.notice = componentRow-row, ""
+		if x == markColumn {
+			return m.press("space", "")
+		}
 	case row == addRow || row >= 0:
 		was := m.cursor
 		m.cursor, m.notice = row, ""
@@ -279,16 +300,15 @@ func (m *Model) turn(id string, by int) {
 	}
 }
 
-// open quits to start the space's tool, unless something that can be told
-// here stands in the way.
-func (m *Model) open(r row) tea.Cmd {
+// open chooses the space's tool to be started, unless something that can be
+// told here stands in the way.
+func (m *Model) open(r row) {
 	start, err := m.prepare(r)
 	if err != nil {
 		m.notice = m.explain(err)
-		return nil
+		return
 	}
 	m.start = start
-	return tea.Quit
 }
 
 // prepare does all that can fail while the screen is there to say so.
@@ -299,7 +319,14 @@ func (m *Model) prepare(r row) (*Start, error) {
 	t := m.tools[m.toolOf(r.ID)]
 	set, err := settings.Read(m.own)
 	if err != nil {
-		return nil, m.unreadable(m.say.badSettings, err)
+		return nil, m.unreadable(err)
+	}
+	// Every tool named, not only the one to start: a misspelt name is looked up by
+	// nothing and would pass for no check at all.
+	for _, program := range slices.Sorted(maps.Keys(set.BeforeStart)) {
+		if !slices.ContainsFunc(aitool.Tools, func(known aitool.Tool) bool { return known.Program == program }) {
+			return nil, m.unknownWord(program)
+		}
 	}
 	start := &Start{Name: t.Name, Path: t.path, Dir: r.Path, Failure: m.say.failure}
 	if check := set.BeforeStart[t.Program]; check != nil {
