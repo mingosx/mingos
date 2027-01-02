@@ -223,7 +223,7 @@ func arrows(nameWidth, valueWidth int) (left, right int) {
 func entry(here bool, mark, name string, nameWidth int, value string, valueWidth int, switchable bool) string {
 	pointer, gap := "  ", strings.Repeat(" ", nameWidth-ansi.StringWidth(name)+nameGap)
 	if here {
-		pointer, name = hot("❯")+" ", hot(name)
+		pointer, name = hot(">")+" ", hot(name)
 	}
 	spare := valueWidth - ansi.StringWidth(value)
 	before, after := strings.Repeat(" ", spare/2), strings.Repeat(" ", spare-spare/2) // the odd column on the right
@@ -240,7 +240,7 @@ func entry(here bool, mark, name string, nameWidth int, value string, valueWidth
 func (m Model) list() []line {
 	add := "  + " + m.say.create
 	if m.cursor == addRow {
-		add = hot("❯") + " + " + hot(m.say.create)
+		add = hot(">") + " + " + hot(m.say.create)
 	}
 	lines := []line{{add, addRow}}
 	name, tool := m.columns()
