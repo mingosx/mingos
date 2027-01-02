@@ -7,12 +7,8 @@ import "github.com/mingosx/mingos/shared/cli"
 
 var All cli.Codes
 
-// freeFiles is how the way out of not_removed begins, whatever was to go.
-const freeFiles = "if one of them is in use, first close the program that uses it; else fix what its error says; then "
-
-// AgainHint replaces not_removed's hint when only components were to go: the
-// line that removes all of mingos must not be said then.
-const AgainHint = freeFiles + "run the same command again"
+// FreeFiles is how the way out of not_removed begins, whatever was to go.
+const FreeFiles = "if one of them is in use, first close the program that uses it; else fix what its error says; then "
 
 var (
 	WithSudo = All.Add("with_sudo", "started through sudo with the user's own home (details: home): what it writes there would be root's, and no install or uninstall without sudo could change it again; nothing was written",
@@ -28,5 +24,5 @@ var (
 	SelfUninstall = All.Add("self_uninstall", "Windows only: the installed installer was asked to uninstall, and Windows removes no program that is running; nothing was removed",
 		"run "+cli.UninstallLine)
 	NotRemoved = All.Add("not_removed", "an uninstall could not remove the files details.files names, each with its path and what the system said (error); it removed the others it was to remove. On Windows, .mingos.exe.replaced.<number> and .mingos-<component>.exe.replaced.<number> are older mingos programs, which an update moved aside: one that stays is mostly a mingos still open",
-		freeFiles+"run "+cli.UninstallLine)
+		FreeFiles+"uninstall again as before, with the same command if it is still there")
 )

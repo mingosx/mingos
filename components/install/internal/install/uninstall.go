@@ -10,6 +10,7 @@ import (
 
 	"github.com/mingosx/mingos/components/install/internal/codes"
 	"github.com/mingosx/mingos/components/install/internal/layout"
+	"github.com/mingosx/mingos/shared/cli"
 )
 
 // UninstallResult is what an uninstall did.
@@ -80,8 +81,8 @@ func Uninstall(c Config) (UninstallResult, error) {
 			said += "\n  " + f.Error
 		}
 		e := codes.NotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
-		if c.Components != "" {
-			e.Hint = codes.AgainHint
+		if c.Components == "" { // mingos itself went first: the same command may be gone
+			e.Hint = codes.FreeFiles + "run " + cli.UninstallLine
 		}
 		return r, e
 	case r.inTheWay:

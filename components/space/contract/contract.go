@@ -76,9 +76,9 @@ type Entry struct {
 	Action string `json:"action"`
 	ID     string `json:"id"`
 	Path   string `json:"path,omitempty"`
-	// Folder is the number basedir.FolderID gave the folder at Path, which finds
+	// FolderID is the number basedir.FolderID gave the folder at Path, which finds
 	// it once moved. Text: Windows numbers go past what JSON readers keep exact.
-	Folder string `json:"folder,omitempty"`
+	FolderID string `json:"folder_id,omitempty"`
 }
 
 type Registry []Space
@@ -145,7 +145,7 @@ func (c Context) movedTo(e Entry) string {
 		}
 		near = filepath.Dir(near)
 	}
-	now := basedir.FolderPath(near, e.Folder)
+	now := basedir.FolderPath(near, e.FolderID)
 	if now == "" || basedir.InTrash(now) {
 		return ""
 	}

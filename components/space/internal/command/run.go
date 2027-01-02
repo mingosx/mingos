@@ -26,7 +26,7 @@ type Input struct {
 
 var (
 	version = jsonl.Version{Reader: 1, Writer: 1} // identity files and removals
-	adding  = jsonl.Version{Reader: 1, Writer: 2} // registrations: writer 1 knows no folder number
+	adding  = jsonl.Version{Reader: 1, Writer: 2} // registrations: writer 1 knows no folder_id
 )
 
 type result struct {
@@ -112,13 +112,13 @@ func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.
 			return err
 		}
 	}
-	folder := basedir.FolderID(r.Path)
+	folderID := basedir.FolderID(r.Path)
 	// Against what is on file, not where the space was found: registering it
 	// where it was moved to must write.
-	if old := reg.ByID(r.ID).Record; old.Path == r.Path && old.Folder == folder {
+	if old := reg.ByID(r.ID).Record; old.Path == r.Path && old.FolderID == folderID {
 		return nil
 	}
-	return jsonl.Append(file, spacecontract.Entry{Version: adding, Action: "add", ID: r.ID, Path: r.Path, Folder: folder})
+	return jsonl.Append(file, spacecontract.Entry{Version: adding, Action: "add", ID: r.ID, Path: r.Path, FolderID: folderID})
 }
 
 func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese bool) ([]spacecontract.Folder, error) {
