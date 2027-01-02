@@ -147,6 +147,13 @@ func (c Code) Fail(details any, format string, args ...any) *Error {
 	return &Error{Type: "error", Code: c.Code, Message: fmt.Sprintf(format, args...), Hint: c.Hint, Details: details}
 }
 
+// Headings head the lines of a failure a person reads, for a program that
+// tells it in another language; the zero value is English.
+type Headings struct {
+	Fatal, Hint string
+	Failed      string // the whole last line
+}
+
 // Output is where a program writes the one result of a call, and the
 // identity it carries.
 type Output struct {
@@ -155,6 +162,7 @@ type Output struct {
 	Stderr   io.Writer // for what stdout did not take, and for a person's errors
 	Terminal bool      // stdout is a terminal: a person reads it
 	Word     string    // the word being carried out, once it is known
+	Headings Headings  // of a failure a person reads
 }
 
 // Result is what came of a call: its JSON, which carries the identity, and
@@ -184,8 +192,11 @@ func (o Output) Fail(exit int, err error) int {
 		exit, e = ExitInternal, codeInternal.Fail(nil, "%v", err)
 	}
 	if o.Terminal {
-		fmt.Fprintf(o.Stderr, "fatal: %s\nhint: %s\n    %s  %s\n✗ the %s did not finish\n",
-			e.Message, e.Hint, o.Identity, e.Code, cmp.Or(o.Word, "command"))
+		h := o.Headings
+		if h == (Headings{}) {
+			h = Headings{"fatal: ", "hint: ", "✗ the " + cmp.Or(o.Word, "command") + " did not finish"}
+		}
+		fmt.Fprintf(o.Stderr, "%s%s\n%s%s\n    %s  %s\n%s\n", h.Fatal, e.Message, h.Hint, e.Hint, o.Identity, e.Code, h.Failed)
 		return exit
 	}
 	return o.writeJSON(exit, struct {

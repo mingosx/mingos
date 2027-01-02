@@ -87,6 +87,14 @@ func (m Model) space(action string, args ...string) (string, error) {
 	return reply.ID, nil
 }
 
+// unreadable says of a file that cannot be read which one it is, and then why:
+// the error's own sentence has the whole path in the middle of it.
+func (m Model) unreadable(say string, err error) error {
+	e, _ := errors.AsType[*cli.Error](err)
+	d, _ := e.Details.(map[string]string) // as cli.IOFailed fills it
+	return fmt.Errorf(say, m.short(d["path"]), d["error"])
+}
+
 // explain says err in the screen's language where the panel knows its code,
 // else in the words it came in.
 func (m Model) explain(err error) string {

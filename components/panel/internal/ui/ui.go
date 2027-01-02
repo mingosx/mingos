@@ -31,6 +31,8 @@ type Start struct {
 	Path  string   // its program
 	Dir   string   // the root of the space, where it starts
 	Check []string // the user's command to run first, its program found; nil when there is none
+
+	Failure FailureWords // to say if the tool does not start after all
 }
 
 // Model is the screen and where its cursor is.
@@ -238,9 +240,9 @@ func (m *Model) prepare(r row) (*Start, error) {
 	t := m.tools[m.toolOf(r.ID)]
 	set, err := settings.Read(m.own)
 	if err != nil {
-		return nil, fmt.Errorf(m.say.badSettings, m.explain(err))
+		return nil, m.unreadable(m.say.badSettings, err)
 	}
-	start := &Start{Name: t.Name, Path: t.path, Dir: r.Path}
+	start := &Start{Name: t.Name, Path: t.path, Dir: r.Path, Failure: m.say.failure}
 	if check := set.BeforeStart[t.Program]; check != nil {
 		program := aitool.Find(m.in.PathList, check[0])
 		if program == "" {

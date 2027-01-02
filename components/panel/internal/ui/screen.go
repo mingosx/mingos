@@ -166,28 +166,32 @@ func (m Model) short(path string) string {
 	return path
 }
 
-// keys are those that do something where the cursor is. The last, which leaves,
-// stays however narrow the window.
+// keys are those that do something where the cursor is. A narrow window gives
+// up the switch of tools first, then the row's second key, then its main one;
+// the one that leaves stays.
 func (m Model) keys() string {
-	var keys []string
+	var tool, act, other string
 	if m.cursor >= 0 {
 		switch r := m.rows[m.cursor]; {
 		case r.invalid():
-			keys = []string{m.say.remake, m.say.del}
+			act, other = m.say.remake, m.say.del
 		case r.Off:
-			keys = []string{m.say.on}
+			act = m.say.on
 		default:
+			act, other = m.say.open, m.say.off
 			if len(m.tools) > 1 {
-				keys = append(keys, m.say.tool)
+				tool = m.say.tool
 			}
-			keys = append(keys, m.say.open, m.say.off)
 		}
 	}
-	keys = append(keys, m.say.quit)
-	for len(keys) > 1 && m.width > 0 && ansi.StringWidth("  "+strings.Join(keys, " · ")) > m.width {
-		keys = keys[1:]
+	shown := slices.DeleteFunc([]string{tool, act, other, m.say.quit}, func(k string) bool { return k == "" })
+	for _, spare := range []string{tool, other, act} {
+		if m.width <= 0 || ansi.StringWidth("  "+strings.Join(shown, " · ")) <= m.width {
+			break
+		}
+		shown = slices.DeleteFunc(shown, func(k string) bool { return k == spare })
 	}
-	return strings.Join(keys, " · ")
+	return strings.Join(shown, " · ")
 }
 
 // scroll is the part of the list that fits into room lines, the cursor near its

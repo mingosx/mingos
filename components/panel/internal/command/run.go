@@ -3,6 +3,7 @@ package command
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -38,7 +39,7 @@ func Run(o cli.Output, in Input) int {
 			if !o.Terminal {
 				return nil, cli.WrongLine(contract.Name+" "+panelcontract.Name, "the panel is a screen for a person at a terminal, and stdout is none")
 			}
-			exit, err = show(in)
+			exit, err = show(o, in)
 			return nil, err
 		},
 	})
@@ -46,8 +47,9 @@ func Run(o cli.Output, in Input) int {
 }
 
 // show has the screen up until it is left, then starts what was chosen there.
-// The exit code is the tool's, where this process outlives it.
-func show(in Input) (int, error) {
+// The exit code is the tool's, where this process outlives it. A tool that does
+// not start is told here, in the language the screen spoke.
+func show(o cli.Output, in Input) (int, error) {
 	m, err := ui.New(ui.Input{Context: in.Context, Base: in.Base})
 	if err != nil {
 		return 0, err
@@ -59,42 +61,60 @@ func show(in Input) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if chosen := last.(ui.Model).Chosen(); chosen != nil {
-		return start(*chosen, in.Env)
+	chosen := last.(ui.Model).Chosen()
+	if chosen == nil {
+		return 0, nil
 	}
-	return 0, nil
+	code, failed := start(*chosen, in.Env)
+	if failed != nil {
+		o.Word, o.Headings = panelcontract.Name, chosen.Failure.Headings
+		return o.Fail(cli.ExitFailed, failed), nil
+	}
+	return code, nil
 }
 
 // start hands the terminal to the tool, once the user's own check, if there is
 // one, has said yes. PWD is put right first: neither changing the directory nor
 // starting a program does that, and tools read it.
-func start(s ui.Start, env []string) (int, error) {
+func start(s ui.Start, env []string) (int, *cli.Error) {
 	env = append(slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, "PWD=") }), "PWD="+s.Dir)
+	say := s.Failure
 	if s.Check != nil {
-		if err := check(s.Check, env); err != nil {
-			return 0, checkFailed.Fail(nil, "the check before %s did not pass (%v), so %s was not started", s.Name, err, s.Name)
+		if why := check(s.Check, env, say); why != "" {
+			e := checkFailed.Fail(nil, say.Check, s.Name, why)
+			e.Hint = cmp.Or(say.CheckHint, e.Hint)
+			return 0, e
 		}
 	}
 	code, err := handover.To(s.Path, []string{s.Path}, env)
 	if err != nil {
-		return 0, toolFailed.Fail(map[string]string{"program": s.Path, "error": err.Error()}, "cannot start %s: %v", s.Path, err)
+		e := toolFailed.Fail(map[string]string{"program": s.Path, "error": err.Error()}, say.Start, s.Path, err)
+		e.Hint = cmp.Or(say.StartHint, e.Hint)
+		return 0, e
 	}
 	return code, nil
 }
 
-// check runs the user's command in front of them, for as long as it takes.
-// Ctrl-C is caught while it runs, so that the panel stays and waits for it;
-// having been pressed it means no, whatever the command then answers. Caught,
-// not ignored: the tool would inherit an ignored signal.
-func check(argv, env []string) error {
+// check runs the user's command in front of them, for as long as it takes, and
+// answers why it did not pass, "" when it did. Ctrl-C is caught while it runs,
+// so that the panel stays and waits for it; having been pressed it means no,
+// whatever the command then answers. Caught, not ignored: the tool would
+// inherit an ignored signal.
+func check(argv, env []string, say ui.FailureWords) string {
 	interrupted := make(chan os.Signal, 1)
 	signal.Notify(interrupted, os.Interrupt)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, os.Stdin, os.Stdout, os.Stderr
 	err := cmd.Run()
 	signal.Stop(interrupted) // one already received is in the channel when this returns
-	if len(interrupted) > 0 {
-		return errors.New("interrupted")
+	exit, exited := errors.AsType[*exec.ExitError](err)
+	switch {
+	case len(interrupted) > 0:
+		return say.Interrupted
+	case exited && exit.ExitCode() >= 0:
+		return fmt.Sprintf(say.Exited, exit.ExitCode())
+	case err != nil:
+		return err.Error()
 	}
-	return err
+	return ""
 }
