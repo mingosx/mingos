@@ -4,8 +4,6 @@
 package settings
 
 import (
-	"bytes"
-	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -13,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/language"
@@ -35,17 +32,26 @@ func Read(own string) (Settings, error) {
 	return s, err
 }
 
-// SetLanguage writes lang into the file in own and changes nothing else in it.
-// A file that Read refuses is not touched.
+// SetLanguage writes lang into the file in own: the other items stay, in their
+// order, though laid out anew. A file that Read refuses is not touched.
 func SetLanguage(own, lang string) error {
 	file := fileIn(own)
 	data, _, err := read(file)
 	if err != nil {
 		return err
 	}
-	data, err = with(data, "language", lang)
+	// Only the language has a field of its own: an item with one would be written
+	// ahead of the rest, out of its place.
+	var all struct {
+		Language string         `json:"language"`
+		Rest     jsontext.Value `json:",embed"`
+	}
+	if err = json.Unmarshal(data, &all); err == nil {
+		all.Language = lang
+		data, err = json.Marshal(all, jsontext.WithIndent("  "))
+	}
 	if err == nil {
-		err = os.WriteFile(file, data, 0o600)
+		err = os.WriteFile(file, append(data, '\n'), 0o600)
 	}
 	if err != nil {
 		return cli.IOFailed("writing", file, err)
@@ -60,7 +66,7 @@ func read(file string) ([]byte, Settings, error) {
 	var s Settings
 	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return []byte("{\n}\n"), s, nil
+		return []byte("{}"), s, nil
 	}
 	if err == nil {
 		err = json.Unmarshal(data, &s)
@@ -72,41 +78,6 @@ func read(file string) ([]byte, Settings, error) {
 		return nil, Settings{}, cli.IOFailed("reading", file, err)
 	}
 	return data, s, nil
-}
-
-// with is the JSON object data with the text value under name: in place of the
-// value there, else as a new last item. Every other byte stays, which reading
-// into a struct and writing it back would not do.
-func with(data []byte, name, value string) ([]byte, error) {
-	in := jsontext.NewDecoder(bytes.NewReader(data))
-	if open, err := in.ReadToken(); err != nil || open.Kind() != jsontext.KindBeginObject {
-		return nil, cmp.Or(err, errors.New("not a JSON object"))
-	}
-	quoted, err := jsontext.AppendQuote(nil, value)
-	if err != nil {
-		return nil, err
-	}
-	for in.PeekKind() == jsontext.KindString {
-		key, err := in.ReadToken()
-		if err != nil {
-			return nil, err
-		}
-		found := key.String() == name
-		old, err := in.ReadValue()
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			end := int(in.InputOffset())
-			return slices.Concat(data[:end-len(old)], quoted, data[end:]), nil
-		}
-	}
-	end := len(bytes.TrimRight(data[:bytes.LastIndexByte(data, '}')], " \t\r\n"))
-	item := fmt.Sprintf("\n  %q: %s", name, quoted)
-	if data[end-1] != '{' {
-		item = "," + item
-	}
-	return slices.Concat(data[:end], []byte(item), data[end:]), nil
 }
 
 func (s Settings) check() error {

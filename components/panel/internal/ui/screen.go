@@ -137,10 +137,7 @@ func (m Model) page() []line {
 
 // focus is the row that must stay in sight.
 func (m Model) focus() int {
-	switch {
-	case m.tab == settingsTab:
-		return languageRow
-	case m.form != nil:
+	if m.form != nil {
 		return inputRow
 	}
 	return m.cursor

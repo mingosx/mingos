@@ -60,6 +60,8 @@ func (m *Model) edit(key, typed string) {
 	switch {
 	case key == "enter":
 		m.create()
+	case key == "ctrl+u": // what cmd+delete sends in some terminals
+		m.write("")
 	case key == "backspace":
 		if r := []rune(m.form.typed); len(r) > 0 {
 			m.write(string(r[:len(r)-1]))
@@ -102,7 +104,8 @@ func (m *Model) create() {
 // above is asked about once.
 func (m Model) look(f *form) (verdict, error) {
 	path, whole := m.whole(f.typed)
-	if !whole {
+	// A file is no more a location than half a path is: a space is a folder.
+	if info, err := os.Stat(path); !whole || err == nil && !info.IsDir() {
 		return unwritten, nil
 	}
 	root, _, err := m.in.MainTree(path)
