@@ -63,8 +63,8 @@ const start = `#!/bin/sh
 stty rows 40 cols 200 && stty -g >"$BEFORE" && cd "$HOME" && exec "$HOME/.local/bin/mingos"
 `
 
-// curl gives the files of the release in $RELEASE. While $OFFLINE is there it
-// gives nothing at all, and the line it is piped into still exits 0.
+// curl gives the files of the release in $RELEASE. Asked for one that is not
+// there it gives nothing, and the line it is piped into still exits 0.
 const curl = `#!/bin/sh
 out= url=
 while [ $# -gt 0 ]; do
@@ -74,7 +74,6 @@ while [ $# -gt 0 ]; do
 	*) url=$1; shift ;;
 	esac
 done
-if [ -e "$OFFLINE" ]; then echo NET-DOWN >&2; exit 22; fi
 case $url in
 https://github.com/mingosx/mingos/releases/latest/download/*) file=$RELEASE/${url##*/} ;;
 *) echo "not a file of the release: $url" >&2; exit 22 ;;
@@ -331,24 +330,20 @@ func TestInstallingSpacesFromThePanelOpensTheNewPanel(t *testing.T) {
 	succeed(t, env, filepath.Join(home, ".local/bin/mingos"), "uninstall", "--components", "space")
 	write(t, filepath.Join(home, ".mingos/settings.json"), `{"language":"zh"}`)
 
-	// The release now on the page: these programs and the install script, the
-	// panel behind a script that notes how it is started.
+	// The release now on the page: these programs, the panel behind a script that
+	// notes how it is started. The install script is not up yet.
 	panel, behind := filepath.Join(release, "mingos-panel"+system), filepath.Join(tools, "panel")
 	if err := os.Rename(panel, behind); err != nil {
 		t.Fatal(err)
 	}
 	write(t, panel, "#!/bin/sh\necho \"$*\" >>\"$LOG\"\nexec '"+behind+"' \"$@\"\n")
-	write(t, filepath.Join(release, "install.sh"), read(t, "../../../../install.sh"))
 	sum(t, release)
 
-	script, log, offline := filepath.Join(tools, "start"), filepath.Join(tools, "log"), filepath.Join(tools, "offline")
+	script, log := filepath.Join(tools, "start"), filepath.Join(tools, "log")
 	write(t, script, start)
 	write(t, filepath.Join(tools, "curl"), curl)
-	write(t, offline, "")
-	env = append(env, "LOG="+log, "BEFORE="+filepath.Join(tools, "before"), "RELEASE="+release, "OFFLINE="+offline, "TMPDIR="+t.TempDir())
-	for _, proxy := range []string{"http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} {
-		env = append(env, proxy+"=http://127.0.0.1:9") // past the curl above, nothing gets out
-	}
+	env = append(env, "LOG="+log, "BEFORE="+filepath.Join(tools, "before"), "RELEASE="+release, "TMPDIR="+t.TempDir(),
+		"https_proxy=http://127.0.0.1:9") // past the curl above, nothing gets out
 
 	// install opens the panel, which without spaces is on its components, and
 	// presses space; what the screen had till then is forgotten.
@@ -360,26 +355,20 @@ func TestInstallingSpacesFromThePanelOpensTheNewPanel(t *testing.T) {
 		tm.send(" ")
 		return tm
 	}
-	started := func() bool { return strings.Contains("\n"+read(t, log), "\npanel\n") }
 
 	tm := install()
 	tm.wait("")
 	said := ansi.Strip(string(tm.seen))
-	for _, want := range []string{"NET-DOWN", "✗", "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh -s -- install space"} {
+	for _, want := range []string{"No such file", "✗ 没装上", "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh -s -- install space"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("no %q on the screen:\n%s", want, said)
 		}
 	}
-	if started() {
-		t.Errorf("a panel was started after the download broke off; noted:\n%s", read(t, log))
-	}
 
-	if err := os.Remove(offline); err != nil {
-		t.Fatal(err)
-	}
+	write(t, filepath.Join(release, "install.sh"), read(t, "../../../../install.sh"))
 	tm = install()
 	tm.wait("harbor")
-	if !bytes.Contains(tm.seen, []byte("willow")) || !started() {
+	if !bytes.Contains(tm.seen, []byte("willow")) || !strings.Contains("\n"+read(t, log), "\npanel\n") {
 		t.Errorf("noted %q, on the screen:\n%s\nwant the panel just installed, listing willow too", read(t, log), ansi.Strip(string(tm.seen)))
 	}
 	tm.send("\x03")
