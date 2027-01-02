@@ -423,19 +423,19 @@ func TestASpaceSwitchedOffAndOnStaysAsAndWhereItWas(t *testing.T) {
 }
 
 // A space nothing finds once it is moved is lost to its user: entering it must
-// write where it is, and only looking must write nothing.
+// write what the list lacks to find it, and only looking must write nothing.
 func TestOnlyEnteringASpaceWritesWhereItIs(t *testing.T) {
 	w := newWorld(t)
 	id, path := w.space("willow")
 	// As registered before folder numbers were recorded: no system finds it moved.
 	quoted, err := json.Marshal(path)
 	w.check(err)
-	old := fmt.Sprintf(`{"min_reader_version":1,"min_writer_version":1,"action":"add","id":%q,"path":%s}`+"\n", id, quoted)
-	w.write(w.registry(), old)
+	record := fmt.Sprintf(`{"min_reader_version":1,"min_writer_version":1,"action":"add","id":%q,"path":%s}`+"\n", id, quoted)
+	w.write(w.registry(), record)
 	before := w.tree(path)
 	linux := runtime.GOOS == "linux" // where folders are given no number
 	s := w.open(w.home)
-	if got := w.read(w.registry()); got != old {
+	if got := w.read(w.registry()); got != record {
 		t.Errorf("only looking wrote to the list: %q", got)
 	}
 	s.to("willow")
@@ -445,46 +445,47 @@ func TestOnlyEnteringASpaceWritesWhereItIs(t *testing.T) {
 		lines = 1
 	}
 	entered := w.read(w.registry())
-	if !s.quit || !strings.HasPrefix(entered, old) || strings.Count(entered, "\n") != lines {
+	if !s.quit || !strings.HasPrefix(entered, record) || strings.Count(entered, "\n") != lines {
 		t.Errorf("entering: started: %t; want %d lines on the list, the old one first, got %q", s.quit, lines, entered)
 	}
 	w.unchanged(path, before)
 
 	moved := filepath.Join(w.home, "larch")
 	w.check(os.Rename(path, moved))
-	s = w.open(w.home)
-	switch {
-	case linux:
-		if s.mark("willow") != "○" {
-			t.Errorf("with no folder number, want it shown as lost once renamed:\n%s", s.text())
+	if !linux {
+		if s = w.open(w.home); s.mark("larch") != "✔" {
+			t.Errorf("entered once, it is not found after a rename:\n%s", s.text())
+		} else {
+			// Not written, on purpose: he may have renamed it to keep as a backup, the
+			// good copy not yet back, and written down now the backup would stay listed.
+			s.press("enter")
+			if got := w.read(w.registry()); !s.quit || got != entered {
+				t.Errorf("a renamed space: started: %t; want nothing written, the list reads %q", s.quit, got)
+			}
 		}
-	case s.mark("larch") != "✔":
-		t.Errorf("entered once, it is not found after a rename:\n%s", s.text())
-	default:
-		s.press("enter")
-		if got := w.read(w.registry()); !s.quit || got != entered {
-			t.Errorf("a renamed space: started: %t; want nothing written, the list reads %q", s.quit, got)
-		}
+		// From here on as carried to another drive: listed with a number that is not
+		// the folder's. Linux lists none, so there the line stays as it was.
+		record = strings.NewReplacer(`"min_writer_version":1`, `"min_writer_version":2`, "}\n", `,"folder_id":"1"}`+"\n").Replace(record)
 	}
 
-	w.write(w.registry(), old)
+	w.write(w.registry(), record)
 	outside := w.open(w.home)
 	if outside.mark("willow") != "○" {
 		t.Errorf("seen from outside it is not shown as lost:\n%s", outside.text())
 	}
 	// With nothing else listed, enter must not put an empty space where it was.
 	outside.press("enter")
-	if _, err := os.Lstat(path); !os.IsNotExist(err) || w.read(w.registry()) != old {
+	if _, err := os.Lstat(path); !os.IsNotExist(err) || w.read(w.registry()) != record {
 		t.Errorf("enter from outside made a space again at %s (%v)", path, err)
 	}
 	s = w.open(filepath.Join(moved, "Projects"))
-	if !strings.Contains(s.cursor(), "larch") || s.mark("larch") != "✔" || w.read(w.registry()) != old {
+	if !strings.Contains(s.cursor(), "larch") || s.mark("larch") != "✔" || w.read(w.registry()) != record {
 		t.Errorf("want the cursor on larch, shown ✔, and nothing written:\n%s", s.text())
 	}
 	// Registering it anew is no condition for entering it.
 	w.register(spacecontract.Name, filepath.Join(t.TempDir(), "gone.exe"))
 	s.press("enter")
-	if !s.quit || w.read(w.registry()) != old {
+	if !s.quit || w.read(w.registry()) != record {
 		t.Errorf("want the tool started though add cannot run, and the list as it was:\n%s", s.text())
 	}
 	w.register(spacecontract.Name, spaceProgram())
