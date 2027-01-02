@@ -410,4 +410,17 @@ case "$*" in --version|version) echo 'git version 2.46.1';; *) exit 1;; esac
 	}
 	components(r, []string{"space"})
 	installed(a)
+
+	// Removing one component by the uninstall line must not cost somebody all of mingos while it reports success.
+	r = w.run("/bin/sh", env, "-c", newPage(t, a.files, nil).local(uninstallLine+" -s -- --components space"))
+	if r.code != 0 {
+		t.Errorf("removing space: %d, %s %s", r.code, r.stdout, r.stderr)
+	}
+	for _, file := range []string{".mingos/bin/mingos-space", ".mingos/bin/space.json"} {
+		if exists(filepath.Join(w.home, file)) {
+			t.Errorf("removing space left %s", file)
+		}
+	}
+	w.nothingLeft()
+	w.hasVersion(a)
 }
