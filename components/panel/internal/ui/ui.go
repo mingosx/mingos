@@ -369,7 +369,8 @@ func (m *Model) load() (string, error) {
 		switch r := row(s); {
 		case !r.invalid():
 			good = append(good, r)
-		case !r.Off: // one gone and off is not listed: so the remove that switches off is all del needs
+		// del on an invalid space writes the same remove as switching a space off.
+		case !r.Off: // one switched off and invalid is not listed: del needs no record of its own
 			invalid = append(invalid, r)
 		}
 	}
