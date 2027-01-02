@@ -30,12 +30,12 @@ type words struct {
 }
 
 // FailureWords are what the command line says when what was chosen does not
-// start, once the screen is gone. What is left empty stays as package cli and the
-// error code have it, in English.
+// start, once the screen is gone. Headings and hints left empty are those of
+// package cli and the error code, in English.
 type FailureWords struct {
 	Headings            cli.Headings
-	Check, CheckHint    string // Check takes the name of what was chosen, and why
-	Exited, Interrupted string // why: the code the check exited with, or Ctrl-C
+	Check, CheckHint    string // Check is given the name of what was chosen, and why, which it may leave unsaid
+	Exited, Interrupted string // why: the code the check exited with, or Ctrl-C; unset where Check leaves it unsaid
 	Start, StartHint    string // Start takes the program and why
 }
 
@@ -86,7 +86,6 @@ var chinese = words{
 	notInstalled: FailureWords{
 		Headings: cli.Headings{Fatal: "终止：", Hint: "提示：", Failed: "✗ 没装上"},
 		Check:    "%[1]s组件没装上", CheckHint: "再敲一次下面这一行就接上\n      %s",
-		Exited: "退出码 %d", Interrupted: "按了 ctrl+c",
 		Start: "装好了，但打不开面板 %s：%v", StartHint: "敲 mingos 打开面板",
 	},
 }
@@ -126,7 +125,6 @@ var english = words{
 	notInstalled: FailureWords{
 		Headings: cli.Headings{Fatal: "fatal: ", Hint: "hint: ", Failed: "✗ not installed"},
 		Check:    "the %[1]s component was not installed", CheckHint: "run this line again to finish\n      %s",
-		Exited: "exit status %d", Interrupted: "interrupted",
 		Start: "installed, but cannot open the panel %s: %v", StartHint: "run mingos to open the panel",
 	},
 }

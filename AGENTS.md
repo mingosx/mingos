@@ -18,7 +18,7 @@
 
 ## 加一个组件
 
-以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。组件名不能用 `all`，它表示全选。注释、帮助、报错用英文，`Description` 末尾不加句号。
+以组件 `note`、程序 `mingos-note`、词 `note` 为例。组件名与词只用小写字母加数字，字母开头。组件名不能用 `all`，它表示全选。注释、帮助、报错和给人看的结果用英文，`Description` 末尾不加句号。
 
 1. `components/note/contract/contract.go`：先给两样，组件名 `Name`（`"note"`）与词的清单 `Words`（每个是 `cli.Word`：名字、一句说明、它的选项）。照 `components/install/contract`。词要收一个参数，就在这里写 `Argument: "TEXT"`，名字就是帮助里显示的那个，值从 `line.Argument` 取。词写在这里，因为安装程序要拿它写登记，而它引用不了 `components/note/internal/`。
 	- 一个词带一层动作时，动作填在它的 `Actions []cli.Word` 里，登记只认这个词。执行表用全名，如 `space add`。
@@ -29,16 +29,16 @@
 	- 人读用 `Human()`。做成了一件事，最后一行是 `✓ …`。只列、只查都没有这一行。
 	- 列表为空时，机读给空数组（Go 的 nil 切片会印成 `null`），对人说一句还没有。
 	- 参数有误就报 `cli.WrongLine`。存文字前，组件自己用 `utf8.ValidString` 检查，不通过就报 `cli.WrongLine("mingos note", "text must be UTF-8")`。家目录找不到留到需要它的动作里才报 `cli.BaseDirUnknown`，`--help` 照常，只省去算不出的路径。读写失败用 `cli.IOFailed`。会报的码列进帮助的 `ErrorCodes`，`usage` 与 `internal` 不用列。只用公用的就写 `ErrorCodes: cli.Codes{cli.CodeBaseDirUnknown, cli.CodeIOFailed}`。
-4. `components/note/cmd/mingos-note/main.go`：读环境，调 `Run`。程序名从 `contract.ProgramOf(notecontract.Name)` 取，目录名跟它一样，发布里的文件名照目录名起。
+4. `components/note/cmd/mingos-note/main.go`：读环境，调 `Run`；带仓的照 `components/space/cmd/mingos-space/main.go` 抄。程序名从 `contract.ProgramOf(notecontract.Name)` 取，目录名跟它一样，发布里的文件名照目录名起。
 5. 每个测试包先写这一句，再写测试（在 `shared/testseal`，为什么见下一节）：`func TestMain(m *testing.M) { testseal.Main(m) }`。默认在 `internal/command` 里直接调 `Run`，必须走真进程才编出来。每个词都要测成功结果、失败提示和人看见的字。测人读时给 `cli.Output` 设 `Terminal: true`，成功看 stdout，报错看 stderr。命令行写错不重测，`shared/cli` 测过了。
-6. 在 `components/install/internal/layout/layout.go` 加一行导入 `notecontract`，在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名和帮助里的可选项都由这张表算。`components/install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`components/install/internal/layout` 的测试红。可选组件还要在 `components/panel/internal/ui/components.go` 的 `components` 表里加一行（组件名与中英显示名），面板的组件页只列表里的。
+6. 在 `components/install/internal/layout/layout.go` 加一行导入 `notecontract`，在 `components` 末尾加一行 `component(bin, notecontract.Name, notecontract.Words),`，程序名、路径、登记文件名和帮助里的可选项都由这张表算。`components/install/` 别处一行不用动。漏了这一行，或跟别的组件抢同一个词，`components/install/internal/layout` 的测试红。可选组件还要在 `components/panel/internal/ui/components.go` 的 `components` 表里加一行（组件名与中英显示名），也加在末尾。面板的组件页只列表里的，漏了 `components/panel/internal/ui` 的测试红。
 7. `.github/build.sh` 不用改：仓里每个 `package main` 它都编。所以仓里不放不打算发出去的 `package main`，两个的目录名也不能相同。引用了 `shared/cli` 的 Windows 程序都自动带着一份清单，说自己不要管理员；没有它，家用版 Windows 上装不上（`docs/go-stack.md`）。
 
 组件的数据放哪、卸载时怎么办：`root/contract/FORMAT.md`「What a component does」。数据文件夹的名字就用 `notecontract.Name`，逐行读写用 `shared/jsonl`。
 
 找仓调用 `spacecontract.Locate(base, ctx, id, role)`。在 `main.go` 读 `basedir.Env` 和 `spacecontract.Context`（`Cwd`、`CwdErr` 接 `os.Getwd()`，`PathList`、`Env` 接 PATH 和环境）。`id` 留空按当前位置和名单选仓，`role` 留空查仓根，填 `reminders` 这类用途名查目录。没装 `space` 也能读。看返回的 `Source` 再说选了哪个仓。只有 `current` 表示人就在仓里，可以说「当前仓」。`only` 表示人在仓外、只登记了一个仓，`explicit` 表示按指定编号选仓。帮助列 `spacecontract.Codes`，其中已有 `base_dir_unknown` 和 `io_failed`，不用再加。出错原样返回，保留提示。
 
-测试里只用真命令造仓。照 `components/space/cmd/mingos-space/space_test.go` 的 `TestSpace`，在测试包里跑 `go build -buildvcs=false -o <临时目录>/mingos-space.exe github.com/mingosx/mingos/components/space/cmd/mingos-space`。子进程的 HOME、USERPROFILE 和 LOCALAPPDATA 与 `Run` 的 `basedir.Env` 都指向同一个临时家。运行编出的程序，参数给 `space new`，从回执取路径和编号。
+测试里只用真命令造仓。照 `components/space/cmd/mingos-space/space_test.go` 的 `TestSpace`，在测试包里跑 `go build -buildvcs=false -o <临时目录>/mingos-space.exe github.com/mingosx/mingos/components/space/cmd/mingos-space`。子进程的 HOME、USERPROFILE 和 LOCALAPPDATA 与 `Run` 的 `basedir.Env` 都指向同一个临时家。运行编出的程序，参数给 `space new --path <目录>`（省了 `--path` 就建在临时家的 `mingos`，第二个仓要给另一处），从回执的 `path`、`id` 两个字段取路径和编号。
 
 组件先不改名、不退役。新版不带的组件，更新与卸载都不删它的程序与登记，更新后旧词照样敲得到。改了组件名而词不变的更糟：两张登记都认这个词，老文件名排在前面时，敲它一直起旧程序，再贴一次也救不回。今天的表放不下「只删不装」的名字；第一次有组件要改名或退役的那张单，先把它加上，再改名。
 
@@ -48,9 +48,10 @@
 out=$(mktemp -d)/release home=$(mktemp -d)
 bash .github/build.sh "$out" darwin/arm64
 try() { env -i HOME="$home" SHELL=/bin/zsh PATH="$home/.local/bin:/usr/bin:/bin" "$@"; }
-try "$out/mingos-install_darwin_arm64" install --from "$out" --components note
+try "$out/mingos-install_darwin_arm64" install --from "$out" --components space,note
 try mingos --help
-try mingos note hello
+try mingos space new
+(cd "$home/mingos" && try mingos note hello)  # 进临时仓敲：在别处敲，认的是当前目录所在的仓
 try "$out/mingos-install_darwin_arm64" uninstall
 ```
 

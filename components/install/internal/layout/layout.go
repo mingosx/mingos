@@ -96,8 +96,16 @@ func (p Program) OptionalName() string {
 	return strings.TrimSuffix(filepath.Base(p.Manifest), ".json")
 }
 
-// Options lists the choices even when there is no home to resolve.
-func Options() []string { return OptionalNames(components("")) }
+// Options lists the choices, each with what its word says of it, even when there
+// is no home to resolve.
+func Options() (list []string) {
+	for _, p := range components("") {
+		if name := p.OptionalName(); name != "" {
+			list = append(list, name+": "+p.Words[0].Description)
+		}
+	}
+	return list
+}
 
 // OptionalNames omits the core from the given list of programs.
 func OptionalNames(programs []Program) []string {
