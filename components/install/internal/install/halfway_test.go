@@ -92,6 +92,32 @@ func onlyLeft(t *testing.T, c Config, path string, err error) {
 	}
 }
 
+// A component in use must be told with the same command to run again, never the
+// line that removes all of mingos, and that command must finish the job though
+// the manifest is already gone.
+func TestRemovingAComponentThatSticksIsFinishedByTheSameCommand(t *testing.T) {
+	dir := t.TempDir()
+	c := choose(homeIn(t, dir), "blue")
+	c.Components = "blue"
+	put(t, c, releaseOf("A"))
+	p := c.program("mingos-blue")
+	want := tree(t, dir)
+	for _, path := range p.Files() {
+		delete(want, path)
+	}
+	unpin := pin(t, p.Path)
+	_, err := Uninstall(c)
+	e, ok := errors.AsType[*cli.Error](err)
+	if !ok || e.Code != "not_removed" || !strings.Contains(e.Hint, "same command") || strings.Contains(e.Message+e.Hint, cli.UninstallLine) {
+		t.Errorf("got %+v; want not_removed that says to run the same command", e)
+	}
+	unpin()
+	if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
+		t.Errorf("again: %q, %v; want %q", r.Outcome, err, Uninstalled)
+	}
+	sameTree(t, want, tree(t, dir))
+}
+
 // A program still open during an uninstall must not bring its word back on the next install.
 func TestAProgramLeftWithoutItsManifestIsNotReinstalled(t *testing.T) {
 	c := choose(homeIn(t, t.TempDir()), "blue")

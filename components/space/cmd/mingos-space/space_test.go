@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ func TestMain(m *testing.M) { testseal.Main(m) }
 type spaceWorld struct {
 	*testing.T
 	bin, home, tools string
+	system           bool // new without --language is left so, under a Chinese LANG
 }
 
 func (w spaceWorld) check(err error) {
@@ -81,11 +83,19 @@ func (w spaceWorld) run(code string, args ...string) spaceAnswer {
 
 func (w spaceWorld) from(dir, code string, args ...string) spaceAnswer {
 	w.Helper()
+	// The computer's language is not this test's to set: without one named here,
+	// what new makes would depend on who runs it.
+	if args[0] == "new" && !w.system && !slices.Contains(args, "--language") {
+		args = append(slices.Clip(args), "--language", "en")
+	}
 	cmd := w.command(w.bin, append([]string{"space"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Env, "PWD="+dir, "PATH="+w.tools, "OneDrive="+filepath.Join(w.home, "sync"))
 	if args[0] == "new" {
 		cmd.Env = append(cmd.Env, "GIT_DIR="+filepath.Join(w.home, "elsewhere"), "GIT_TEMPLATE_DIR="+filepath.Join(w.home, "template"))
+	}
+	if w.system {
+		cmd.Env = append(cmd.Env, "LC_ALL=", "LANG=zh_CN.UTF-8")
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -116,6 +126,21 @@ func (w spaceWorld) list(want ...spaceItem) {
 			w.Fatalf("list lacks %+v: %+v", item, got)
 		}
 	}
+}
+
+func (w spaceWorld) move(from, to string) {
+	w.Helper()
+	w.check(os.MkdirAll(filepath.Dir(to), 0755))
+	w.check(os.Rename(from, to))
+}
+
+// found is how list shows a space registered at recorded and since moved to now.
+// Linux gives a folder no number mingos can ask for: there it stays lost.
+func found(id, recorded, now string) spaceItem {
+	if runtime.GOOS == "linux" {
+		return spaceItem{id, recorded, true, ""}
+	}
+	return spaceItem{id, now, false, ""}
 }
 
 type spaceFile struct {
@@ -157,11 +182,14 @@ func (w spaceWorld) preserved(root string, before map[string]spaceFile, growing 
 	}
 }
 
-const spaceMark = ".mingos/identity.json"
+const (
+	spaceMark = ".mingos/identity.json"
+	spaceList = ".mingos/space/spaces.jsonl"
+)
 
 // Each command must find the same space after the previous process has left.
 func TestSpace(t *testing.T) {
-	build := spaceWorld{t, filepath.Join(t.TempDir(), "mingos-space.exe"), t.TempDir(), t.TempDir()}
+	build := spaceWorld{T: t, bin: filepath.Join(t.TempDir(), "mingos-space.exe"), home: t.TempDir(), tools: t.TempDir()}
 	git, err := exec.LookPath("git")
 	build.check(err)
 	if runtime.GOOS == "windows" {
@@ -178,7 +206,7 @@ func TestSpace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			check(spaceWorld{t, build.bin, home, build.tools}, filepath.Join(home, "mingos"))
+			check(spaceWorld{T: t, bin: build.bin, home: home, tools: build.tools}, filepath.Join(home, "mingos"))
 		})
 	}
 	// A first-time user must find every folder again and keep the same ID after removal.
@@ -479,6 +507,26 @@ func TestSpace(t *testing.T) {
 			}
 		}
 		w.list(spaceItem{id, root, false, ""})
+		// Renaming the original to keep it does not make it gone: both are there
+		// and neither may be guessed. Linux cannot find the renamed one.
+		kept := root + ".old"
+		w.move(root, kept)
+		if runtime.GOOS != "linux" {
+			before = w.tree(w.home)
+			a = w.run("duplicate_space", "add", other)
+			w.preserved(w.home, before, false)
+			for _, s := range []string{kept, other} {
+				if !strings.Contains(a.Message, s) {
+					w.Errorf("duplicate report lacks %q: %s", s, a.raw)
+				}
+			}
+		}
+		// The other way out: the copy takes over once the kept one gives up its mark.
+		w.check(os.Remove(filepath.Join(kept, spaceMark)))
+		if got := w.run("", "add", other); got.ID != id {
+			w.Errorf("the copy should take over %s: %s", id, got.raw)
+		}
+		w.list(spaceItem{id, other, false, ""})
 	})
 	// Filling an existing space must leave a user's decision to track cases intact.
 	test("registered_references", func(w spaceWorld, root string) {
@@ -493,7 +541,7 @@ func TestSpace(t *testing.T) {
 	// An unplugged drive must not be mistaken for an empty registry or silently dropped.
 	test("missing_still_counts", func(w spaceWorld, root string) {
 		lost := w.run("", "new").ID
-		w.check(os.Rename(root, filepath.Join(w.home, "moved")))
+		w.check(os.RemoveAll(root))
 		a := w.run("space_missing", "current")
 		if strings.Contains(a.raw, "space new") {
 			w.Errorf("offered to recreate missing space: %s", a.raw)
@@ -506,6 +554,145 @@ func TestSpace(t *testing.T) {
 				args[0] == "folder" && !regexp.MustCompile("folder.*--space[= ]").MatchString(a.Hint) {
 				w.Errorf("%v: expected a choice between %s and %s: %s", args, lost, id, a.raw)
 			}
+		}
+	})
+	// A renamed or moved space must be found again without being reported, however
+	// often, and looking must write nothing. Registering it where it is now keeps
+	// its ID and records the new path, once. Another space made at its old address
+	// does not take its place.
+	test("moved", func(w spaceWorld, _ string) {
+		old := filepath.Join(w.home, "a", "b", "mingos")
+		id := w.run("", "new", "--path", old).ID
+		first, now := filepath.Join(w.home, "renamed"), filepath.Join(w.home, "deep", "er", "again")
+		ask := func(at string) {
+			before := w.tree(w.home)
+			w.list(found(id, old, at))
+			for _, q := range []struct {
+				args []string
+				path string
+			}{
+				{[]string{"current"}, at}, {[]string{"folder", "reminders"}, filepath.Join(at, "Materials", "Reminders")},
+			} {
+				if runtime.GOOS == "linux" {
+					w.run("space_missing", q.args...)
+				} else if a := w.run("", q.args...); a.ID != id || a.Path != q.path || a.Source != "only" {
+					w.Errorf("%v: want %s and %s; got %s", q.args, id, q.path, a.raw)
+				}
+			}
+			w.preserved(w.home, before, false)
+		}
+		w.move(old, first)
+		w.check(os.RemoveAll(filepath.Join(w.home, "a"))) // the old parents are gone too
+		ask(first)
+		w.move(first, now)
+		ask(now)
+		second := w.run("", "new", "--path", old).ID
+		w.list(found(id, old, now), spaceItem{second, old, false, ""})
+		file := filepath.Join(w.home, spaceList)
+		written := w.read(file)
+		if got := w.run("", "add", now); got.ID != id {
+			w.Errorf("a moved space changed its ID: %s", got.raw)
+		}
+		var entry struct{ Action, ID, Path string }
+		tail, ok := bytes.CutPrefix(w.read(file), written)
+		if !ok || bytes.Count(tail, []byte("\n")) != 1 || json.Unmarshal(tail, &entry) != nil ||
+			entry.Action != "add" || entry.ID != id || entry.Path != now {
+			w.Errorf("want one record more, for %s: %q", now, tail)
+		}
+		before := w.tree(w.home)
+		w.run("", "add", now)
+		w.preserved(w.home, before, false)
+	})
+	// A space registered before folder numbers were recorded is listed as before
+	// and lost once moved, until it is registered again where it is.
+	test("old_entry", func(w spaceWorld, root string) {
+		id := w.run("", "new").ID
+		file, moved := filepath.Join(w.home, spaceList), filepath.Join(w.home, "moved")
+		path, err := json.Marshal(root)
+		w.check(err)
+		old := fmt.Sprintf(`{"min_reader_version":1,"min_writer_version":1,"action":"add","id":%q,"path":%s}`+"\n", id, path)
+		w.check(os.WriteFile(file, []byte(old), 0600))
+		w.list(spaceItem{id, root, false, ""})
+		w.move(root, moved)
+		w.list(spaceItem{id, root, true, ""})
+		w.move(moved, root)
+		w.run("", "add", root)
+		data := w.read(file)
+		if !bytes.HasPrefix(data, []byte(old)) {
+			w.Errorf("rewrote the old record: %q", data)
+		}
+		w.move(root, moved)
+		w.list(found(id, root, moved))
+		// An unplugged drive must leave the space lost, not the command searching
+		// for ever.
+		if runtime.GOOS == "windows" {
+			drive := 'Z'
+			for ; drive > 'D'; drive-- {
+				if _, err := os.Stat(string(drive) + `:\`); err != nil {
+					break
+				}
+			}
+			gone := string(drive) + `:\gone\mingos`
+			var entry map[string]any
+			lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+			w.check(json.Unmarshal(lines[len(lines)-1], &entry))
+			entry["path"] = gone
+			line, err := json.Marshal(entry)
+			w.check(err)
+			w.check(os.WriteFile(file, append(line, '\n'), 0600))
+			w.list(spaceItem{id, gone, true, ""})
+		}
+	})
+	// A space thrown away, put inside another space, or deleted with a copy left
+	// behind must be reported lost: answering with such a place would send the
+	// user's work there. Anywhere else it is found, in between too.
+	test("not_recovered", func(w spaceWorld, root string) {
+		id := w.run("", "new").ID
+		at := root
+		to := func(name string) string {
+			next := filepath.Join(w.home, filepath.FromSlash(name))
+			w.move(at, next)
+			at = next
+			return next
+		}
+		lost := spaceItem{id, root, true, ""}
+		w.list(found(id, root, to("plain/a")))
+		// Every system's bin, whatever the letter case.
+		for _, bin := range []string{".Trash/a", ".TRASHES/501/a", "$RECYCLE.BIN/S-1/a"} {
+			to(bin)
+			w.list(lost)
+		}
+		other := filepath.Join(w.home, "other")
+		rest := spaceItem{w.run("", "new", "--path", other).ID, other, false, ""}
+		to("other/Projects/a")
+		w.list(lost, rest)
+		w.list(found(id, root, to("plain/b")), rest)
+		w.check(os.CopyFS(filepath.Join(w.home, "copy"), os.DirFS(at)))
+		w.check(os.RemoveAll(at))
+		w.list(lost, rest)
+	})
+	// A space made without naming a language takes the computer's, and --help must
+	// say so, or whoever reads it goes on passing one.
+	test("system_language", func(w spaceWorld, _ string) {
+		if said := w.run("", "--help").raw; strings.Contains(said, "default en") || !strings.Contains(said, "system language") {
+			w.Errorf("--help must say that --language defaults to the system language: %s", said)
+		}
+		w.system = true
+		want := "Reminders"
+		switch runtime.GOOS {
+		case "darwin": // the system's own answer: no test can set it
+			out, _ := w.command("/usr/bin/defaults", "read", "-g", "AppleLanguages").Output()
+			if strings.HasPrefix(strings.TrimLeft(string(out), "( \n\""), "zh") {
+				want = "待办"
+			}
+		case "linux": // by the LANG from sets
+			want = "待办"
+		case "windows": // a Chinese one is as right as an English one: only that it works
+			want = ""
+		}
+		w.run("", "new")
+		if got := w.run("", "folder", "reminders").Path; want != "" && filepath.Base(got) != want {
+			w.Errorf("new without --language made %s; want a folder %s", got, want)
 		}
 	})
 	// A truncated or newer entry must not be overwritten by an older writer.
@@ -528,11 +715,31 @@ func TestSpace(t *testing.T) {
 		}
 		first, last, _ := bytes.Cut(data, []byte("\n"))
 		var entry map[string]any
-		for _, record := range [][]byte{first, last} {
+		// The add record has a field an older writer does not know, so it is
+		// writer version 2: an installed 0.4.0 then still reads the list.
+		for _, r := range []struct {
+			record []byte
+			writer float64
+		}{{first, 2}, {last, 1}} {
 			entry = nil
-			w.check(json.Unmarshal(record, &entry))
-			if entry["min_reader_version"] != float64(1) || entry["min_writer_version"] != float64(1) {
-				w.Errorf("missing versions: %s", record)
+			w.check(json.Unmarshal(r.record, &entry))
+			if entry["min_reader_version"] != float64(1) || entry["min_writer_version"] != r.writer {
+				w.Errorf("want writer version %v: %s", r.writer, r.record)
+			}
+		}
+		if runtime.GOOS != "linux" {
+			var number map[string]any
+			w.check(json.Unmarshal(first, &number))
+			for _, known := range []string{"min_reader_version", "min_writer_version", "action", "id", "path"} {
+				delete(number, known)
+			}
+			// A string: Windows folder numbers do not fit in a JSON number.
+			values := slices.Collect(maps.Values(number))
+			if len(values) != 1 {
+				w.Fatalf("want one more field, the folder number: %s", first)
+			}
+			if s, ok := values[0].(string); !ok || s == "" {
+				w.Errorf("want the folder number as a string: %s", first)
 			}
 		}
 		bad := func(tail []byte, detail string) {
