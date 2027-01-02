@@ -17,6 +17,8 @@ type Word struct {
 	Description string   `json:"description"`
 	Argument    string   `json:"argument,omitempty"` // "" when it takes none; there is no second and no optional one
 	Options     []Option `json:"options,omitempty"`
+	// Default makes the word the one a bare mingos at a terminal stands for.
+	Default bool `json:"default,omitempty"`
 }
 
 // Option is one option.

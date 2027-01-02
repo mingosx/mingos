@@ -20,6 +20,7 @@ type Word struct {
 	Description string `json:"description"`
 	Component   string `json:"component"` // the manifest's file name without .json
 	Program     string `json:"-"`
+	Default     bool   `json:"-"` // a bare mingos at a terminal stands for it
 }
 
 // Broken is a manifest set aside.
@@ -65,7 +66,7 @@ func Load(dir string) (*Registry, error) {
 			continue
 		}
 		for _, w := range m.Words {
-			r.Words = append(r.Words, Word{w.Name, w.Description, component, m.Program})
+			r.Words = append(r.Words, Word{Name: w.Name, Description: w.Description, Component: component, Program: m.Program, Default: w.Default})
 		}
 	}
 	return r, nil

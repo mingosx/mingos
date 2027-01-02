@@ -11,4 +11,4 @@ import "github.com/mingosx/mingos/shared/cli"
 const Name = "panel"
 
 // Words are the component's words.
-var Words = []cli.Word{{Name: Name, Description: "see your spaces and start an AI tool in one"}}
+var Words = []cli.Word{{Name: Name, Description: "see your spaces and start an AI tool in one", Default: true}}

@@ -15,7 +15,7 @@ import (
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/jsonl"
-	"github.com/mingosx/mingos/shared/language"
+	"github.com/mingosx/mingos/shared/settings"
 )
 
 type Input struct {
@@ -64,11 +64,11 @@ func Run(o cli.Output, in Input) int {
 	}
 	action := func(l cli.Line) (cli.Result, error) {
 		r := result{Identity: o.Identity, Action: l.Word}
-		reg, err := spacecontract.List(in.Base, in.Context)
+		all, err := spacecontract.All(in.Base, in.Context)
 		if err == nil && l.Word != "space list" {
-			return &r, in.update(&r, reg, own, l)
+			return &r, in.update(&r, all, own, l)
 		}
-		r.Spaces = reg
+		r.Spaces = all.Enabled()
 		return r, err
 	}
 	return o.Run(in.Args, help(own), map[string]func(cli.Line) (cli.Result, error){
@@ -78,8 +78,8 @@ func Run(o cli.Output, in Input) int {
 	})
 }
 
-func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.Line) error {
-	file := spacecontract.RegistryFile(own)
+func (in Input) update(r *result, all spacecontract.Registry, own string, l cli.Line) error {
+	file, reg := spacecontract.RegistryFile(own), all.Enabled()
 	if l.Word == "space remove" {
 		r.ID, r.Path = l.Argument, reg.ByID(l.Argument).Path
 		if r.Path == "" {
@@ -93,7 +93,11 @@ func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.
 			return cli.WrongLine("mingos space new", "--language needs zh or en")
 		}
 		if lang == "" {
-			lang = language.System(in.Env)
+			set, err := settings.Read(own)
+			if err != nil {
+				return err
+			}
+			lang = set.Lang(in.Env)
 		}
 		dir = cmp.Or(l.Values["--path"], filepath.Join(filepath.Dir(own), contract.Name))
 	}
@@ -104,12 +108,18 @@ func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.
 	if err != nil {
 		return err
 	}
+	// A space on file, removed from the list or not, is only taken into the list
+	// again: adding it writes nothing into it.
+	onFile := l.Word == "space add" && all.ByID(r.ID).Record.ID != ""
 	r.MissingRoles = []string{}
 	for _, f := range folders {
-		if !f.Exists {
+		switch {
+		case !f.Exists:
 			r.MissingRoles = append(r.MissingRoles, f.Role)
-		} else if err := mark(f.Path, f.Role, ""); err != nil {
-			return err
+		case !onFile:
+			if err := mark(f.Path, f.Role, ""); err != nil {
+				return err
+			}
 		}
 	}
 	folderID := basedir.FolderID(r.Path)
@@ -141,7 +151,7 @@ func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese 
 		return nil, cli.WrongLine("mingos space", "path is not UTF-8")
 	}
 	if !canAdd || !canCreate && creating {
-		return nil, unsafePath.Fail(nil, "cannot use %s for this space", dir)
+		return nil, spacecontract.UnsafePath.Fail(nil, "cannot use %s for this space", dir)
 	}
 	if !canCreate {
 		r.Note = "warning: this location can require system permission or cloud access"
@@ -153,7 +163,7 @@ func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese 
 	if outer, err := in.Enclosing(filepath.Dir(root)); err != nil {
 		return nil, err
 	} else if outer.ID != "" || role != "" && role != spacecontract.Name {
-		return nil, unsafePath.Fail(nil, "%s is inside another space", root)
+		return nil, spacecontract.UnsafePath.Fail(nil, "%s is inside another space", root)
 	}
 	r.ID, r.Path = id, root
 	if err := reg.CheckCopy(r.Space); err != nil {
@@ -180,7 +190,7 @@ func (in Input) init(r *result, hasGit bool) error {
 		names = append(names, e.Name())
 	}
 	if r.ID == "" && len(names) > 0 {
-		return notEmpty.Fail(names, "%s contains %s", r.Path, strings.Join(names, ", "))
+		return spacecontract.NotEmpty.Fail(names, "%s contains %s", r.Path, strings.Join(names, ", "))
 	}
 	if !hasGit {
 		if _, err := in.Git(filepath.VolumeName(r.Path)+string(filepath.Separator), "init", "-q", "--", r.Path); err != nil {

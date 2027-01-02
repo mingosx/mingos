@@ -7,6 +7,7 @@ import (
 	"github.com/mingosx/mingos/root/internal/registry"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/shared/handover"
 )
 
 // Input is everything the entry read from the outside world.
@@ -22,7 +23,12 @@ type Input struct {
 func Run(o cli.Output, in Input) int {
 	line, err := cli.ReadOptions(in.Args)
 	switch {
-	case len(in.Args) == 0 && o.Terminal: // a person who does not know the words yet; still no word was given
+	case len(in.Args) == 0 && o.Terminal: // a person who typed the name alone
+		if word := defaultWord(in.Base); word != "" {
+			in.Args = []string{word}
+			return forward(o, in, cli.Line{Rest: in.Args})
+		}
+		// one who does not know the words yet; still no word was given
 		_ = o.Done(help(o, in.Base))
 		return cli.ExitUsage
 	case err != nil:
@@ -35,6 +41,22 @@ func Run(o cli.Output, in Input) int {
 		return o.Version()
 	}
 	return o.Fail(cli.ExitUsage, cli.WrongLine(contract.Name, "no word given: %s <word> [arguments...]", contract.Name))
+}
+
+// defaultWord is the word a bare call stands for, "" when no component claims
+// one. A directory that cannot be read has none: the help then says why.
+func defaultWord(base basedir.Env) string {
+	dir, err := contract.ComponentsDir(base)
+	if err != nil {
+		return ""
+	}
+	reg, _ := registry.Load(dir)
+	for _, w := range reg.Words {
+		if w.Default {
+			return w.Name
+		}
+	}
+	return ""
 }
 
 // forward finds the component that claims the word and starts it. --help and
@@ -62,7 +84,7 @@ func forward(o cli.Output, in Input, line cli.Line) int {
 	}
 	word := reg.Words[i]
 	args := slices.Concat([]string{word.Program, word.Name}, before, line.Rest[1:])
-	code, err := start(word.Program, args, in.Env)
+	code, err := handover.To(word.Program, args, in.Env)
 	if err != nil {
 		return o.Fail(cli.ExitFailed, CodeComponentStartFailed.Fail(
 			map[string]any{"word": word.Name, "component": word.Component, "program": word.Program, "error": err.Error()},

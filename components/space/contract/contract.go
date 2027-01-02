@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +23,7 @@ const Name = "space"
 var Words = []cli.Word{{Name: Name, Description: "create, register and locate spaces", Actions: []cli.Word{
 	{Name: "new", Description: "create or fill in a space", Options: []cli.Option{
 		{Name: "--path", Value: "DIR", Optional: true, Description: "defaults to mingos in your home"},
-		{Name: "--language", Value: "zh|en", Optional: true, Description: "names of new folders only, follows the system language when left out"},
+		{Name: "--language", Value: "zh|en", Optional: true, Description: "names of new folders only; when left out the language in settings.json, else the system language"},
 	}},
 	{Name: "add", Argument: "DIR", Description: "register a directory without filling it in"},
 	{Name: "list", Description: "list registered spaces including missing ones"},
@@ -39,11 +38,18 @@ var (
 	lookup   cli.Codes
 	sameRole = lookup.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
 	Missing  = lookup.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
-	sameID   = lookup.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR; to let the copy take over, delete that file from the other folder instead and run mingos space add DIR on the copy")
+	SameID   = lookup.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR; to let the copy take over, delete that file from the other folder instead and run mingos space add DIR on the copy")
 	multiple = lookup.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
 	none     = lookup.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
 	absent   = lookup.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
 	Codes    = append(lookup, cli.CodeBaseDirUnknown, cli.CodeIOFailed, gittool.Unavailable)
+)
+
+// The codes with which mingos-space refuses to write at a location, for who has
+// it write.
+var (
+	UnsafePath = cli.Code{Code: "unsafe_path", Meaning: "this location cannot be used for a space", Hint: "choose a directory outside another space, Desktop, Downloads, Documents and OneDrive, never the home itself"}
+	NotEmpty   = cli.Code{Code: "not_empty", Meaning: "the directory already has files", Hint: "ask before using mingos space add DIR, then mingos space new --path DIR"}
 )
 
 type Mark struct {
@@ -85,13 +91,21 @@ type Registry []Space
 
 func RegistryFile(own string) string { return filepath.Join(own, Name, "spaces.jsonl") }
 
-// List is every registered space, each where it is now (Find).
+// List is every registered space, as All has them.
 func List(base basedir.Env, c Context) (Registry, error) {
+	all, err := All(base, c)
+	return all.Enabled(), err
+}
+
+// All is every space on file, those removed from the list too and marked Off,
+// in the order first registered, each where it is now (Find).
+func All(base basedir.Env, c Context) (Registry, error) {
 	own, err := basedir.Mingos(base)
 	if err != nil {
 		return nil, cli.BaseDirUnknown(err)
 	}
-	r := map[string]Entry{}
+	var ids []string
+	added, off := map[string]Entry{}, map[string]bool{}
 	err = jsonl.Read(RegistryFile(own), func(data []byte) error {
 		var e Entry
 		if err := jsonl.Decode(data, &e); err != nil {
@@ -99,9 +113,12 @@ func List(base basedir.Env, c Context) (Registry, error) {
 		}
 		switch {
 		case e.ID != "" && e.Action == "add" && filepath.IsAbs(e.Path):
-			r[e.ID] = e
+			if _, known := added[e.ID]; !known {
+				ids = append(ids, e.ID)
+			}
+			added[e.ID], off[e.ID] = e, false
 		case e.ID != "" && e.Action == "remove" && e.Path == "":
-			delete(r, e.ID)
+			off[e.ID] = true
 		default:
 			return errors.New("invalid space record")
 		}
@@ -111,8 +128,10 @@ func List(base basedir.Env, c Context) (Registry, error) {
 		return nil, err
 	}
 	list := Registry{}
-	for _, id := range slices.Sorted(maps.Keys(r)) {
-		list = append(list, c.Find(r[id]))
+	for _, id := range ids {
+		s := c.Find(added[id])
+		s.Off = off[id]
+		list = append(list, s)
 	}
 	return list, nil
 }
@@ -215,6 +234,7 @@ type Space struct {
 	Missing bool   `json:"missing,omitempty"`
 	Problem string `json:"error,omitempty"`
 	Source  string `json:"source,omitempty"`
+	Off     bool   `json:"-"` // removed from the list and still on file; only All has such
 	Record  Entry  `json:"-"` // what the registry holds; Path is where the space is now
 }
 
@@ -223,6 +243,11 @@ func (s Space) String() string {
 		s.Problem = "(missing)"
 	}
 	return strings.TrimSpace(s.ID + "  " + s.Path + " " + s.Problem)
+}
+
+// Enabled is r without the spaces removed from the list.
+func (r Registry) Enabled() Registry {
+	return slices.DeleteFunc(slices.Clone(r), func(s Space) bool { return s.Off })
 }
 
 func (r Registry) ByID(id string) Space {
@@ -241,7 +266,7 @@ func (r Registry) CheckCopy(s Space) error {
 		a, _ := os.Stat(old.Path)
 		b, _ := os.Stat(s.Path)
 		if !os.SameFile(a, b) {
-			return sameID.Fail([]string{old.Path, s.Path}, "space %s is at both %s and %s", s.ID, old.Path, s.Path)
+			return SameID.Fail([]string{old.Path, s.Path}, "space %s is at both %s and %s", s.ID, old.Path, s.Path)
 		}
 	}
 	return nil

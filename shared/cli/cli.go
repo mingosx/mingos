@@ -23,6 +23,9 @@ import (
 // Version is the version every mingos program carries.
 const Version = "0.4.0"
 
+// Product is the name the panel shows at its top.
+const Product = "luban"
+
 // Identity is what every output of a program says about the program itself;
 // --version prints it alone. By Program the root's output is told apart from a
 // component's. Whoever reads it ignores fields it does not know.
