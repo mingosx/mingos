@@ -277,7 +277,9 @@ func (s *screen) press(names ...string) {
 		s.run(func() tea.Msg { return keys[name] })
 	}
 	if s.quit {
-		s.Chdir(s.home) // it has moved into the space, and Windows deletes no directory in use
+		// it has moved into the space, and Windows deletes no directory in use; not
+		// t.Chdir, which holds the directory it leaves open until the test ends
+		s.check(os.Chdir(s.home))
 	}
 }
 
