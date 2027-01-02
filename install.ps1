@@ -6,8 +6,9 @@ param([string]$MingosWord)
     #
     # It downloads this system's files of the release into a temporary
     # directory and starts the installer among them, which checks them and puts
-    # them in place. With the argument uninstall, which uninstall.ps1 gives, the
-    # installer takes mingos away instead, so what this says must fit both.
+    # them in place. Given uninstall and what follows it, as uninstall.ps1 gives
+    # them, the installer takes mingos away instead, or only the components
+    # named, so what this says must fit both.
     # Everything is in this one block, closed on the last line: a script cut
     # short runs nothing. What it sets ends with the block, and it fails with
     # throw: exit would close the caller's window. It needs no method of a .NET
@@ -34,15 +35,18 @@ param([string]$MingosWord)
             throw
         }
         $words = @('install', '--from', $dir)
-        if ($args.Count) {
+        if ($MingosWord -ceq 'install' -and $args.Count) {
             # PowerShell parses an unquoted comma list as an array. Windows PowerShell
             # can drop literal quotes and empty arguments when starting a program.
             $components = $args[0] -join ','
-            if ($MingosWord -cne 'install' -or $args.Count -ne 1 -or $components -match '["\x00]') {
+            if ($args.Count -ne 1 -or $components -match '["\x00]') {
                 throw 'Use install followed by one comma-separated list of component names.'
             }
             $words += "--components=$components"
-        } elseif ($MingosWord) { $words = @($MingosWord) }
+        } elseif ($MingosWord -or $args.Count) {
+            # Any other words are the installer's to judge, their comma lists put back.
+            $words = @($MingosWord; $args | ForEach-Object { $_ -join ',' })
+        }
         try { & "$dir\mingos-install_windows_amd64.exe" $words } catch {
             # It never started: the system refused, or a virus scanner had deleted it. Anything
             # else goes on as it is: PowerShell 5.1 comes here too when an installer that did

@@ -326,7 +326,7 @@ func (s *screen) mark(name string) string {
 
 func (s *screen) cursor() string {
 	for line := range strings.SplitSeq(s.text(), "\n") {
-		if strings.HasPrefix(line, "❯") {
+		if strings.HasPrefix(line, ">") {
 			return line
 		}
 	}
@@ -665,7 +665,7 @@ func TestAFolderDraggedInBecomesASpaceWhereItIs(t *testing.T) {
 		t.Errorf("want the cursor on %s, shown ✔:\n%s", name, s.text())
 	}
 
-	s.to("❯ +")
+	s.to("> +")
 	s.press("enter")
 	for _, r := range "maple" {
 		s.run(func() tea.Msg { return tea.KeyPressMsg{Code: r, Text: string(r)} })

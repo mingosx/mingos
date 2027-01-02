@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the version every mingos program carries.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // Product is the product's name, not the command's: the Claude Code plugin goes
 // by it too, and the panel shows it at its top.
