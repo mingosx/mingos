@@ -601,31 +601,51 @@ func TestChangingTheLanguageLeavesTheOtherSettings(t *testing.T) {
 	without := func(data, item string) string {
 		return strings.NewReplacer(","+item, "", item+",", "", item, "").Replace(data)
 	}
+	compact := func(data string) string {
+		w.Helper()
+		var b bytes.Buffer
+		w.check(json.Compact(&b, []byte(data)))
+		return b.String()
+	}
 
 	const en, zh = `"language":"en"`, `"language":"zh"`
-	// In no order a program would give them, and with a number a float rounds.
-	const others = `"zoom":9007199254740993,"before_start":{"claude":["gatekeeper","--strict"]}`
+	// As written by hand, in no order a program would give them, and with a
+	// number a float rounds.
+	const named = `{
+  "zoom": 9007199254740993,
+  "before_start": {"claude": ["gatekeeper", "--strict"]},
+  "language": "en",
+  "editor": {"tabs": {"width": 4}}
+}
+`
+	const unnamed = `{
+  "zoom": 9007199254740993,
+  "before_start": {"claude": ["gatekeeper", "--strict"]}
+}
+`
 	// With none on file the screen follows the computer, whatever that is set
 	// to: the key must turn what is on the screen. "" is no file at all.
-	for _, written := range []string{`{` + others + `,` + en + `,"editor":{"tabs":{"width":4}}}`, `{` + others + `}`, ""} {
+	for _, written := range []string{named, unnamed, ""} {
 		if written == "" {
 			w.check(os.Remove(file))
 		} else {
 			w.settings(written)
 		}
-		s := onSettings()
+		had := compact(cmp.Or(written, "{}"))
+		rest := without(had, en)
 		for range 2 {
+			s := onSettings() // anew each time, to see it open as the file says
 			was, item := chinese(s), en
 			s.press("right")
 			if chinese(s) {
 				item = zh
 			}
-			var b bytes.Buffer
-			w.check(json.Compact(&b, []byte(w.read(file))))
-			got := b.String()
-			if chinese(s) == was || !strings.Contains(got, item) || without(got, item) != without(cmp.Or(written, "{}"), en) {
-				t.Errorf("from %q: want the other language on the screen and %s on file, the rest kept; have %s:\n%s", written, item, got, s.text())
+			got := compact(w.read(file))
+			// A file that named the new language before the key was not shown in it.
+			if chinese(s) == was || strings.Contains(had, item) || !strings.Contains(got, item) || without(got, item) != rest {
+				t.Errorf("want the screen opened as the file says, then turned, and %s on file with the rest kept; the file went from %s to %s:\n%s", item, had, got, s.text())
 			}
+			had = got
 		}
 	}
 
