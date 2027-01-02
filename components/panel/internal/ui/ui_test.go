@@ -2,9 +2,9 @@ package ui_test
 
 // The panel's screen on every system, given the messages a terminal would send;
 // none is opened. The spaces are made by the real mingos-space in a temporary
-// home. Of the screen only the marks, the cursor, the names of folders and of
-// tools, and one word that tells its language are read, never how a sentence is
-// worded.
+// home. Of the screen only the marks and what is said beside them, the cursor,
+// the names of folders, tools and pages, the keys at the bottom and one word
+// that tells its language are read, never how a sentence is worded.
 
 import (
 	"bytes"
@@ -28,6 +28,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	installcontract "github.com/mingosx/mingos/components/install/contract"
+	panelcontract "github.com/mingosx/mingos/components/panel/contract"
 	"github.com/mingosx/mingos/components/panel/internal/ui"
 	spacecontract "github.com/mingosx/mingos/components/space/contract"
 	"github.com/mingosx/mingos/root/contract"
@@ -41,21 +43,29 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var built string // the directory mingos-space is built in; "" before it is
+var built string // the directory mingos-space and mingos-install are built in; "" before they are
 
 var spaceProgram = sync.OnceValue(func() string {
 	var err error
 	if built, err = os.MkdirTemp("", "mingos-panel-ui-"); err != nil {
 		panic(err)
 	}
-	path := filepath.Join(built, "mingos-space.exe")
-	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", path, "github.com/mingosx/mingos/components/space/cmd/mingos-space")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", built+string(filepath.Separator),
+		"github.com/mingosx/mingos/components/space/cmd/mingos-space", "github.com/mingosx/mingos/components/install/cmd/mingos-install")
 	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		panic(fmt.Sprintf("building mingos-space: %v\n%s", err, out))
+		panic(fmt.Sprintf("building mingos-space and mingos-install: %v\n%s", err, out))
 	}
-	return path
+	return executable("mingos-space")
 })
+
+// executable is the program name in built, as go build names it.
+func executable(name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(built, name)
+}
 
 // world is a home with mingos-space registered, and a PATH with Git and two of
 // the AI tools on it.
@@ -80,13 +90,20 @@ func newWorld(t *testing.T) world {
 	}
 	w.tool(w.tools, "claude")
 	w.tool(w.tools, "codex")
-	manifest, err := json.Marshal(contract.Manifest{MinReaderVersion: contract.FormatVersion, Program: program,
-		Words: []contract.Word{{Name: spacecontract.Name, Description: "spaces"}}})
-	w.check(err)
-	w.write(filepath.Join(home, ".mingos/bin/space.json"), string(manifest))
+	w.register(spacecontract.Name, program)
 	w.settings(`{"language":"en"}`) // else the words would follow whoever runs the test
 	t.Chdir(home)                   // and wherever the panel moves the process, the test comes back
 	return w
+}
+
+// register writes the manifest by which the component name counts as installed,
+// with program to run for it.
+func (w world) register(name, program string) {
+	w.Helper()
+	manifest, err := json.Marshal(contract.Manifest{MinReaderVersion: contract.FormatVersion, Program: program,
+		Words: []contract.Word{{Name: name, Description: name}}})
+	w.check(err)
+	w.write(filepath.Join(w.home, ".mingos/bin", name+".json"), string(manifest))
 }
 
 func (w world) check(err error) {
@@ -600,7 +617,7 @@ func TestChangingTheLanguageLeavesTheOtherSettings(t *testing.T) {
 	file := filepath.Join(w.home, ".mingos/settings.json")
 	onSettings := func() *screen {
 		s := w.open(w.home)
-		s.press("tab")
+		s.press("tab", "tab")
 		return s
 	}
 	chinese := func(s *screen) bool { return strings.Contains(s.text(), "仓库") }
@@ -658,4 +675,64 @@ func TestChangingTheLanguageLeavesTheOtherSettings(t *testing.T) {
 	if got := w.read(file); got != misspelt {
 		t.Errorf("a file with a misspelt item was written over: %q", got)
 	}
+}
+
+// One press uninstalls spaces, unasked: it must not cost the user a byte of his
+// spaces or of their list, nor throw him to another page or garble the screen.
+func TestUninstallingSpacesLeavesThemAndStaysOnThePage(t *testing.T) {
+	w := newWorld(t)
+	_, willow := w.space("willow")
+	w.settings(`{"language":"zh"}`)
+	w.register(installcontract.Name, executable("mingos-install"))
+	w.register(panelcontract.Name, spaceProgram()) // registered is all it has to be
+	s := w.open(w.home)
+	// So narrow that the keys fit only without the one that switches pages.
+	s.run(func() tea.Msg { return tea.WindowSizeMsg{Width: 30, Height: 12} })
+	s.press("tab")
+
+	s.to("面板")
+	if !strings.Contains(s.cursor(), "正在用") || strings.Contains(s.text(), "卸载组件") {
+		t.Errorf("want the panel said to be in use, and no key to uninstall it:\n%s", s.text())
+	}
+	shown, files := s.text(), w.tree(w.home)
+	y := slices.Index(strings.Split(shown, "\n"), s.cursor())
+	s.press("space")
+	s.run(func() tea.Msg { return tea.MouseClickMsg{X: 2, Y: y, Button: tea.MouseLeft} }) // on its ✔
+	if s.text() != shown || s.quit {
+		t.Errorf("space and a click on the panel's row changed the screen from\n%s\nto\n%s", shown, s.text())
+	}
+	w.unchanged(w.home, files)
+	s.press("tab", "tab", "tab") // round the pages: that click must not have moved another's cursor
+	if s.text() != shown {
+		t.Errorf("round the pages and back the screen is\n%s\nnot\n%s", s.text(), shown)
+	}
+
+	s.press("up")
+	if !strings.Contains(s.cursor(), "仓库") || s.mark("仓库") != "✔" || !strings.Contains(s.text(), "卸载组件") {
+		t.Fatalf("want the cursor on 仓库, ✔, with the key to uninstall it:\n%s", s.text())
+	}
+	data := filepath.Join(w.home, ".mingos", spacecontract.Name)
+	space, list := w.tree(willow), w.tree(data)
+	s.press("space")
+	if s.mark("仓库") != "○" || !strings.Contains(s.cursor(), "仓库") || s.mark("面板") != "✔" || !strings.Contains(s.text(), "安装组件") || s.quit {
+		t.Errorf("want 仓库 ○ still under the cursor with the key to install it, and 面板 ✔:\n%s", s.text())
+	}
+	lines := strings.Split(s.text(), "\n")
+	for _, line := range lines {
+		if strings.Contains(line, "luban") && (strings.Contains(line, "仓库") || !strings.Contains(line, "组件")) {
+			t.Errorf("want the tab of the spaces gone, that of the components left: %q", line)
+		}
+		if ansi.StringWidth(line) > 30 {
+			t.Errorf("wider than the window: %q", line)
+		}
+	}
+	if len(lines) > 12 {
+		t.Errorf("%d lines in a window of 12:\n%s", len(lines), s.text())
+	}
+	// Wherever the lines of a narrow window break, the place is all there.
+	if kept := ".mingos" + string(filepath.Separator) + spacecontract.Name; !strings.Contains(strings.Join(strings.Fields(s.text()), ""), kept) {
+		t.Errorf("not told that the data stays in %s:\n%s", kept, s.text())
+	}
+	w.unchanged(willow, space)
+	w.unchanged(data, list)
 }

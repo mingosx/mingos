@@ -4,7 +4,8 @@ package main
 
 // The panel in the system's own pseudo-terminal (script), installed from a
 // release as a user has it: a bare mingos opens it, and enter hands the terminal
-// over. The AI tool and the user's check before it are small scripts.
+// over. The AI tool, the user's check before it and the curl that stands for the
+// page of the releases are small scripts.
 
 import (
 	"bytes"
@@ -18,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -59,6 +61,25 @@ print "TOOL-NOT-INTERRUPTED\n";
 // mingos at home.
 const start = `#!/bin/sh
 stty rows 40 cols 200 && stty -g >"$BEFORE" && cd "$HOME" && exec "$HOME/.local/bin/mingos"
+`
+
+// curl gives the files of the release in $RELEASE. While $OFFLINE is there it
+// gives nothing at all, and the line it is piped into still exits 0.
+const curl = `#!/bin/sh
+out= url=
+while [ $# -gt 0 ]; do
+	case $1 in
+	-o) out=$2; shift 2 ;;
+	-*) shift ;;
+	*) url=$1; shift ;;
+	esac
+done
+if [ -e "$OFFLINE" ]; then echo NET-DOWN >&2; exit 22; fi
+case $url in
+https://github.com/mingosx/mingos/releases/latest/download/*) file=$RELEASE/${url##*/} ;;
+*) echo "not a file of the release: $url" >&2; exit 22 ;;
+esac
+if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
 `
 
 // terminal is one run of start: what is typed goes to in, what the screen gets
@@ -178,15 +199,33 @@ func write(t *testing.T, file, content string) {
 	}
 }
 
-// The user types mingos, picks a space and a tool, presses enter and types: it
-// must be that tool in that space, on the terminal as he had it, and ctrl+c must
-// still stop it. His check before it has the last word.
-func TestEnterInThePanelHandsTheTerminalToTheTool(t *testing.T) {
+// system ends the name of each program in a release.
+const system = "_" + runtime.GOOS + "_" + runtime.GOARCH
+
+// sum writes the SHA256SUMS of the programs in release.
+func sum(t *testing.T, release string) {
+	t.Helper()
+	programs, err := filepath.Glob(filepath.Join(release, "*"+system))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := ""
+	for _, p := range programs {
+		sums += fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(read(t, p))), filepath.Base(p))
+	}
+	write(t, filepath.Join(release, "SHA256SUMS"), sums)
+}
+
+// installed is a temporary home with mingos installed from a release of four
+// programs, and two spaces in it, willow and harbor. tools is first on the PATH
+// of env.
+func installed(t *testing.T) (home, release, tools string, env []string) {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, tools, space := t.TempDir(), t.TempDir(), filepath.Join(home, "harbor")
+	release, tools = t.TempDir(), t.TempDir()
 
 	programs := []string{"root/cmd/mingos", "components/install/cmd/mingos-install", "components/space/cmd/mingos-space", "components/panel/cmd/mingos-panel"}
 	build := []string{"build", "-buildvcs=false", "-o", release + "/"}
@@ -194,22 +233,28 @@ func TestEnterInThePanelHandsTheTerminalToTheTool(t *testing.T) {
 		build = append(build, "github.com/mingosx/mingos/"+p)
 	}
 	succeed(t, append(os.Environ(), "GOTOOLCHAIN=local"), "go", build...)
-	system := "_" + runtime.GOOS + "_" + runtime.GOARCH
-	sums := ""
 	for _, p := range programs {
 		built := filepath.Join(release, path.Base(p))
 		if err := os.Rename(built, built+system); err != nil {
 			t.Fatal(err)
 		}
-		sums += fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(read(t, built+system))), path.Base(p)+system)
 	}
-	write(t, filepath.Join(release, "SHA256SUMS"), sums)
+	sum(t, release)
 
-	env := []string{"HOME=" + home, "PWD=" + home, "PATH=" + tools + ":/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm"}
+	env = []string{"HOME=" + home, "PWD=" + home, "PATH=" + tools + ":/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm"}
 	succeed(t, env, filepath.Join(release, "mingos-install"+system), "install", "--from", release, "--components", "space,panel")
-	for _, dir := range []string{filepath.Join(home, "willow"), space} {
+	for _, dir := range []string{filepath.Join(home, "willow"), filepath.Join(home, "harbor")} {
 		succeed(t, env, filepath.Join(home, ".local/bin/mingos"), "space", "new", "--path", dir, "--language", "en")
 	}
+	return home, release, tools, env
+}
+
+// The user types mingos, picks a space and a tool, presses enter and types: it
+// must be that tool in that space, on the terminal as he had it, and ctrl+c must
+// still stop it. His check before it has the last word.
+func TestEnterInThePanelHandsTheTerminalToTheTool(t *testing.T) {
+	home, _, tools, env := installed(t)
+	space := filepath.Join(home, "harbor")
 
 	script, check := filepath.Join(tools, "start"), filepath.Join(tools, "check")
 	write(t, script, start)
@@ -276,4 +321,67 @@ exit 4
 			t.Errorf("noted %q; want the check to finish, and no tool", got)
 		}
 	})
+}
+
+// A download that broke off must leave him knowing that nothing was installed,
+// with a line to type; installed, what opens must be the panel just put in, not
+// the one that was running.
+func TestInstallingSpacesFromThePanelOpensTheNewPanel(t *testing.T) {
+	home, release, tools, env := installed(t)
+	succeed(t, env, filepath.Join(home, ".local/bin/mingos"), "uninstall", "--components", "space")
+	write(t, filepath.Join(home, ".mingos/settings.json"), `{"language":"zh"}`)
+
+	// The release now on the page: these programs and the install script, the
+	// panel behind a script that notes how it is started.
+	panel, behind := filepath.Join(release, "mingos-panel"+system), filepath.Join(tools, "panel")
+	if err := os.Rename(panel, behind); err != nil {
+		t.Fatal(err)
+	}
+	write(t, panel, "#!/bin/sh\necho \"$*\" >>\"$LOG\"\nexec '"+behind+"' \"$@\"\n")
+	write(t, filepath.Join(release, "install.sh"), read(t, "../../../../install.sh"))
+	sum(t, release)
+
+	script, log, offline := filepath.Join(tools, "start"), filepath.Join(tools, "log"), filepath.Join(tools, "offline")
+	write(t, script, start)
+	write(t, filepath.Join(tools, "curl"), curl)
+	write(t, offline, "")
+	env = append(env, "LOG="+log, "BEFORE="+filepath.Join(tools, "before"), "RELEASE="+release, "OFFLINE="+offline, "TMPDIR="+t.TempDir())
+	for _, proxy := range []string{"http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} {
+		env = append(env, proxy+"=http://127.0.0.1:9") // past the curl above, nothing gets out
+	}
+
+	// install opens the panel, which without spaces is on its components, and
+	// presses space; what the screen had till then is forgotten.
+	install := func() *terminal {
+		t.Helper()
+		tm := open(t, script, env)
+		tm.wait("安装组件")
+		tm.seen = nil
+		tm.send(" ")
+		return tm
+	}
+	started := func() bool { return strings.Contains("\n"+read(t, log), "\npanel\n") }
+
+	tm := install()
+	tm.wait("")
+	said := ansi.Strip(string(tm.seen))
+	for _, want := range []string{"NET-DOWN", "✗", "curl -fsSL https://github.com/mingosx/mingos/releases/latest/download/install.sh | sh -s -- install space"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q on the screen:\n%s", want, said)
+		}
+	}
+	if started() {
+		t.Errorf("a panel was started after the download broke off; noted:\n%s", read(t, log))
+	}
+
+	if err := os.Remove(offline); err != nil {
+		t.Fatal(err)
+	}
+	tm = install()
+	tm.wait("harbor")
+	if !bytes.Contains(tm.seen, []byte("willow")) || !started() {
+		t.Errorf("noted %q, on the screen:\n%s\nwant the panel just installed, listing willow too", read(t, log), ansi.Strip(string(tm.seen)))
+	}
+	tm.send("\x03")
+	tm.wait("")
 }
