@@ -212,7 +212,7 @@ func (f file) inPlace() bool {
 func manifest(p layout.Program) []byte {
 	m := contract.Manifest{MinReaderVersion: contract.FormatVersion, Program: p.Path}
 	for _, w := range p.Words {
-		m.Words = append(m.Words, contract.Word{Name: w.Name, Description: w.Description})
+		m.Words = append(m.Words, contract.Word{Name: w.Name, Description: w.Description, Default: w.Default})
 	}
 	data, err := json.Marshal(m)
 	if err != nil {

@@ -37,6 +37,7 @@ const FormatVersion = 1
 type Word struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Default     bool   `json:"default,omitempty"` // a bare mingos at a terminal stands for it
 }
 
 // Manifest is one component's manifest, <component>.json in the components

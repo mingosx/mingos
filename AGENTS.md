@@ -8,7 +8,7 @@
 	- `cmd/<程序名>/`：只有 `main.go`，把环境读一次，往下传。
 	- `internal/command/`：它的 `--help`、每个词做什么。代码先放 `run.go`，大到一个文件看不完再另开包。
 	- `contract/`：别的组件能引用的全部，至少有组件名与一份词的清单。
-- `shared/` 放程序共用的包，包括 `cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`jsonl`（逐行读写数据）、`gittool`（查找和安装 Git）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
+- `shared/` 放程序共用的包，包括 `cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`jsonl`（逐行读写数据）、`settings`（读 `settings.json`，改里面的语言）、`language`（电脑设的是中文还是英文）、`aitool`（认得哪几家 AI 工具，在 PATH 上找程序）、`handover`（换成另一个程序）、`gittool`（查找和安装 Git）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
 - 引用方向：别的组件只经它的 `contract/` 引用；`contract/` 不引用任何组件的 `internal/`、`cmd/`；`shared/` 不引用组件。
 - 根的 `contract` 引用时用原名，组件的一律起别名 `<组件名>contract`（如 `installcontract`）。
 - 错误码：哪个程序都用得上的在 `shared/cli`；别的组件也会遇到的放所属组件的 `contract`。只给自己用的放 `command`，跟根一样。更里层的包也要报时才单开 `internal/codes`，今天只有 `install` 是这样。
@@ -61,9 +61,10 @@ README、skill、版本号都不用动。
 - 这个仓以外的任何文件（别的项目、家目录里的配置）都不改。要动的，报给派活给你的会话，由它去改。
 - 这是公开仓：代码、注释、文档、提交说明里没有能指到个人的字样（用户名、个人邮箱），没有带用户名的家目录路径。
 - `go.mod` 不带 toolchain 行。
-- `go.mod` 里没有依赖：装到用户机器上的，只有这个仓与标准库的代码。`startup_windows.go`、`lock_windows.go`、`shared/cli/sys_unix.go` 里直接调系统的那几处，不值得为它们开这个头。
+- 依赖只为面板的界面开了头：Bubble Tea 与它带进来的模块。版本锁在 `go.mod`，内容指纹锁在 `go.sum`，源码不进仓；各模块的许可证由 `.github/build.sh` 合成发布附件 `LICENSES.txt`。别处不因此就加依赖：`startup_windows.go`、`lock_windows.go`、`shared/cli/sys_unix.go` 里直接调系统的那几处照旧自己写。
 - 注释只写代码里看不出来的为什么。测试的注释写一句：这条防谁受什么害。都不写出处，不引仓里查不到的标准。
 - 跑测试：`go test ./...` 跑全部，`go test ./<目录>` 跑一个包。没变的包可能答的是缓存里的旧结果，要真跑加 `-count=1`。
+- 测试进程里 `GOPROXY=off`，只读本机已下好的模块。新机器上先跑一次 `go mod download`，否则单跑 `install` 那几个包会缺模块。
 - 要拿结果放行的地方（合并队列、发版前、推之前）一律用 `bash .github/test.sh`，参数照 `go test` 的写。`go test` 遇到跳过、一条都没跑到照样退 0，它不会。没给私有词表时扫词那条是跳过，经它跑就是红。
 - 每个测试包都要有那一句 `testseal.Main(m)`：它让测试碰不到真家目录，只看得见白名单里的环境变量。漏了的包，仓库根有一条测试会判红，可那时它已经带着真家目录跑过了，所以先写它。
 - 产品代码里不埋测试开关。
@@ -184,7 +185,7 @@ README、skill、版本号都不用动。
 	- 不能少了 `--source-ref`：少了它，从一个改过工作流的分支编出的也过得了。
 	- 已装的程序自己取更新之前，先补上不归这个仓库权限管的信任根。
 - Go 在 Apple 芯片上给程序做的是临时签名，源码一改身份就变（Go 1.27.4，2026-12-08 实测）。系统授权按路径认还是按签名认没验过。根不碰受系统保护的目录；第一个会碰的组件来时先验。
-- Windows 上按 Ctrl-C，根等组件自己收尾（`root/internal/command/start_windows.go`）。这一行没有常驻测试，改它要在托管 Windows 上当场验。根被杀时不带走组件。
+- Windows 上按 Ctrl-C，根等组件、面板等 AI 工具自己收尾（`shared/handover/handover_windows.go`）。这一行没有常驻测试，改它要在托管 Windows 上当场验。根被杀时不带走组件。
 - 合并队列里的 Windows 是服务器版。发版工作流里的桌面版是 `windows-11-arm`，转译着跑 x64 的程序。
 - 装与卸在半路真的失败的测试（`components/install/internal/install/halfway_test.go`）只在 macOS 与 Windows 上编：Linux 的普通用户钉不住文件。
 - 私有词表不在公开仓里。测试经 `MINGOS_FORBIDDEN_WORDS_FILE` 拿到它的绝对路径；托管机器上从加密变量 `MINGOS_FORBIDDEN_WORDS` 写进 `$RUNNER_TEMP`，只在要它的那一步。

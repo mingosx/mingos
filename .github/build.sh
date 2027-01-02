@@ -26,6 +26,7 @@ if [ $# -gt 0 ]; then
 	[ $# -gt 0 ] || set -- darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 	mkdir "$out"
 	programs=$(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./...)
+	modules=
 	for system in "$@"; do
 		export GOOS=${system%/*} GOARCH=${system#*/}
 		ext=
@@ -41,7 +42,18 @@ if [ $# -gt 0 ]; then
 				exit 1
 			fi
 		done
+		# Only of the systems built: a module another system alone uses may not
+		# have been downloaded.
+		modules+=$(go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' $programs)$'\n'
 	done
+	# The licenses of the modules in the programs: they ask to go wherever a
+	# copy goes. Git Bash lists no directory spelled with backslashes.
+	sort -u <<<"$modules" | while read -r module version dir; do
+		[ -n "$module" ] || continue
+		printf '== %s %s\n\n' "$module" "$version"
+		cat "${dir//\\//}"/LICENSE*
+		echo
+	done >"$out/LICENSES.txt"
 	cp install.sh install.ps1 uninstall.sh uninstall.ps1 "$out"
 	sums=$(cd "$out" && sha256sum -- * | sed 's/ \*/  /') # Git Bash marks every file with a *
 	echo "$sums" >"$out/SHA256SUMS"

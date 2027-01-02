@@ -9,6 +9,7 @@ package testseal
 
 import (
 	"fmt"
+	"go/build"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,8 +21,9 @@ const WordsVar = "MINGOS_FORBIDDEN_WORDS_FILE"
 
 // kept are the variables a test process keeps on every system; systemKept are
 // the ones its own system needs. PATH: tests start go and git by name. GOCACHE:
-// without a home go has no build cache of its own. GOCOVERDIR: go test -cover.
-var kept = append([]string{"PATH", "GOCACHE", "GOCOVERDIR", WordsVar}, systemKept...)
+// without a home go has no build cache of its own. GOMODCACHE: nor the modules
+// the programs a test builds are made of. GOCOVERDIR: go test -cover.
+var kept = append([]string{"PATH", "GOCACHE", "GOMODCACHE", "GOCOVERDIR", WordsVar}, systemKept...)
 
 // Seal rebuilds the environment of this process.
 func Seal() error {
@@ -32,7 +34,15 @@ func Seal() error {
 			}
 		}
 	}
-	env := map[string]string{}
+	if os.Getenv("GOMODCACHE") == "" { // below GOPATH, which lies in the home too
+		if paths := filepath.SplitList(build.Default.GOPATH); len(paths) > 0 {
+			if err := os.Setenv("GOMODCACHE", filepath.Join(paths[0], "pkg", "mod")); err != nil {
+				return err
+			}
+		}
+	}
+	// That cache is the real one: a test reads it and must never fill it.
+	env := map[string]string{"GOPROXY": "off"}
 	for _, name := range kept {
 		if v, ok := os.LookupEnv(name); ok {
 			env[name] = v

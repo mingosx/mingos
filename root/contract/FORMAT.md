@@ -13,7 +13,7 @@ One file per component, `<component>.json`, beside the components' programs in
 ```json
 {"min_reader_version": 1,
  "program": "<home>/.mingos/bin/mingos-example",
- "words": [{"name": "example", "description": "one line saying what the word does"}]}
+ "words": [{"name": "example", "description": "one line saying what the word does", "default": false}]}
 ```
 
 - The component's name is the file name without `.json`. Names and words are a
@@ -23,7 +23,9 @@ One file per component, `<component>.json`, beside the components' programs in
   raises it; a new field that one may ignore does not.
 - `program` (string, needed): the absolute path of the component's program; on
   Windows it ends in `.exe`. An update puts the new program at the same path.
-- `words` (list): each word with its one-line description.
+- `words` (list): each word with its one-line description, and `default`
+  (boolean, may be left out): true for the word a bare `mingos` at a terminal
+  stands for. A root that does not know the field ignores it.
 
 Field names are spelled exactly so, letter case included. A field not listed
 here is ignored.
@@ -48,6 +50,9 @@ at: no two of one release do, but one that an older release left may.
 
 - The arguments: the word, then everything after it, unchanged. `--help` and
   `--version` typed before the word come right after it.
+- `mingos` typed alone, with stdout a terminal: the default word, as if it had
+  been typed; of several, the first by the manifest's file name. With none, and
+  anywhere else, the root answers as before.
 - The caller's environment, streams and working directory. On macOS and Linux
   the root becomes the component; on Windows it waits for it and exits with its
   exit code.

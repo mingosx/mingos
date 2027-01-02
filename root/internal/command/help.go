@@ -61,7 +61,7 @@ func help(o cli.Output, base basedir.Env) helpOut {
 		Help: o.Help(cli.Help{
 			About:       "mingos is a working environment for AI coding tools.",
 			Usage:       "mingos [--help | --version] | mingos <word> [arguments...]",
-			Description: "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; --help and --version before a word are the word's; it keeps no state and reaches no network",
+			Description: "the root: forwards <word> and its arguments, unchanged, to the component whose manifest in the components directory claims it, and exits with the component's code; --help and --version before a word are the word's; no word at all, at a terminal, is the word a manifest marks default; it keeps no state and reaches no network",
 			Words:       words,
 			ErrorCodes:  Codes,
 		}),
