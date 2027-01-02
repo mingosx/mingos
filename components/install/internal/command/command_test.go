@@ -91,9 +91,9 @@ func TestHelpNeedsNoHome(t *testing.T) {
 }
 
 // Typed wrong, removing one component must remove nothing and lead to the help
-// that writes the whole command, or somebody adds words to the uninstall script
-// and loses all of mingos. Typed right, it ends by saying which component went
-// and where its data stays, not that mingos did.
+// that writes the whole command, or somebody who mistypes the words after the
+// uninstall line loses all of mingos. Typed right, it ends by saying which
+// component went and where its data stays, not that mingos did.
 func TestUninstallingAComponentByName(t *testing.T) {
 	h := newHome(t)
 	places, err := layout.Resolve(h.env)

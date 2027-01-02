@@ -720,16 +720,38 @@ func TestWindowsFindsGitOutsideTheSessionPath(t *testing.T) {
 	}
 	w := newWinWorld(t)
 	p := newPage(t, a.files, nil)
-	defer w.done(p, uninstallLine, "after choosing space")
+	defer w.done(p, uninstallLine, "after removing space and panel")
 	code := w.powershell("install space and create a repository", p.local(`
 $ErrorActionPreference = 'Stop'
 $env:Path = $env:TEMP
 $text = irm 'https://github.com/mingosx/mingos/releases/latest/download/install.ps1'
-iex "& { $text } install space"
+iex "& { $text } install space,panel"
 & "$env:LOCALAPPDATA\Programs\mingos\mingos.exe" space new --path "$env:USERPROFILE\..\repo"
 exit $LASTEXITCODE`))
 	head := filepath.Join(filepath.Dir(w.home), "repo", ".git", "HEAD")
 	if _, err := os.Stat(head); code != 0 || err != nil {
 		t.Errorf("space with Git outside PATH: exit %d, %v\n%s", code, err, w.out)
 	}
+
+	// Removing components by the uninstall line must not cost a Windows user all of mingos while it reports success.
+	files := []string{"mingos-space.exe", "space.json", "mingos-panel.exe", "panel.json"}
+	for _, name := range files {
+		if _, err := os.Lstat(filepath.Join(w.own(), "bin", name)); err != nil {
+			t.Errorf("control: %v", err)
+		}
+	}
+	code = w.powershell("uninstall space and panel", p.local(`
+$ErrorActionPreference = 'Stop'
+$text = irm 'https://github.com/mingosx/mingos/releases/latest/download/uninstall.ps1'
+iex "& { $text } --components space,panel"`))
+	if code != 0 {
+		t.Errorf("removing space and panel: exit %d\n%s", code, w.out)
+	}
+	for _, name := range files {
+		if _, err := os.Lstat(filepath.Join(w.own(), "bin", name)); !os.IsNotExist(err) {
+			t.Errorf("removing space and panel left %s (%v)", name, err)
+		}
+	}
+	w.nothingLeft()
+	w.answers(a)
 }
