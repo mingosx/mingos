@@ -65,6 +65,7 @@ func (m Model) low() bool { return m.height > 0 && m.height < 10 }
 // keys. A page too long for the window scrolls, and what the keys are for stays
 // in sight.
 func (m Model) screen() []line {
+	p := m.current()
 	top, bottom := []line{plain(""), {m.tabLine(), tabRow}, plain("")}, []line{plain("")}
 	if m.low() {
 		top, bottom = top[1:2], nil
@@ -79,12 +80,12 @@ func (m Model) screen() []line {
 		}
 		bottom = append(bottom, told...)
 	}
-	bottom = append(bottom, plain("  "+dim(m.keys())))
-	page := m.page()
+	bottom = append(bottom, plain("  "+dim(m.keys(p))))
+	body := p.lines()
 	if m.height > 0 {
-		page = m.scroll(page, max(m.height-len(top)-len(bottom), 1))
+		body = m.scroll(body, p.focus, max(m.height-len(top)-len(bottom), 1))
 	}
-	lines := slices.Concat(top, page, bottom)
+	lines := slices.Concat(top, body, bottom)
 	for i := range lines {
 		if m.width > 2 && ansi.StringWidth(lines[i].text) > m.width {
 			// one column spare: some terminals draw the ellipsis two wide
@@ -94,15 +95,16 @@ func (m Model) screen() []line {
 	return lines
 }
 
-// tabNames are the tabs, in the order of the pages.
-func (m Model) tabNames() []string { return []string{m.say.spaces, m.say.settings} }
+// tabs are the pages that have a tab now, in order. Drawing them, clicking one
+// and the tab key all go by this.
+func (m Model) tabs() []tab { return []tab{spacesTab, settingsTab} }
 
 // tabLine is the product and the tabs, each as wide whether it is the page
 // shown or not.
 func (m Model) tabLine() string {
 	text := "  " + bold(cli.Product) + "  "
-	for i, name := range m.tabNames() {
-		if i == m.tab {
+	for _, t := range m.tabs() {
+		if name := m.say.tabs[t]; t == m.tab {
 			text += reverse(bold(" "+name+" ")) + " "
 		} else {
 			text += " " + name + "  "
@@ -111,36 +113,65 @@ func (m Model) tabLine() string {
 	return text
 }
 
-// tabAt is the tab at column x of that line, -1 when none is.
-func (m Model) tabAt(x int) int {
+// tabAt is the page whose tab is at column x of that line, -1 when none is.
+func (m Model) tabAt(x int) tab {
 	left := ansi.StringWidth(cli.Product) + 4
-	for i, name := range m.tabNames() {
-		right := left + ansi.StringWidth(name) + 2
+	for _, t := range m.tabs() {
+		right := left + ansi.StringWidth(m.say.tabs[t]) + 2
 		if x >= left && x < right {
-			return i
+			return t
 		}
 		left = right + 1
 	}
 	return -1
 }
 
-// page is what lies between the tabs and what is told.
-func (m Model) page() []line {
-	switch {
-	case m.tab == settingsTab:
-		return m.settingsPage()
-	case m.form != nil:
-		return m.createPage()
-	}
-	return m.list()
+// page is what one page has of its own. All else on the screen is the same on
+// every page and does not ask which is shown.
+type page struct {
+	lines            func() []line // between the tabs and what is told
+	focus            int           // the row that must stay in sight
+	tool, act, other string        // the words for the keys that do something here
+	press            func(key, typed string)
+	paste            func(text string) // nil where nothing is typed
+	back             func()            // what esc does in place of leaving; nil to leave
 }
 
-// focus is the row that must stay in sight.
-func (m Model) focus() int {
-	if m.form != nil {
-		return inputRow
+// current is the page on the screen: the one place that tells the pages apart.
+func (m *Model) current() page {
+	switch {
+	case m.tab == settingsTab:
+		return page{lines: m.settingsPage, focus: languageRow, act: m.say.change, press: func(key, _ string) {
+			if key == "left" || key == "right" {
+				m.turnLanguage()
+			}
+		}}
+	case m.form != nil:
+		p := page{lines: m.createPage, focus: inputRow, press: m.edit,
+			paste: func(text string) { m.write(m.dropped(m.form.typed, text)) }}
+		if m.form.says.acts() {
+			p.act = m.say.confirm
+		}
+		if len(m.rows) > 0 { // with no space at all there is no list behind it
+			p.back = func() { m.form = nil }
+		}
+		return p
 	}
-	return m.cursor
+	p := page{lines: m.list, focus: m.cursor, press: m.pressList}
+	switch {
+	case m.cursor == addRow:
+		p.act = m.say.add
+	case m.rows[m.cursor].invalid():
+		p.act, p.other = m.say.add, m.say.del
+	case m.rows[m.cursor].Off:
+		p.act = m.say.on
+	default:
+		p.act, p.other = m.say.open, m.say.off
+		if len(m.tools) > 1 {
+			p.tool = m.say.tool
+		}
+	}
+	return p
 }
 
 // wrapped is text as lines of the screen. A sentence is not cut off as a row
@@ -239,39 +270,16 @@ func (m Model) short(path string) string {
 	return path
 }
 
-// keys are those that do something here. A narrow window gives up the switch of
+// keys are those that do something on p. A narrow window gives up the switch of
 // pages first, then the switch of tools, then the row's second key, then its
 // main one; the one that leaves stays.
-func (m Model) keys() string {
-	var tool, act, other string
+func (m Model) keys(p page) string {
 	leave := m.say.quit
-	switch {
-	case m.tab == settingsTab:
-		act = m.say.change
-	case m.form != nil:
-		if m.form.says.acts() {
-			act = m.say.confirm
-		}
-		if len(m.rows) > 0 {
-			leave = m.say.back
-		}
-	case m.cursor == addRow:
-		act = m.say.add
-	default:
-		switch r := m.rows[m.cursor]; {
-		case r.invalid():
-			act, other = m.say.add, m.say.del
-		case r.Off:
-			act = m.say.on
-		default:
-			act, other = m.say.open, m.say.off
-			if len(m.tools) > 1 {
-				tool = m.say.tool
-			}
-		}
+	if p.back != nil {
+		leave = m.say.back
 	}
-	shown := slices.DeleteFunc([]string{m.say.tab, tool, act, other, leave}, func(k string) bool { return k == "" })
-	for _, spare := range []string{m.say.tab, tool, other, act} {
+	shown := slices.DeleteFunc([]string{m.say.tab, p.tool, p.act, p.other, leave}, func(k string) bool { return k == "" })
+	for _, spare := range []string{m.say.tab, p.tool, p.other, p.act} {
 		if m.width <= 0 || ansi.StringWidth("  "+strings.Join(shown, " · ")) <= m.width {
 			break
 		}
@@ -283,19 +291,18 @@ func (m Model) keys() string {
 // scroll is the part of the page that fits into room lines, the row in focus
 // near its middle. Its first and last line then say how many spaces are further
 // up and down, unless there are too few lines to spare them.
-func (m Model) scroll(page []line, room int) []line {
-	if len(page) <= room {
-		return page
+func (m Model) scroll(body []line, focus, room int) []line {
+	if len(body) <= room {
+		return body
 	}
-	focus := m.focus()
-	at := max(0, slices.IndexFunc(page, func(l line) bool { return l.row == focus }))
-	first := min(max(at-room/2, 0), len(page)-room)
-	shown := slices.Clone(page[first : first+room])
+	at := max(0, slices.IndexFunc(body, func(l line) bool { return l.row == focus }))
+	first := min(max(at-room/2, 0), len(body)-room)
+	shown := slices.Clone(body[first : first+room])
 	if room >= 3 {
-		if n := spaces(page[:first+1]); first > 0 && n > 0 {
+		if n := spaces(body[:first+1]); first > 0 && n > 0 {
 			shown[0] = m.more("↑", n)
 		}
-		if n := spaces(page[first+room-1:]); first+room < len(page) && n > 0 {
+		if n := spaces(body[first+room-1:]); first+room < len(body) && n > 0 {
 			shown[room-1] = m.more("↓", n)
 		}
 	}

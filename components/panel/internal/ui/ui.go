@@ -36,9 +36,12 @@ type Start struct {
 	Failure FailureWords // to say if the tool does not start after all
 }
 
-// The pages, in the order of their tabs.
+// tab names a page that has a tab, not where the tab stands: that moves when a
+// page before it is not there.
+type tab int
+
 const (
-	spacesTab = iota
+	spacesTab tab = iota
 	settingsTab
 )
 
@@ -49,7 +52,7 @@ type Model struct {
 	say    words
 	tools  []installed
 	picked map[string]string // the program of the tool last chosen for a space, by ID
-	tab    int               // the page shown
+	tab    tab               // the tab in front
 	rows   []row             // the spaces, the invalid ones last
 	cursor int               // the row it is on, or addRow
 	form   *form             // the create page, open in place of the list; nil when it is not
@@ -130,9 +133,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		cmd = m.press(msg.String(), msg.Text)
 	case tea.PasteMsg:
-		if m.tab == spacesTab && m.form != nil {
+		if paste := m.current().paste; paste != nil {
 			m.notice = ""
-			m.write(m.dropped(m.form.typed, msg.Content))
+			paste(msg.Content)
 		}
 	case tea.MouseWheelMsg:
 		switch msg.Button {
@@ -149,50 +152,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// press does what key does on the page shown; typed is the text it stands for,
-// "" when none.
+// press does what key does; typed is the text it stands for, "" when none.
+// What does not mean the same on every page goes to the one shown.
 func (m *Model) press(key, typed string) tea.Cmd {
 	m.notice = ""
-	tabs := len(m.tabNames())
-	switch {
-	case key == "ctrl+c":
+	switch p := m.current(); {
+	case key == "ctrl+c", key == "esc" && p.back == nil:
 		return tea.Quit
 	case key == "esc":
-		return m.back()
-	case key == "tab":
-		m.tab = (m.tab + 1) % tabs
-	case key == "shift+tab":
-		m.tab = (m.tab + tabs - 1) % tabs
-	case m.tab == settingsTab:
-		if key == "left" || key == "right" {
-			m.turnLanguage()
+		p.back()
+	case key == "tab" || key == "shift+tab":
+		tabs := m.tabs()
+		if key == "shift+tab" {
+			slices.Reverse(tabs)
 		}
-	case m.form != nil:
-		m.edit(key, typed)
+		m.tab = tabs[(slices.Index(tabs, m.tab)+1)%len(tabs)]
+	default:
+		p.press(key, typed)
+		if m.start != nil { // a tool is chosen: the screen has done its part
+			return tea.Quit
+		}
+	}
+	return nil
+}
+
+// pressList is a key on the list of spaces.
+func (m *Model) pressList(key, _ string) {
+	switch {
 	case key == "up":
 		m.move(-1)
 	case key == "down":
 		m.move(1)
 	case m.cursor != addRow:
-		return m.act(m.rows[m.cursor], key)
+		m.act(m.rows[m.cursor], key)
 	case key == "enter" || key == "space":
 		m.openForm("")
 	}
-	return nil
-}
-
-// back leaves the create page for the list, and else the screen. With no space
-// at all there is no list behind that page.
-func (m *Model) back() tea.Cmd {
-	if m.tab == spacesTab && m.form != nil && len(m.rows) > 0 {
-		m.form = nil
-		return nil
-	}
-	return tea.Quit
 }
 
 // act does what key does to the space r.
-func (m *Model) act(r row, key string) tea.Cmd {
+func (m *Model) act(r row, key string) {
 	switch {
 	case r.invalid():
 		switch key {
@@ -211,9 +210,8 @@ func (m *Model) act(r row, key string) tea.Cmd {
 	case key == "right":
 		m.turn(r.ID, 1)
 	case key == "enter":
-		return m.open(r)
+		m.open(r)
 	}
-	return nil
 }
 
 // click does what is drawn where it lands. A tab shows its page. A row takes
@@ -279,16 +277,15 @@ func (m *Model) turn(id string, by int) {
 	}
 }
 
-// open quits to start the space's tool, unless something that can be told
-// here stands in the way.
-func (m *Model) open(r row) tea.Cmd {
+// open chooses the space's tool to be started, unless something that can be
+// told here stands in the way.
+func (m *Model) open(r row) {
 	start, err := m.prepare(r)
 	if err != nil {
 		m.notice = m.explain(err)
-		return nil
+		return
 	}
 	m.start = start
-	return tea.Quit
 }
 
 // prepare does all that can fail while the screen is there to say so.

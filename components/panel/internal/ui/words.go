@@ -13,9 +13,10 @@ import (
 
 // words are what the screen says in one language.
 type words struct {
-	code                            string // of the language, as settings.json has it
-	spaces, settings, invalid, more string // the tabs, and over a list
-	create                          string // the line and the page that make a space
+	code          string                  // of the language, as settings.json has it
+	tabs          [settingsTab + 1]string // the names of the tabs
+	invalid, more string                  // over a list
+	create        string                  // the line and the page that make a space
 
 	// the keys at the bottom
 	tab, tool, open, off, on, add, del, change, confirm, back, quit string
@@ -49,7 +50,7 @@ var toolNames = func() []string {
 var example = "~" + string(filepath.Separator) + contract.Name
 
 var chinese = words{
-	code: "zh", spaces: "仓库", settings: "设置", invalid: "无效仓库", more: "还有 %d 个",
+	code: "zh", tabs: [...]string{spacesTab: "仓库", settingsTab: "设置"}, invalid: "无效仓库", more: "还有 %d 个",
 	create: "创建仓库",
 	tab:    "tab 切换", tool: "←/→ 换工具", open: "enter 打开", off: "space 停用", on: "space 启用",
 	add: "enter 创建仓库", del: "del 移除",
@@ -81,7 +82,7 @@ var chinese = words{
 }
 
 var english = words{
-	code: "en", spaces: "Spaces", settings: "Settings", invalid: "Invalid spaces", more: "%d more",
+	code: "en", tabs: [...]string{spacesTab: "Spaces", settingsTab: "Settings"}, invalid: "Invalid spaces", more: "%d more",
 	create: "Create space",
 	tab:    "tab switch", tool: "←/→ tool", open: "enter open", off: "space disable", on: "space enable",
 	add: "enter create space", del: "del remove",
