@@ -15,6 +15,7 @@ import (
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/jsonl"
+	"github.com/mingosx/mingos/shared/language"
 )
 
 type Input struct {
@@ -23,7 +24,10 @@ type Input struct {
 	Args []string
 }
 
-var version = jsonl.Version{Reader: 1, Writer: 1}
+var (
+	version = jsonl.Version{Reader: 1, Writer: 1} // identity files and removals
+	adding  = jsonl.Version{Reader: 1, Writer: 2} // registrations: writer 1 knows no folder number
+)
 
 type result struct {
 	cli.Identity
@@ -60,7 +64,7 @@ func Run(o cli.Output, in Input) int {
 	}
 	action := func(l cli.Line) (cli.Result, error) {
 		r := result{Identity: o.Identity, Action: l.Word}
-		reg, err := spacecontract.List(in.Base)
+		reg, err := spacecontract.List(in.Base, in.Context)
 		if err == nil && l.Word != "space list" {
 			return &r, in.update(&r, reg, own, l)
 		}
@@ -88,6 +92,9 @@ func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.
 		if lang != "" && lang != "zh" && lang != "en" {
 			return cli.WrongLine("mingos space new", "--language needs zh or en")
 		}
+		if lang == "" {
+			lang = language.System(in.Env)
+		}
 		dir = cmp.Or(l.Values["--path"], filepath.Join(filepath.Dir(own), contract.Name))
 	}
 	folders, err := in.plan(r, reg, dir, lang == "zh")
@@ -105,10 +112,13 @@ func (in Input) update(r *result, reg spacecontract.Registry, own string, l cli.
 			return err
 		}
 	}
-	if reg.ByID(r.ID).Path == r.Path {
+	folder := basedir.FolderID(r.Path)
+	// Against what is on file, not where the space was found: registering it
+	// where it was moved to must write.
+	if old := reg.ByID(r.ID).Record; old.Path == r.Path && old.Folder == folder {
 		return nil
 	}
-	return jsonl.Append(file, spacecontract.Entry{Version: version, Action: "add", ID: r.ID, Path: r.Path})
+	return jsonl.Append(file, spacecontract.Entry{Version: adding, Action: "add", ID: r.ID, Path: r.Path, Folder: folder})
 }
 
 func (in Input) plan(r *result, reg spacecontract.Registry, dir string, chinese bool) ([]spacecontract.Folder, error) {

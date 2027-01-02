@@ -65,8 +65,8 @@ at: no two of one release do, but one that an older release left may.
   A reader below the first must stop. A writer below the second may read the
   record and ignore fields it does not know, but may never change that record.
   It may still append a record of its own version. Adding a field to an existing
-  format requires raising `min_writer_version`. An unknown field at the current
-  writer version means the record is corrupt.
+  format requires raising `min_writer_version`. An unknown field at writer version 1
+  means the record is corrupt; at a higher one `jsonl.Decode` ignores it.
 - Embed `jsonl.Version` in the record and initialize it with
   `jsonl.Version{Reader: 1, Writer: 1}` for the initial format. Before appending,
   validate the whole file with `jsonl.Read` from `shared/jsonl`. It splits lines

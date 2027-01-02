@@ -14,9 +14,10 @@ import (
 
 // UninstallResult is what an uninstall did.
 type UninstallResult struct {
-	Outcome  Outcome  `json:"outcome"`
-	KeptDirs []string `json:"kept_dirs"` // mingos's own directories that are still there
-	PathHint string   `json:"path_hint"` // where the PATH entry an install added still is, and why, as a person reads it; "" when it is nowhere
+	Outcome    Outcome  `json:"outcome"`
+	Components []string `json:"components,omitzero"` // those asked to go; nil when all of mingos was
+	KeptDirs   []string `json:"kept_dirs"`           // directories of mingos that are still there, with what is in them
+	PathHint   string   `json:"path_hint"`           // where the PATH entry an install added still is, and why, as a person reads it; "" when it is nowhere
 
 	left     []leftFile // files the system did not remove
 	inTheWay bool       // what is in the command's place is not mingos
@@ -48,13 +49,28 @@ type leftFile struct {
 // the uninstall fails, telling of such files first and, once there are none, of
 // what is in the command's place. The installed installer cannot do this on a
 // system that removes no running program: it refuses before it touches anything.
+//
+// With c.Components only the programs and manifests of those optional
+// components go. The command, the installer, the PATH entry and every
+// directory stay, and KeptDirs names the data of the components asked for.
 func Uninstall(c Config) (UninstallResult, error) {
+	s, err := c.selection("mingos uninstall")
+	if err != nil {
+		return UninstallResult{}, err
+	}
+	r := UninstallResult{Outcome: AlreadyUninstalled, KeptDirs: []string{}}
+	if c.Components != "" {
+		// Requested alone would not do: all names the core too.
+		c.Places.Programs = slices.DeleteFunc(slices.Clone(c.Places.Programs), func(p layout.Program) bool {
+			return p.OptionalName() == "" || !s.Requested(p.OptionalName())
+		})
+		r.Components = layout.OptionalNames(c.Places.Programs)
+	}
 	if !removesRunning && slices.ContainsFunc(c.Places.Programs, func(p layout.Program) bool { return sameFile(c.Program, p.Path) }) {
 		return UninstallResult{}, codes.SelfUninstall.Fail(map[string]string{"path": c.Program},
 			"%s is running and cannot remove itself", c.Program)
 	}
-	r := UninstallResult{Outcome: AlreadyUninstalled, KeptDirs: []string{}}
-	err := alone(c, func() error { return run(r.removal(c)) })
+	err = alone(c, func() error { return run(r.removal(c)) })
 	switch {
 	case err != nil:
 		return r, err
@@ -63,7 +79,11 @@ func Uninstall(c Config) (UninstallResult, error) {
 		for _, f := range r.left {
 			said += "\n  " + f.Error
 		}
-		return r, codes.NotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
+		e := codes.NotRemoved.Fail(map[string]any{"files": r.left}, "%s", said)
+		if c.Components != "" {
+			e.Hint = codes.AgainHint
+		}
+		return r, e
 	case r.inTheWay:
 		path := c.Places.Command().Path
 		return r, codes.TargetNotOurs.Fail(map[string]any{"path": path, "kept_dirs": r.KeptDirs, "path_hint": r.PathHint},
@@ -75,7 +95,7 @@ func Uninstall(c Config) (UninstallResult, error) {
 // removal is what an uninstall does, in order, each step changing at most one
 // file on disk.
 func (r *UninstallResult) removal(c Config) []func() error {
-	steps := clearPathLeftovers(c)
+	var steps []func() error
 	for _, p := range slices.Backward(c.Places.Programs) {
 		for _, path := range slices.Backward(p.Files()) {
 			for _, left := range leftovers(path) {
@@ -84,6 +104,13 @@ func (r *UninstallResult) removal(c Config) []func() error {
 			steps = append(steps, func() error { return r.remove(p, path) })
 		}
 	}
+	if c.Components != "" {
+		for _, p := range c.Places.Programs {
+			steps = append(steps, func() error { r.keep(p.DataDir()); return nil })
+		}
+		return steps
+	}
+	steps = append(clearPathLeftovers(c), steps...)
 	steps = append(steps, takeOffPath(c, func(hint string) { r.PathHint = strings.TrimPrefix(r.PathHint+"\n"+hint, "\n") })...)
 	for _, dir := range c.Places.Dirs {
 		steps = append(steps, func() error { r.removeDir(dir); return nil })
@@ -125,6 +152,11 @@ func (r *UninstallResult) removeDir(dir string) {
 	if info, err := os.Lstat(dir); err == nil && info.IsDir() {
 		_ = os.Remove(dir) // never what is in it
 	}
+	r.keep(dir)
+}
+
+// keep tells of the directory dir, if it is there.
+func (r *UninstallResult) keep(dir string) {
 	if info, err := os.Stat(dir); err == nil && info.IsDir() { // a file in its place is no directory left
 		r.KeptDirs = append(r.KeptDirs, dir)
 	}

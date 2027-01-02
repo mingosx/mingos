@@ -22,7 +22,9 @@ var Words = []cli.Word{
 		{Name: From, Value: "DIR", Missing: missingFrom, Description: "the release directory to install from, needed; relative to the working directory"},
 		{Name: Components, Value: "NAMES", Optional: true, Description: "give comma-separated component names or all by itself. By default install just the core and update registered components"},
 	}},
-	{Name: "uninstall", Description: "remove mingos; the data its components keep for you stays"},
+	{Name: "uninstall", Description: "remove mingos, or only the components you name; the data components keep for you stays", Options: []cli.Option{
+		{Name: Components, Value: "NAMES", Optional: true, Description: "remove only these optional components: comma-separated names, or all by itself for every optional one. By default all of mingos goes"},
+	}},
 }
 
 func missingFrom(line cli.Line) *cli.Error {

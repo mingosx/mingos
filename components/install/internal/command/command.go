@@ -23,10 +23,11 @@ func help(base basedir.Env) cli.Help {
 		example = `$text = ` + strings.TrimSuffix(cli.InstallLine, " | iex") + ` -ErrorAction Stop; iex "& { $text } install ` + spacecontract.Name + `"`
 	}
 	options := "Optional components: " + strings.Join(layout.Options(), ", ") +
-		". Use comma-separated names or all by itself.\nThe usual line installs the core and updates registered components.\nTo add " + spacecontract.Name + " (requires Git), run\n" + example
+		". Use comma-separated names or all by itself.\nThe usual line installs the core and updates registered components.\nTo add " + spacecontract.Name + " (requires Git), run\n" + example +
+		"\nTo remove " + spacecontract.Name + " alone, leaving its data, run\nmingos uninstall --components " + spacecontract.Name
 	h := cli.Help{
 		About:       "Installs, updates and uninstalls mingos.\n" + options,
-		Description: options + "\nThe installer puts mingos where PATH finds it and its other programs into mingos's own directory, registers their words, and takes it all away again; in the command's place it touches nothing that is not mingos, in mingos's own directories only the files it names itself, and beside them one line at the end of the shell's start-up file (on Windows one entry of the user's Path), only when PATH lacks the command's directory; an uninstall takes that out again, on macOS and Linux only once the directory is empty. It leaves users' data where it is, and kept_dirs names the directories: that is no leftover, never delete them to tidy up",
+		Description: options + "\nThe installer puts mingos where PATH finds it and its other programs into mingos's own directory, registers their words, and takes them away again, all of mingos or only components; in the command's place it touches nothing that is not mingos, in mingos's own directories only the files it names itself, and beside them one line at the end of the shell's start-up file (on Windows one entry of the user's Path), only when PATH lacks the command's directory; an uninstall of all of mingos takes that out again, on macOS and Linux only once the directory is empty. It leaves users' data where it is, and kept_dirs names the directories: that is no leftover, never delete them to tidy up",
 		Words:       installcontract.Words,
 		ErrorCodes:  append(codes.All, cli.CodeBaseDirUnknown, cli.CodeIOFailed, gittool.Unavailable),
 	}

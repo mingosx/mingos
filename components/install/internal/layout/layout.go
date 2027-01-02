@@ -67,6 +67,12 @@ func (p Program) Files() []string {
 	return []string{p.Path, p.Manifest}
 }
 
+// DataDir is where the component of an optional program keeps the user's data
+// (root/contract/FORMAT.md): beside the directory its manifest lies in.
+func (p Program) DataDir() string {
+	return filepath.Join(filepath.Dir(filepath.Dir(p.Manifest)), p.OptionalName())
+}
+
 // component is the program of the component name, which claims words.
 func component(bin, name string, words []cli.Word) Program {
 	program := contract.ProgramOf(name)

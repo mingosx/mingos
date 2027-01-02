@@ -24,7 +24,7 @@ const Name = "space"
 var Words = []cli.Word{{Name: Name, Description: "create, register and locate spaces", Actions: []cli.Word{
 	{Name: "new", Description: "create or fill in a space", Options: []cli.Option{
 		{Name: "--path", Value: "DIR", Optional: true, Description: "defaults to mingos in your home"},
-		{Name: "--language", Value: "zh|en", Optional: true, Description: "names of new folders only, default en"},
+		{Name: "--language", Value: "zh|en", Optional: true, Description: "names of new folders only, follows the system language when left out"},
 	}},
 	{Name: "add", Argument: "DIR", Description: "register a directory without filling it in"},
 	{Name: "list", Description: "list registered spaces including missing ones"},
@@ -39,7 +39,7 @@ var (
 	lookup   cli.Codes
 	sameRole = lookup.Add("duplicate_folder", "two folders have the same role", "keep the role on just one folder")
 	Missing  = lookup.Add("space_missing", "a space cannot be found", "check mingos space list, or run mingos space add DIR at the new location")
-	sameID   = lookup.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR")
+	sameID   = lookup.Add("duplicate_space", "two copies share a space ID", "to separate a copy, delete only its root "+filepath.Join(basedir.MarkDir, "identity.json")+" and run mingos space add DIR; to let the copy take over, delete that file from the other folder instead and run mingos space add DIR on the copy")
 	multiple = lookup.Add("multiple_spaces", "more than one space is registered", "enter the chosen space and run mingos space current")
 	none     = lookup.Add("no_space", "no space here or on file", "run mingos space new or mingos space add DIR")
 	absent   = lookup.Add("folder_missing", "that folder is absent", "check its name and identity, or explicitly fill in missing folders with mingos space new --path DIR")
@@ -76,18 +76,22 @@ type Entry struct {
 	Action string `json:"action"`
 	ID     string `json:"id"`
 	Path   string `json:"path,omitempty"`
+	// Folder is the number basedir.FolderID gave the folder at Path, which finds
+	// it once moved. Text: Windows numbers go past what JSON readers keep exact.
+	Folder string `json:"folder,omitempty"`
 }
 
 type Registry []Space
 
 func RegistryFile(own string) string { return filepath.Join(own, Name, "spaces.jsonl") }
 
-func List(base basedir.Env) (Registry, error) {
+// List is every registered space, each where it is now (Find).
+func List(base basedir.Env, c Context) (Registry, error) {
 	own, err := basedir.Mingos(base)
 	if err != nil {
 		return nil, cli.BaseDirUnknown(err)
 	}
-	r := map[string]string{}
+	r := map[string]Entry{}
 	err = jsonl.Read(RegistryFile(own), func(data []byte) error {
 		var e Entry
 		if err := jsonl.Decode(data, &e); err != nil {
@@ -95,7 +99,7 @@ func List(base basedir.Env) (Registry, error) {
 		}
 		switch {
 		case e.ID != "" && e.Action == "add" && filepath.IsAbs(e.Path):
-			r[e.ID] = e.Path
+			r[e.ID] = e
 		case e.ID != "" && e.Action == "remove" && e.Path == "":
 			delete(r, e.ID)
 		default:
@@ -108,15 +112,50 @@ func List(base basedir.Env) (Registry, error) {
 	}
 	list := Registry{}
 	for _, id := range slices.Sorted(maps.Keys(r)) {
-		s := Space{ID: id, Path: r[id]}
-		_, actual, err := ReadMark(s.Path)
-		s.Missing = err == nil && id != actual
-		if err != nil {
-			s.Problem = err.Error()
-		}
-		list = append(list, s)
+		list = append(list, c.Find(r[id]))
 	}
 	return list, nil
+}
+
+// Find answers where the space registered as e is now. It writes nothing: a
+// space that was renamed or moved is looked up every time.
+func (c Context) Find(e Entry) Space {
+	s := Space{ID: e.ID, Path: e.Path, Record: e}
+	switch _, id, err := ReadMark(e.Path); {
+	case err != nil:
+		s.Problem = err.Error()
+	case id != e.ID:
+		if now := c.movedTo(e); now != "" {
+			s.Path = now
+		} else {
+			s.Missing = true
+		}
+	}
+	return s
+}
+
+// movedTo is where the folder registered as e is now, "" when that cannot be
+// told. In a bin, inside another space or with another identity it is not the
+// space any more.
+func (c Context) movedTo(e Entry) string {
+	near := e.Path // or the closest folder above it, to name the volume
+	for near != filepath.Dir(near) {
+		if _, err := os.Stat(near); err == nil {
+			break
+		}
+		near = filepath.Dir(near)
+	}
+	now := basedir.FolderPath(near, e.Folder)
+	if now == "" || basedir.InTrash(now) {
+		return ""
+	}
+	if _, id, err := ReadMark(now); err != nil || id != e.ID {
+		return ""
+	}
+	if outer, err := c.Enclosing(filepath.Dir(now)); err != nil || outer.ID != "" {
+		return ""
+	}
+	return now
 }
 
 // Context carries the caller's directory and Git environment.
@@ -176,6 +215,7 @@ type Space struct {
 	Missing bool   `json:"missing,omitempty"`
 	Problem string `json:"error,omitempty"`
 	Source  string `json:"source,omitempty"`
+	Record  Entry  `json:"-"` // what the registry holds; Path is where the space is now
 }
 
 func (s Space) String() string {
@@ -261,7 +301,7 @@ func (r Registry) choose(c Context, id, role string) (Space, error) {
 
 // Locate returns the root or a role's folder. An explicit ID always wins.
 func Locate(base basedir.Env, c Context, id, role string) (Space, error) {
-	r, err := List(base)
+	r, err := List(base, c)
 	if err != nil {
 		return Space{}, err
 	}
