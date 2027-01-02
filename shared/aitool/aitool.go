@@ -1,5 +1,5 @@
-// Package aitool knows the AI tools mingos can start, and finds a program the
-// one way mingos looks for one: theirs, and any the user names to run.
+// Package aitool knows the AI tools mingos can start, and finds their programs
+// and the others the panel starts.
 package aitool
 
 import "path/filepath"

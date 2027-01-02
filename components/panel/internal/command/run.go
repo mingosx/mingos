@@ -85,8 +85,8 @@ func start(s ui.Start, env []string) (int, *cli.Error) {
 	}
 	say, argv := s.Failure, []string{s.Path}
 	if s.Check != nil {
-		why := check(s.Check, env, say)
-		done, failed := why == "", checkFailed
+		done, why := check(s.Check, env, say)
+		failed := checkFailed
 		if s.Installed != nil {
 			// Both are needed: cut off from the network the line passes with nothing
 			// installed, and broken off at its last step it leaves it registered.
@@ -109,11 +109,11 @@ func start(s ui.Start, env []string) (int, *cli.Error) {
 }
 
 // check runs a command in front of the user, for as long as it takes, and
-// answers why it did not pass, "" when it did. Ctrl-C is caught while it runs,
+// answers whether it passed, and if not why. Ctrl-C is caught while it runs,
 // so that the panel stays and waits for it; having been pressed it means no,
 // whatever the command then answers. Caught, not ignored: the tool would
 // inherit an ignored signal.
-func check(argv, env []string, say ui.FailureWords) string {
+func check(argv, env []string, say ui.FailureWords) (passed bool, why string) {
 	interrupted := make(chan os.Signal, 1)
 	signal.Notify(interrupted, os.Interrupt)
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -123,11 +123,11 @@ func check(argv, env []string, say ui.FailureWords) string {
 	exit, exited := errors.AsType[*exec.ExitError](err)
 	switch {
 	case len(interrupted) > 0:
-		return say.Interrupted
+		return false, say.Interrupted
 	case exited && exit.ExitCode() >= 0:
-		return fmt.Sprintf(say.Exited, exit.ExitCode())
+		return false, fmt.Sprintf(say.Exited, exit.ExitCode())
 	case err != nil:
-		return err.Error()
+		return false, err.Error()
 	}
-	return ""
+	return true, ""
 }

@@ -80,10 +80,7 @@ type installed struct {
 }
 
 // row is a space as listed.
-type row struct {
-	spacecontract.Space
-	stale bool // found only as the one stood in: the registry has another place
-}
+type row spacecontract.Space
 
 // invalid says the space is not where the screen could enter it.
 func (r row) invalid() bool { return r.Missing || r.Problem != "" }
@@ -339,11 +336,13 @@ func (m *Model) prepare(r row) (*Start, error) {
 	if err := os.Chdir(r.Path); err != nil {
 		return nil, err
 	}
-	// Entering it is what writes the place a space was found in by standing there.
-	if r.stale {
-		if _, err := m.space("add", r.Path); err != nil {
-			return nil, err
-		}
+	// Entering is what writes down what the list lacks, and add sees whether there
+	// is a line to write. The number alone does not tell: a disk mounted elsewhere
+	// keeps it, yet the list no longer finds the space. One renamed or moved that
+	// the list still finds is left as listed: it may be the original set aside,
+	// the good copy not yet back, and written down it would stay the listed one.
+	if basedir.FolderID(r.Path) != r.Record.FolderID || m.in.Find(r.Record).Missing {
+		_, _ = m.space("add", r.Path) // it is entered all the same
 	}
 	m.remember(r.ID, t.Program)
 	return start, nil
@@ -364,14 +363,13 @@ func (m *Model) load() (string, error) {
 	here := m.standing()
 	var good, invalid []row
 	for _, s := range all {
-		r := row{Space: s}
 		if s.Missing && s.ID == here.ID {
-			r.Path, r.Missing, r.stale = here.Path, false, true
+			s.Path, s.Missing = here.Path, false
 		}
-		switch {
+		switch r := row(s); {
 		case !r.invalid():
 			good = append(good, r)
-		case !r.Off: // removed and gone is not listed: removing needs no record of its own
+		case !r.Off: // one gone and off is not listed: so the remove that switches off is all del needs
 			invalid = append(invalid, r)
 		}
 	}
