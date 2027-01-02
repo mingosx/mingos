@@ -494,14 +494,16 @@ func TestOnlyEnteringASpaceWritesWhereItIs(t *testing.T) {
 	if !s.quit {
 		t.Errorf("enter does not start:\n%s", s.text())
 	}
-	if s = w.open(w.home); s.mark("larch") != "✔" {
+	if s := w.open(w.home); s.mark("larch") != "✔" {
 		t.Errorf("seen from outside afterwards:\n%s", s.text())
 	}
 	if got := w.listed(); !maps.Equal(got, map[string]string{id: moved}) {
 		t.Errorf("registered %q; want %s at %s alone", got, id, moved)
 	}
-	// A checkout in another window can take its mark away while the panel is
-	// open: add would then make a new space of the folder.
+	// A checkout in another window can take its mark away while the panel is open,
+	// the number on the list off too: add would make a new space of the folder.
+	w.write(w.registry(), strings.ReplaceAll(w.read(w.registry()), `"folder_id":"`, `"folder_id":"1`))
+	s = w.open(w.home)
 	w.check(os.RemoveAll(filepath.Join(moved, ".mingos")))
 	before, record = w.tree(moved), w.read(w.registry())
 	s.to("larch")
