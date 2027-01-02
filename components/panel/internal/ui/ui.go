@@ -336,12 +336,12 @@ func (m *Model) prepare(r row) (*Start, error) {
 	if err := os.Chdir(r.Path); err != nil {
 		return nil, err
 	}
-	// Entering is what writes down what the list lacks, and add sees whether there
-	// is a line to write. The number alone does not tell: a disk mounted elsewhere
-	// keeps it, yet the list no longer finds the space. One renamed or moved that
-	// the list still finds is left as listed: it may be the original set aside,
-	// the good copy not yet back, and written down it would stay the listed one.
-	if basedir.FolderID(r.Path) != r.Record.FolderID || m.in.Find(r.Record).Missing {
+	// add makes a folder with no ID a new space, so only one still carrying this
+	// space's own is added, and only where the list is wrong: another folder number,
+	// or a space it cannot find (a disk mounted elsewhere keeps the number). Not a
+	// renamed one it still finds: it may be set aside, the good copy not yet back.
+	_, id, _ := spacecontract.ReadMark(r.Path)
+	if id == r.ID && (basedir.FolderID(r.Path) != r.Record.FolderID || m.in.Find(r.Record).Missing) {
 		_, _ = m.space("add", r.Path) // it is entered all the same
 	}
 	m.remember(r.ID, t.Program)
