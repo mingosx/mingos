@@ -108,8 +108,9 @@ func TestRemovingAComponentThatSticksIsFinishedByTheSameCommand(t *testing.T) {
 	unpin := pin(t, p.Path)
 	_, err := Uninstall(c)
 	e, ok := errors.AsType[*cli.Error](err)
-	if !ok || e.Code != "not_removed" || !strings.Contains(e.Hint, "same command") || strings.Contains(e.Message+e.Hint, cli.UninstallLine) {
-		t.Errorf("got %+v; want not_removed that says to run the same command", e)
+	if !ok || e.Code != "not_removed" || !strings.Contains(e.Hint, "same command") && !strings.Contains(e.Hint, "mingos uninstall --components blue") ||
+		strings.Contains(e.Message+e.Hint, cli.UninstallLine) || strings.Contains(e.Message+e.Hint, "rest of mingos") {
+		t.Errorf("got %+v; want not_removed that says to run the same command and nothing of the rest of mingos", e)
 	}
 	unpin()
 	if r, err := Uninstall(c); err != nil || r.Outcome != Uninstalled {
@@ -123,6 +124,7 @@ func TestAProgramLeftWithoutItsManifestIsNotReinstalled(t *testing.T) {
 	c := choose(homeIn(t, t.TempDir()), "blue")
 	c.Components = "blue"
 	put(t, c, releaseOf("A"))
+	c.Components = "" // all of mingos goes
 	p := c.program("mingos-blue")
 	unpin := pin(t, p.Path)
 	_, err := Uninstall(c)
@@ -131,7 +133,6 @@ func TestAProgramLeftWithoutItsManifestIsNotReinstalled(t *testing.T) {
 	}
 	onlyLeft(t, c, p.Path, err)
 	unpin()
-	c.Components = ""
 	if _, err := c.install(releaseOf("B")); err != nil {
 		t.Fatal(err)
 	}

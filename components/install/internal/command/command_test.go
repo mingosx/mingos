@@ -162,7 +162,7 @@ func TestUninstallingAComponentByName(t *testing.T) {
 		install()
 		said = run(true, "uninstall --components "+names)
 		last := said[strings.LastIndex(said, "\n")+1:]
-		if !strings.HasPrefix(last, "✓ ") || !strings.Contains(last, "space") || strings.Contains(last, "mingos is") || !strings.Contains(said, data) {
+		if !strings.HasPrefix(last, "✓ ") || !strings.Contains(last, "space") || !strings.Contains(last, "uninstalled") || strings.Contains(last, "mingos is") || !strings.Contains(said, data) {
 			t.Errorf("%s: a person reads\n%s\nwant space named last as uninstalled, and %s", names, said, data)
 		}
 		there(names, gone)

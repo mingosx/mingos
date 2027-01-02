@@ -520,6 +520,12 @@ func TestSpace(t *testing.T) {
 					w.Errorf("duplicate report lacks %q: %s", s, a.raw)
 				}
 			}
+			// Whoever means the copy to take over and only hears how to keep it
+			// apart deletes the copy's mark and loses the ID. "take over" is the
+			// agreed wording for that second way.
+			if !strings.Contains(a.Hint, "take over") {
+				w.Errorf("the hint must also say how the copy can take over: %s", a.raw)
+			}
 		}
 		// The other way out: the copy takes over once the kept one gives up its mark.
 		w.check(os.Remove(filepath.Join(kept, spaceMark)))
@@ -558,8 +564,8 @@ func TestSpace(t *testing.T) {
 	})
 	// A renamed or moved space must be found again without being reported, however
 	// often, and looking must write nothing. Registering it where it is now keeps
-	// its ID and records the new path, once. Another space made at its old address
-	// does not take its place.
+	// its ID and records the new path, once, and another folder number at the same
+	// path too. Another space made at its old address does not take its place.
 	test("moved", func(w spaceWorld, _ string) {
 		old := filepath.Join(w.home, "a", "b", "mingos")
 		id := w.run("", "new", "--path", old).ID
@@ -602,6 +608,15 @@ func TestSpace(t *testing.T) {
 		before := w.tree(w.home)
 		w.run("", "add", now)
 		w.preserved(w.home, before, false)
+		// Restored from a backup in place it is another folder at the same path:
+		// registering it again must record that one, or it is lost once moved.
+		restored, last := now+".restored", filepath.Join(w.home, "last")
+		w.check(os.CopyFS(restored, os.DirFS(now)))
+		w.check(os.RemoveAll(now))
+		w.move(restored, now)
+		w.run("", "add", now)
+		w.move(now, last)
+		w.list(found(id, now, last), spaceItem{second, old, false, ""})
 	})
 	// A space registered before folder numbers were recorded is listed as before
 	// and lost once moved, until it is registered again where it is.
@@ -672,10 +687,12 @@ func TestSpace(t *testing.T) {
 		w.list(lost, rest)
 	})
 	// A space made without naming a language takes the computer's, and --help must
-	// say so, or whoever reads it goes on passing one.
+	// say so, or whoever reads it goes on passing one. "system language" and
+	// "leave --language out" are the agreed wording.
 	test("system_language", func(w spaceWorld, _ string) {
-		if said := w.run("", "--help").raw; strings.Contains(said, "default en") || !strings.Contains(said, "system language") {
-			w.Errorf("--help must say that --language defaults to the system language: %s", said)
+		if said := w.run("", "--help").raw; strings.Contains(said, "default en") || !strings.Contains(said, "system language") ||
+			strings.Contains(said, "for this conversation") || !strings.Contains(said, "leave --language out") {
+			w.Errorf("--help must say that --language follows the system language and is left out unless asked for: %s", said)
 		}
 		w.system = true
 		want := "Reminders"
