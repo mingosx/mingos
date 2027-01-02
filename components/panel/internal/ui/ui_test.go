@@ -3,9 +3,12 @@ package ui_test
 // The panel's screen on every system, given the messages a terminal would send;
 // none is opened. The spaces are made by the real mingos-space in a temporary
 // home. Of the screen only the marks, the cursor, the names of folders and of
-// tools are read, never how a sentence is worded.
+// tools, and one word that tells its language are read, never how a sentence is
+// worded.
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -221,6 +224,7 @@ type screen struct {
 var keys = map[string]tea.KeyPressMsg{
 	"up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "right": {Code: tea.KeyRight},
 	"enter": {Code: tea.KeyEnter}, "esc": {Code: tea.KeyEscape}, "space": {Code: tea.KeySpace, Text: " "},
+	"tab": {Code: tea.KeyTab},
 }
 
 // open is the panel as typed in cwd, in a terminal wide enough for the long
@@ -525,5 +529,129 @@ func TestWhatCannotStartIsToldInThePanel(t *testing.T) {
 				t.Errorf("want the panel to stay and name %s:\n%s", r.says, s.text())
 			}
 		})
+	}
+}
+
+// A folder dragged in must become a space where it is, its files left alone:
+// a path read wrong has the user's space made somewhere else.
+func TestAFolderDraggedInBecomesASpaceWhereItIs(t *testing.T) {
+	w := newWorld(t)
+	before := w.tree(w.home)
+	s := w.open(w.home)
+	if offered := "~" + string(filepath.Separator) + contract.Name; !strings.Contains(s.text(), offered) {
+		t.Fatalf("with no space at all the panel does not open on making one at %s:\n%s", offered, s.text())
+	}
+	s.press("esc")
+	if !s.quit {
+		t.Error("esc does not leave")
+	}
+	w.unchanged(w.home, before)
+
+	const name = "old notes (2)"
+	folder := filepath.Join(w.home, name)
+	file := filepath.Join(folder, "plan.txt")
+	w.write(file, "the user's")
+	// What a terminal types for a folder dragged onto it.
+	dragged := strings.NewReplacer(" ", `\ `, "(", `\(`, ")", `\)`).Replace(folder) + " "
+	if runtime.GOOS == "windows" {
+		dragged = `"` + folder + `"`
+	}
+	// Not from the home: there a name taken as it stands would pass for one below ~.
+	s = w.open(t.TempDir())
+	s.run(func() tea.Msg { return tea.PasteMsg{Content: dragged} })
+	s.press("enter")
+	if at := slices.Collect(maps.Values(w.listed())); s.quit || !slices.Equal(at, []string{folder}) {
+		t.Fatalf("left the panel: %t, registered at %q; want %q alone:\n%s", s.quit, at, folder, s.text())
+	}
+	if got := w.read(file); got != "the user's" {
+		t.Errorf("the user's file now reads %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "Materials")); err != nil {
+		t.Errorf("the folder is not filled in: %v", err)
+	}
+	if !strings.Contains(s.cursor(), name) || s.mark(name) != "✔" {
+		t.Errorf("want the cursor on %s, shown ✔:\n%s", name, s.text())
+	}
+
+	s.to("❯ +")
+	s.press("enter")
+	for _, r := range "maple" {
+		s.run(func() tea.Msg { return tea.KeyPressMsg{Code: r, Text: string(r)} })
+	}
+	s.press("enter")
+	want := []string{filepath.Join(w.home, "maple"), folder}
+	if at := slices.Sorted(maps.Values(w.listed())); !slices.Equal(at, want) {
+		t.Errorf("registered at %q; want %q:\n%s", at, want, s.text())
+	}
+}
+
+// Changing the language must change that alone: a check before the start,
+// written by hand and lost in passing, lets every later start go unchecked.
+func TestChangingTheLanguageLeavesTheOtherSettings(t *testing.T) {
+	w := newWorld(t)
+	w.space("willow") // with none the panel opens on making one
+	file := filepath.Join(w.home, ".mingos/settings.json")
+	onSettings := func() *screen {
+		s := w.open(w.home)
+		s.press("tab")
+		return s
+	}
+	chinese := func(s *screen) bool { return strings.Contains(s.text(), "仓库") }
+	compact := func(data string) string {
+		var b bytes.Buffer
+		w.check(json.Compact(&b, []byte(data)))
+		return b.String()
+	}
+
+	// In no order a program would give them, and with a number a float rounds.
+	const written = `{
+  "zoom": 9007199254740993,
+  "before_start": {"claude": ["gatekeeper", "--strict"]},
+  "language": "en",
+  "editor": {"tabs": {"width": 4}}
+}
+`
+	w.settings(written)
+	s := onSettings()
+	s.press("right")
+	if got, want := compact(w.read(file)), strings.Replace(compact(written), `"en"`, `"zh"`, 1); !chinese(s) || got != want {
+		t.Errorf("want Chinese at once and settings %s; have %s:\n%s", want, got, s.text())
+	}
+	s.press("right")
+	if got, want := compact(w.read(file)), compact(written); chinese(s) || got != want {
+		t.Errorf("want English again and settings %s; have %s:\n%s", want, got, s.text())
+	}
+
+	// With no language on file the screen follows the computer, whatever that is
+	// set to: the key must turn what is on the screen.
+	for _, c := range []struct{ name, written string }{
+		{"a file that names none", `{"zoom": 9007199254740993, "before_start": {"claude": ["gatekeeper", "--strict"]}}`},
+		{"no file", ""},
+	} {
+		if c.written == "" {
+			w.check(os.Remove(file))
+		} else {
+			w.settings(c.written)
+		}
+		s := onSettings()
+		was := chinese(s)
+		s.press("right")
+		item := `"language":"en"`
+		if chinese(s) {
+			item = `"language":"zh"`
+		}
+		got := compact(w.read(file))
+		// Where among the others the language is put is free.
+		rest := strings.NewReplacer(","+item, "", item+",", "", item, "").Replace(got)
+		if chinese(s) == was || !strings.Contains(got, item) || rest != compact(cmp.Or(c.written, "{}")) {
+			t.Errorf("%s: want the other language on the screen and %s on file, the rest kept; have %s:\n%s", c.name, item, got, s.text())
+		}
+	}
+
+	const damaged = `{"before_start": {"claude": ["gatekeeper"]},`
+	w.settings(damaged)
+	onSettings().press("right")
+	if got := w.read(file); got != damaged {
+		t.Errorf("a damaged file was written over: %q", got)
 	}
 }
