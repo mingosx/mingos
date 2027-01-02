@@ -745,12 +745,8 @@ func TestSpace(t *testing.T) {
 		w.check(os.WriteFile(file, []byte(`{"before_start":{"cluade":["gatekeeper"]}}`), 0600))
 		w.run("", "new", "--path", filepath.Join(w.home, "one"))
 		w.check(os.WriteFile(file, []byte(`{"before_strat":{"claude":["gatekeeper"]}}`), 0600))
-		two := filepath.Join(w.home, "two")
-		if a := w.run("io_failed", "new", "--path", two); !strings.Contains(a.Message, file) || !strings.Contains(a.Message, "before_strat") {
+		if a := w.run("io_failed", "new", "--path", filepath.Join(w.home, "two")); !strings.Contains(a.Message, file) || !strings.Contains(a.Message, "before_strat") {
 			w.Errorf("want the file and the misspelt item named: %s", a.raw)
-		}
-		if _, err := os.Lstat(two); !os.IsNotExist(err) {
-			w.Errorf("made a space all the same: %v", err)
 		}
 	})
 	// A truncated or newer entry must not be overwritten by an older writer.

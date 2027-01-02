@@ -652,10 +652,10 @@ func TestChangingTheLanguageLeavesTheOtherSettings(t *testing.T) {
 		}
 	}
 
-	const damaged = `{"before_start": {"claude": ["gatekeeper"]},`
-	w.settings(damaged)
+	const misspelt = `{"language":"en","before_strat":{"claude":["gatekeeper"]}}`
+	w.settings(misspelt)
 	onSettings().press("right")
-	if got := w.read(file); got != damaged {
-		t.Errorf("a damaged file was written over: %q", got)
+	if got := w.read(file); got != misspelt {
+		t.Errorf("a file with a misspelt item was written over: %q", got)
 	}
 }
