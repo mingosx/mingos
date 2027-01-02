@@ -55,7 +55,7 @@ type Config struct {
 	ZDotDir string // ZDOTDIR
 	// On Windows, the key below HKEY_CURRENT_USER that holds the user's Path.
 	PathKey    string
-	Components string // names to add, "all", or "" to update just what is installed
+	Components string // names or "all", to add or to remove; "": update what is installed, or remove all of mingos
 }
 
 // Outcome is how an install or uninstall ended.
@@ -84,7 +84,10 @@ type Selection struct {
 }
 
 // Selection checks the names before any download is read or run.
-func (c Config) Selection() (Selection, error) {
+func (c Config) Selection() (Selection, error) { return c.selection("mingos install") }
+
+// selection is Selection for the command a wrong name is to be reported of.
+func (c Config) selection(command string) (Selection, error) {
 	s := Selection{config: c}
 	if c.Components == "" || c.Components == "all" {
 		return s, nil
@@ -92,7 +95,7 @@ func (c Config) Selection() (Selection, error) {
 	s.names = strings.Split(c.Components, ",")
 	for _, name := range s.names {
 		if name == "" || !slices.ContainsFunc(c.Places.Programs, func(p layout.Program) bool { return name == p.OptionalName() }) {
-			return Selection{}, cli.WrongLine("mingos install", "invalid component %q: use listed names separated by commas, or all by itself", name)
+			return Selection{}, cli.WrongLine(command, "invalid component %q: use listed names separated by commas, or all by itself", name)
 		}
 	}
 	return s, nil

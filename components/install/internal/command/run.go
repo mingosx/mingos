@@ -42,8 +42,8 @@ func Run(o cli.Output, in Input) int {
 			r, err := runInstall(in, line.Values, o.Terminal)
 			return installOut{o.Identity, r}, err
 		},
-		"uninstall": func(cli.Line) (cli.Result, error) {
-			r, err := runUninstall(in)
+		"uninstall": func(line cli.Line) (cli.Result, error) {
+			r, err := runUninstall(in, line.Values)
 			return uninstallOut{o.Identity, r}, err
 		},
 	})
@@ -77,8 +77,14 @@ type uninstallOut struct {
 	install.UninstallResult
 }
 
-// Human says the same of a mingos that was gone before.
-func (r uninstallOut) Human() string { return ending(r.Stays(), "mingos is uninstalled") }
+// Human says the same of what was gone before.
+func (r uninstallOut) Human() string {
+	end := contract.Name + " is uninstalled"
+	if r.Components != nil {
+		end = "uninstalled " + strings.Join(r.Components, ", ")
+	}
+	return ending(r.Stays(), end)
+}
 
 // ending is what was said, "" when there is nothing, and then how it ended.
 func ending(said, end string) string { return strings.TrimPrefix(said+"\n✓ "+end, "\n") }
@@ -123,11 +129,12 @@ func runInstall(in Input, values map[string]string, terminal bool) (install.Resu
 	})
 }
 
-func runUninstall(in Input) (install.UninstallResult, error) {
+func runUninstall(in Input, values map[string]string) (install.UninstallResult, error) {
 	c, err := config(in)
 	if err != nil {
 		return install.UninstallResult{}, err
 	}
+	c.Components = values[installcontract.Components]
 	return install.Uninstall(c)
 }
 

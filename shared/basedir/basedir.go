@@ -8,6 +8,9 @@
 //
 // Each program builds its own paths on these; the system path fragments and
 // the name of mingos's directory live here and nowhere else.
+//
+// It also finds a folder again by the number the system gives it (FolderID,
+// FolderPath), and tells a bin (InTrash).
 package basedir
 
 import (
@@ -15,10 +18,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 const MarkDir = ".mingos"
 const SystemGit = "/usr/bin/git"
+
+// Defaults reads macOS's preferences.
+const Defaults = "/usr/bin/defaults"
 
 // Names of the environment variables read.
 const (
@@ -89,6 +97,14 @@ func Check(env Env, real string) (canAdd, canCreate bool, err error) {
 		}
 	}
 	return true, true, nil
+}
+
+// InTrash says path lies in the bin of some system. What was thrown away is
+// still there, and answers to its number, yet is not where it was put to use.
+func InTrash(path string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), func(part string) bool {
+		return strings.EqualFold(part, ".Trash") || strings.EqualFold(part, ".Trashes") || strings.EqualFold(part, "$Recycle.Bin")
+	})
 }
 
 // Preserve .. until existing links are resolved. A missing directory

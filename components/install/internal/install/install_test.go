@@ -275,3 +275,40 @@ func TestAnInvalidSelectionInstallsNothing(t *testing.T) {
 		sameTree(t, before, tree(t, dir))
 	}
 }
+
+// Removing one optional component must take its program and manifest alone: the
+// other programs, every component's data and the PATH entry stay, the
+// directories named are the data of what was asked for, and the installed
+// installer, which stays, can do it on Windows too.
+func TestRemovingAComponentTakesItsProgramAndManifestAlone(t *testing.T) {
+	dir := t.TempDir()
+	c := choose(homeIn(t, dir), "blue", "red")
+	c.Components = "blue,red"
+	put(t, c, releaseOf("A"))
+	c.Program = c.installer() // the installed one is what runs this
+	blue, red := filepath.Join(c.own(), "blue"), filepath.Join(c.own(), "red")
+	for _, data := range []string{blue, red} {
+		write(t, filepath.Join(data, "list.jsonl"), "its owner's")
+	}
+	for _, step := range []struct {
+		selection, gone string
+		kept            []string
+	}{
+		{"blue", "mingos-blue", []string{blue}},
+		{"all", "mingos-red", []string{blue, red}},
+	} {
+		want := tree(t, dir)
+		for _, path := range c.program(step.gone).Files() {
+			delete(want, path)
+		}
+		c.Components = step.selection
+		r, err := Uninstall(c)
+		if err != nil || r.Outcome != Uninstalled || !slices.Equal(slices.Sorted(slices.Values(r.KeptDirs)), step.kept) {
+			t.Errorf("%s: %q, %q, %v; want %q and %q", step.selection, r.Outcome, r.KeptDirs, err, Uninstalled, step.kept)
+		}
+		sameTree(t, want, tree(t, dir))
+		if n := c.onPath(t); n != 1 {
+			t.Errorf("%s: the command's directory is %d times on the user's PATH; want once", step.selection, n)
+		}
+	}
+}

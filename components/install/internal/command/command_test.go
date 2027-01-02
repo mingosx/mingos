@@ -6,12 +6,15 @@ package command_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/components/install/internal/command"
+	"github.com/mingosx/mingos/components/install/internal/layout"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/testseal"
@@ -84,5 +87,84 @@ func TestHelpNeedsNoHome(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" && !strings.Contains(out.String(), "install.ps1 -ErrorAction Stop;") {
 		t.Errorf("the line for adding space must stop if the download fails: %s", out.Bytes())
+	}
+}
+
+// Typed wrong, removing one component must remove nothing and lead to the help
+// that writes the whole command, or somebody adds words to the uninstall script
+// and loses all of mingos. Typed right, it ends by saying which component went
+// and where its data stays, not that mingos did.
+func TestUninstallingAComponentByName(t *testing.T) {
+	h := newHome(t)
+	places, err := layout.Resolve(h.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(h.env.Home, ".mingos", "space")
+	var files, gone []string // of the whole install; of space
+	for _, p := range places.Programs {
+		files = append(files, p.Files()...)
+		if p.OptionalName() == "space" {
+			gone = p.Files()
+		}
+	}
+	files = append(files, filepath.Join(data, "spaces.jsonl"))
+	install := func() {
+		for _, path := range files {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	there := func(said string, removed []string) {
+		t.Helper()
+		for _, path := range files {
+			if _, err := os.Lstat(path); (err == nil) == slices.Contains(removed, path) {
+				t.Errorf("%s: %s: %v", said, path, err)
+			}
+		}
+	}
+	run := func(terminal bool, args string) string {
+		t.Helper()
+		var out, errs bytes.Buffer
+		in := command.Input{Args: strings.Fields(args), Base: h.env, Cwd: h.env.Home, Self: places.Programs[0].Path} // the installed installer
+		if code := command.Run(cli.Output{Stdout: &out, Stderr: &errs, Terminal: terminal}, in); code != 0 {
+			t.Errorf("%s exited %d\n%s%s", args, code, out.Bytes(), errs.Bytes())
+		}
+		return strings.TrimSpace(out.String())
+	}
+	install()
+	for _, args := range []string{"uninstall space", "uninstall --components install", "uninstall --components nope", "uninstall --components space,install"} {
+		if f := h.fails(t, strings.Fields(args)...); f.exit != 2 || f.Code != "usage" || !strings.Contains(f.Hint, "mingos uninstall --help") {
+			t.Errorf("%s: exit %d, %+v; want 2, usage and the uninstall's help in the hint", args, f.exit, f)
+		}
+		there(args, nil)
+	}
+	for _, terminal := range []bool{false, true} {
+		if said := run(terminal, "uninstall --help"); !strings.Contains(said, "mingos uninstall --components ") {
+			t.Errorf("terminal %v: the help does not write the whole command:\n%s", terminal, said)
+		}
+	}
+	for _, names := range []string{"space", "all"} {
+		install()
+		var r struct {
+			Outcome  string
+			KeptDirs []string `json:"kept_dirs"`
+		}
+		said := run(false, "uninstall --components "+names)
+		if err := json.Unmarshal([]byte(said), &r); err != nil || r.Outcome != "uninstalled" || !slices.Equal(r.KeptDirs, []string{data}) {
+			t.Errorf("%s: %s (%v); want uninstalled and kept_dirs %s alone", names, said, err, data)
+		}
+		there(names, gone)
+		install()
+		said = run(true, "uninstall --components "+names)
+		last := said[strings.LastIndex(said, "\n")+1:]
+		if !strings.HasPrefix(last, "✓ ") || !strings.Contains(last, "space") || !strings.Contains(last, "uninstalled") || strings.Contains(last, "mingos is") || !strings.Contains(said, data) {
+			t.Errorf("%s: a person reads\n%s\nwant space named last as uninstalled, and %s", names, said, data)
+		}
+		there(names, gone)
 	}
 }
