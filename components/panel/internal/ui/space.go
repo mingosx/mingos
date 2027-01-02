@@ -14,6 +14,7 @@ import (
 	spacecontract "github.com/mingosx/mingos/components/space/contract"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
+	"github.com/mingosx/mingos/shared/settings"
 )
 
 // change has mingos-space run action, then shows the spaces as they now are,
@@ -87,12 +88,21 @@ func (m Model) space(action string, args ...string) (string, error) {
 	return reply.ID, nil
 }
 
-// unreadable says of a file that cannot be read which one it is, and then why:
-// the error's own sentence has the whole path in the middle of it.
-func (m Model) unreadable(say string, err error) error {
+// unreadable says of the settings why they cannot be used, the file's name
+// first: the error's own sentence has the whole path in the middle of it.
+func (m Model) unreadable(err error) error {
 	e, _ := errors.AsType[*cli.Error](err)
-	d, _ := e.Details.(map[string]string) // as cli.IOFailed fills it
-	return fmt.Errorf(say, m.short(d["path"]), d["error"])
+	d, _ := e.Details.(map[string]string) // as settings.Read and cli.IOFailed fill it
+	if d["item"] != "" {
+		return m.unknownWord(d["item"])
+	}
+	return fmt.Errorf(m.say.badSettings, m.short(d["path"]), d["error"])
+}
+
+// unknownWord says the settings have a word, an item or a tool's name, that
+// means nothing here.
+func (m Model) unknownWord(word string) error {
+	return fmt.Errorf(m.say.unknownWord, m.short(settings.File(m.own)), word)
 }
 
 // explain says err in the screen's language where the panel knows its code,

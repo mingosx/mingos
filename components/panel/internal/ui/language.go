@@ -29,7 +29,7 @@ func (m *Model) turnLanguage() {
 		other = english
 	}
 	if err := settings.SetLanguage(m.own, other.code); err != nil {
-		m.notice = m.explain(m.unreadable(m.say.badSettings, err))
+		m.notice = m.explain(m.unreadable(err))
 		return
 	}
 	m.say = other

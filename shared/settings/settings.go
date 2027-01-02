@@ -16,40 +16,57 @@ import (
 	"github.com/mingosx/mingos/shared/language"
 )
 
-// Settings are what the file may say. What it says beyond them is left alone.
+// Settings are all the file may say. Anything else in it is refused: passed
+// over, a misspelt item would leave its check not run, and nobody the wiser.
 type Settings struct {
 	Language string `json:"language"` // "zh" or "en"; "" follows the computer
 	// BeforeStart is, by the program name of an AI tool, the program and its
 	// arguments to run first; the tool starts only if that succeeds.
-	BeforeStart map[string][]string `json:"before_start"`
+	BeforeStart map[string][]string `json:"before_start,omitempty"`
 }
 
-// Read is what the file in own says, nothing when there is no file. A damaged
-// one is an error and never read as empty: a check before a start would be
-// skipped without a word.
+// File is where the settings are, in mingos's own directory own.
+func File(own string) string { return filepath.Join(own, "settings.json") }
+
+// Read is what the file in own says, nothing when there is no file. One it
+// refuses is an error and never read as empty: a check before a start would be
+// skipped without a word. An item it does not know is named in the error's
+// details, for a screen to say it in its own language.
 func Read(own string) (Settings, error) {
-	_, s, err := read(fileIn(own))
-	return s, err
+	var s Settings
+	file := File(own)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &s, json.RejectUnknownMembers(true))
+	}
+	if err == nil {
+		err = s.check()
+	}
+	if bad, ok := errors.AsType[*json.SemanticError](err); ok && bad.Err == json.ErrUnknownName {
+		item := bad.JSONPointer.LastToken()
+		refused := cli.IOFailed("reading", file, fmt.Errorf("unknown item %q", item))
+		refused.Details.(map[string]string)["item"] = item
+		return Settings{}, refused
+	}
+	if err != nil {
+		return Settings{}, cli.IOFailed("reading", file, err)
+	}
+	return s, nil
 }
 
-// SetLanguage writes lang into the file in own: the other items stay, in their
-// order, though laid out anew. A file that Read refuses is not touched.
+// SetLanguage writes lang into the file in own: what else it says is kept,
+// though laid out anew. A file that Read refuses is not touched.
 func SetLanguage(own, lang string) error {
-	file := fileIn(own)
-	data, _, err := read(file)
+	s, err := Read(own)
 	if err != nil {
 		return err
 	}
-	// Only the language has a field of its own: an item with one would be written
-	// ahead of the rest, out of its place.
-	var all struct {
-		Language string         `json:"language"`
-		Rest     jsontext.Value `json:",embed"`
-	}
-	if err = json.Unmarshal(data, &all); err == nil {
-		all.Language = lang
-		data, err = json.Marshal(all, jsontext.WithIndent("  "))
-	}
+	s.Language = lang
+	file := File(own)
+	data, err := json.Marshal(s, jsontext.WithIndent("  "), json.Deterministic(true))
 	if err == nil {
 		err = os.WriteFile(file, append(data, '\n'), 0o600)
 	}
@@ -57,27 +74,6 @@ func SetLanguage(own, lang string) error {
 		return cli.IOFailed("writing", file, err)
 	}
 	return nil
-}
-
-func fileIn(own string) string { return filepath.Join(own, "settings.json") }
-
-// read is what file holds and says; an empty object when there is none.
-func read(file string) ([]byte, Settings, error) {
-	var s Settings
-	data, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return []byte("{}"), s, nil
-	}
-	if err == nil {
-		err = json.Unmarshal(data, &s)
-	}
-	if err == nil {
-		err = s.check()
-	}
-	if err != nil {
-		return nil, Settings{}, cli.IOFailed("reading", file, err)
-	}
-	return data, s, nil
 }
 
 func (s Settings) check() error {

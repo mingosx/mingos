@@ -21,11 +21,11 @@ type words struct {
 	// the keys at the bottom
 	tab, tool, open, off, on, add, del, change, confirm, back, quit string
 
-	location, language, name       string         // name is this language's own
-	verdicts                       [broken]string // what the create page says
-	noTool, noProgram, badSettings string
-	refused                        map[string]string // by the code mingos-space refuses with
-	failure                        FailureWords
+	location, language, name                    string         // name is this language's own
+	verdicts                                    [broken]string // what the create page says
+	noTool, noProgram, badSettings, unknownWord string
+	refused                                     map[string]string // by the code mingos-space refuses with
+	failure                                     FailureWords
 }
 
 // FailureWords are what the command line says when the tool does not start, once
@@ -67,6 +67,7 @@ var chinese = words{
 	noTool:      "没找到 AI 工具（" + strings.Join(toolNames, "、") + "）",
 	noProgram:   "启动前要先跑的程序 %s 找不到，见 settings.json",
 	badSettings: "%s 有问题，改好了再试：%s",
+	unknownWord: "%s 里有不认识的词 %s，改好了再试",
 	refused: map[string]string{
 		spacecontract.UnsafePath.Code: "这里不适合放仓库",
 		spacecontract.NotEmpty.Code:   "原来的位置里现在有别的东西，没有动它",
@@ -99,6 +100,7 @@ var english = words{
 	noTool:      "No AI tool found (" + strings.Join(toolNames, ", ") + ")",
 	noProgram:   "The program to run before the start, %s, is not found. See settings.json",
 	badSettings: "%s has a problem. Fix it, then try again: %s",
+	unknownWord: "%s has a word mingos does not know: %s. Fix it, then try again",
 	refused: map[string]string{
 		spacecontract.UnsafePath.Code: "Not a good place for a space",
 		spacecontract.NotEmpty.Code:   "There are other files at its place now. They are left alone",

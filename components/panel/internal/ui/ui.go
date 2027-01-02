@@ -6,6 +6,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,7 +84,7 @@ func New(in Input) (Model, error) {
 	if err != nil {
 		return Model{}, cli.BaseDirUnknown(err)
 	}
-	set, _ := settings.Read(own) // a damaged file is told of when something is to be started
+	set, _ := settings.Read(own) // a refused file is told of when something is to be started
 	m := Model{in: in, own: own, say: english, picked: map[string]string{}, cursor: addRow}
 	if set.Lang(in.Env) == "zh" {
 		m.say = chinese
@@ -296,7 +297,14 @@ func (m *Model) prepare(r row) (*Start, error) {
 	t := m.tools[m.toolOf(r.ID)]
 	set, err := settings.Read(m.own)
 	if err != nil {
-		return nil, m.unreadable(m.say.badSettings, err)
+		return nil, m.unreadable(err)
+	}
+	// Every tool named, not only the one to start: a misspelt name is looked up by
+	// nothing and would pass for no check at all.
+	for _, program := range slices.Sorted(maps.Keys(set.BeforeStart)) {
+		if !slices.ContainsFunc(aitool.Tools, func(known aitool.Tool) bool { return known.Program == program }) {
+			return nil, m.unknownWord(program)
+		}
 	}
 	start := &Start{Name: t.Name, Path: t.path, Dir: r.Path, Failure: m.say.failure}
 	if check := set.BeforeStart[t.Program]; check != nil {
