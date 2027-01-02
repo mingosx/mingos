@@ -182,10 +182,10 @@ func (w world) space(name string) (id, path string) {
 // listed is where each registered space is, by its ID; "" for a lost one.
 func (w world) listed() map[string]string {
 	w.Helper()
-	spaces, err := spacecontract.List(w.base(), w.input(w.home).Context)
+	all, err := spacecontract.All(w.base(), w.input(w.home).Context)
 	w.check(err)
 	at := map[string]string{}
-	for _, s := range spaces {
+	for _, s := range all.Enabled() {
 		at[s.ID] = ""
 		if !s.Missing {
 			at[s.ID] = s.Path
@@ -345,15 +345,17 @@ func (s *screen) to(name string) {
 }
 
 // Whoever only looks must find his files as he left them. A damaged tools.jsonl
-// or a broken checkout to stand in must not keep him from looking.
-func TestLookingAroundWritesNothing(t *testing.T) {
+// or a broken checkout to stand in must not keep him from looking, and what he
+// then does must not write that tools.jsonl over.
+func TestHisFilesAreLeftAsTheyWere(t *testing.T) {
 	w := newWorld(t)
 	w.space("willow")
 	off, _ := w.space("harbor")
 	w.run("remove", off)
 	_, renamed := w.space("quartz")
 	w.check(os.Rename(renamed, renamed+"-renamed"))
-	w.write(filepath.Join(w.home, ".mingos/panel/tools.jsonl"), "{")
+	choices := filepath.Join(w.home, ".mingos/panel/tools.jsonl")
+	w.write(choices, "{")
 	checkout := filepath.Join(w.home, "checkout")
 	w.write(filepath.Join(checkout, ".git"), "gitdir: "+filepath.Join(w.home, "gone")+"\n")
 	before := w.tree(w.home)
@@ -367,6 +369,17 @@ func TestLookingAroundWritesNothing(t *testing.T) {
 		t.Error("esc does not leave")
 	}
 	w.unchanged(w.home, before)
+
+	s = w.open(w.home)
+	s.to("willow")
+	s.press("right")
+	if !strings.Contains(s.row("willow"), "Codex") {
+		t.Errorf("the tool cannot be changed beside a damaged tools.jsonl:\n%s", s.text())
+	}
+	s.press("enter")
+	if got := w.read(choices); !s.quit || got != "{" {
+		t.Errorf("want the tool started and the damaged tools.jsonl as it was; started: %t, it reads %q", s.quit, got)
+	}
 }
 
 // Switching a space off and on must not reorder the list under the user's eyes,
@@ -409,31 +422,73 @@ func TestASpaceSwitchedOffAndOnStaysAsAndWhereItWas(t *testing.T) {
 	w.unchanged(harbor, before)
 }
 
-// A space moved where nothing finds it must not be lost to the user who stands
-// in it; its new place is written once he enters it, not for having looked.
-func TestALostSpaceOneStandsInIsTakenBack(t *testing.T) {
+// A space nothing finds once it is moved is lost to its user: entering it must
+// write where it is, and only looking must write nothing.
+func TestOnlyEnteringASpaceWritesWhereItIs(t *testing.T) {
 	w := newWorld(t)
 	id, path := w.space("willow")
 	// As registered before folder numbers were recorded: no system finds it moved.
 	quoted, err := json.Marshal(path)
 	w.check(err)
-	w.write(w.registry(), fmt.Sprintf(`{"min_reader_version":1,"min_writer_version":1,"action":"add","id":%q,"path":%s}`+"\n", id, quoted))
+	old := fmt.Sprintf(`{"min_reader_version":1,"min_writer_version":1,"action":"add","id":%q,"path":%s}`+"\n", id, quoted)
+	w.write(w.registry(), old)
+	before := w.tree(path)
+	linux := runtime.GOOS == "linux" // where folders are given no number
+	s := w.open(w.home)
+	if got := w.read(w.registry()); got != old {
+		t.Errorf("only looking wrote to the list: %q", got)
+	}
+	s.to("willow")
+	s.press("enter")
+	lines := 2 // the one it had, and one with the number
+	if linux {
+		lines = 1
+	}
+	entered := w.read(w.registry())
+	if !s.quit || !strings.HasPrefix(entered, old) || strings.Count(entered, "\n") != lines {
+		t.Errorf("entering: started: %t; want %d lines on the list, the old one first, got %q", s.quit, lines, entered)
+	}
+	w.unchanged(path, before)
+
 	moved := filepath.Join(w.home, "larch")
 	w.check(os.Rename(path, moved))
-	before := w.read(w.registry())
+	s = w.open(w.home)
+	switch {
+	case linux:
+		if s.mark("willow") != "○" {
+			t.Errorf("with no folder number, want it shown as lost once renamed:\n%s", s.text())
+		}
+	case s.mark("larch") != "✔":
+		t.Errorf("entered once, it is not found after a rename:\n%s", s.text())
+	default:
+		s.press("enter")
+		if got := w.read(w.registry()); !s.quit || got != entered {
+			t.Errorf("a renamed space: started: %t; want nothing written, the list reads %q", s.quit, got)
+		}
+	}
+
+	w.write(w.registry(), old)
 	outside := w.open(w.home)
 	if outside.mark("willow") != "○" {
 		t.Errorf("seen from outside it is not shown as lost:\n%s", outside.text())
 	}
 	// With nothing else listed, enter must not put an empty space where it was.
 	outside.press("enter")
-	if _, err := os.Lstat(path); !os.IsNotExist(err) || w.read(w.registry()) != before {
+	if _, err := os.Lstat(path); !os.IsNotExist(err) || w.read(w.registry()) != old {
 		t.Errorf("enter from outside made a space again at %s (%v)", path, err)
 	}
-	s := w.open(filepath.Join(moved, "Projects"))
-	if !strings.Contains(s.cursor(), "larch") || s.mark("larch") != "✔" || w.read(w.registry()) != before {
+	s = w.open(filepath.Join(moved, "Projects"))
+	if !strings.Contains(s.cursor(), "larch") || s.mark("larch") != "✔" || w.read(w.registry()) != old {
 		t.Errorf("want the cursor on larch, shown ✔, and nothing written:\n%s", s.text())
 	}
+	// Registering it anew is no condition for entering it.
+	w.register(spacecontract.Name, filepath.Join(t.TempDir(), "gone.exe"))
+	s.press("enter")
+	if !s.quit || w.read(w.registry()) != old {
+		t.Errorf("want the tool started though add cannot run, and the list as it was:\n%s", s.text())
+	}
+	w.register(spacecontract.Name, spaceProgram())
+	s = w.open(filepath.Join(moved, "Projects"))
 	s.press("enter")
 	if !s.quit {
 		t.Errorf("enter does not start:\n%s", s.text())
@@ -731,4 +786,23 @@ func TestUninstallingSpacesLeavesThemAndStaysOnThePage(t *testing.T) {
 	}
 	w.unchanged(willow, space)
 	w.unchanged(data, list)
+}
+
+// A component the panel's table misses cannot be seen there, and nothing else
+// tells of it.
+func TestThePanelListsEveryComponentOfTheRepository(t *testing.T) {
+	contracts, _ := filepath.Glob("../../../*/contract") // before newWorld leaves this directory
+	w := newWorld(t)
+	optional := 0
+	for _, dir := range contracts {
+		if name := filepath.Base(filepath.Dir(dir)); name != installcontract.Name {
+			w.register(name, spaceProgram()) // registered is all it has to be
+			optional++
+		}
+	}
+	s := w.open(w.home)
+	s.press("tab")
+	if strings.Count(s.text(), "✔") != optional || strings.Contains(s.text(), "○") {
+		t.Errorf("want the %d optional components of components/ listed, and no other:\n%s", optional, s.text())
+	}
 }

@@ -16,7 +16,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -215,9 +214,9 @@ func sum(t *testing.T, release string) {
 	write(t, filepath.Join(release, "SHA256SUMS"), sums)
 }
 
-// installed is a temporary home with mingos installed from a release of four
-// programs, and two spaces in it, willow and harbor. tools is first on the PATH
-// of env.
+// installed is a temporary home with mingos installed from a release of the
+// repository's programs, and two spaces in it, willow and harbor. tools is first
+// on the PATH of env.
 func installed(t *testing.T) (home, release, tools string, env []string) {
 	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -226,15 +225,13 @@ func installed(t *testing.T) (home, release, tools string, env []string) {
 	}
 	release, tools = t.TempDir(), t.TempDir()
 
-	programs := []string{"root/cmd/mingos", "components/install/cmd/mingos-install", "components/space/cmd/mingos-space", "components/panel/cmd/mingos-panel"}
-	build := []string{"build", "-buildvcs=false", "-o", release + "/"}
-	for _, p := range programs {
-		build = append(build, "github.com/mingosx/mingos/"+p)
+	succeed(t, append(os.Environ(), "GOTOOLCHAIN=local"), "go", "build", "-buildvcs=false", "-o", release+"/", "github.com/mingosx/mingos/...")
+	programs, err := filepath.Glob(filepath.Join(release, "*"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	succeed(t, append(os.Environ(), "GOTOOLCHAIN=local"), "go", build...)
 	for _, p := range programs {
-		built := filepath.Join(release, path.Base(p))
-		if err := os.Rename(built, built+system); err != nil {
+		if err := os.Rename(p, p+system); err != nil {
 			t.Fatal(err)
 		}
 	}
