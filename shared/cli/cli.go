@@ -23,7 +23,8 @@ import (
 // Version is the version every mingos program carries.
 const Version = "0.5.0"
 
-// Product is the name the panel shows at its top.
+// Product is the product's name, not the command's: the Claude Code plugin goes
+// by it too, and the panel shows it at its top.
 const Product = "luban"
 
 // Identity is what every output of a program says about the program itself;

@@ -51,8 +51,9 @@ at: no two of one release do, but one that an older release left may.
 - The arguments: the word, then everything after it, unchanged. `--help` and
   `--version` typed before the word come right after it.
 - `mingos` typed alone, with stdout a terminal: the default word, as if it had
-  been typed; of several, the first by the manifest's file name. With none, and
-  anywhere else, the root answers as before.
+  been typed; of several, the first by the manifest's file name. With no default
+  word the root prints its help and exits 2. With stdout anything else, a bare
+  `mingos` is the error `usage`, default word or not.
 - The caller's environment, streams and working directory. On macOS and Linux
   the root becomes the component; on Windows it waits for it and exits with its
   exit code.

@@ -57,7 +57,7 @@ func (r result) Human() string {
 }
 
 func Run(o cli.Output, in Input) int {
-	own, _ := basedir.Mingos(in.Base) // List reports a missing home only when running an action.
+	own, _ := basedir.Mingos(in.Base) // All reports a missing home only when running an action.
 	locate := func(l cli.Line) (cli.Result, error) {
 		s, err := spacecontract.Locate(in.Base, in.Context, l.Values["--space"], l.Argument)
 		return result{Identity: o.Identity, Action: l.Word, Space: s}, err

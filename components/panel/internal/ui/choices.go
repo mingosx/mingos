@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"os"
 	"path/filepath"
 
 	panelcontract "github.com/mingosx/mingos/components/panel/contract"
@@ -35,15 +34,14 @@ func readChoices(file string) ([]choice, error) {
 
 // remember notes the choice down, unless the file ends with it already. One
 // that cannot be written is given up: it must not keep anyone from a tool. A
-// file that still cannot be read is started anew.
+// file that cannot be read is left as it is, neither removed nor added to, so
+// that nothing in it is lost.
 func (m *Model) remember(id, program string) {
 	m.picked[id] = program
 	file := ChoicesFile(m.own)
 	c := choice{Version: jsonl.Version{Reader: 1, Writer: 1}, ID: id, Tool: program}
 	list, err := readChoices(file)
-	if err != nil {
-		_ = os.Remove(file)
-	} else if len(list) > 0 && list[len(list)-1] == c {
+	if err != nil || len(list) > 0 && list[len(list)-1] == c {
 		return
 	}
 	_ = jsonl.Append(file, c)

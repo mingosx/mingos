@@ -17,8 +17,8 @@ import (
 // help is what --help says of the installer; places are left out when a base
 // directory cannot be found.
 func help(base basedir.Env) cli.Help {
-	options := "Optional components: " + strings.Join(layout.Options(), ", ") +
-		". Use comma-separated names or all by itself.\nThe usual line installs the core and updates registered components.\nTo add " + spacecontract.Name + " (requires Git), run\n" + installcontract.InstallLineWith(spacecontract.Name) +
+	options := "Optional components:\n  " + strings.Join(layout.Options(), "\n  ") +
+		"\nUse comma-separated names or all by itself.\nThe usual line installs the core and updates registered components.\nTo add " + spacecontract.Name + " (requires Git), run\n" + installcontract.InstallLineWith(spacecontract.Name) +
 		"\nTo remove " + spacecontract.Name + " alone, leaving its data, run\nmingos uninstall --components " + spacecontract.Name
 	h := cli.Help{
 		About:       "Installs, updates and uninstalls mingos.\n" + options,

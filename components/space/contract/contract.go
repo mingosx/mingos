@@ -91,12 +91,6 @@ type Registry []Space
 
 func RegistryFile(own string) string { return filepath.Join(own, Name, "spaces.jsonl") }
 
-// List is every registered space, as All has them.
-func List(base basedir.Env, c Context) (Registry, error) {
-	all, err := All(base, c)
-	return all.Enabled(), err
-}
-
 // All is every space on file, those removed from the list too and marked Off,
 // in the order first registered, each where it is now (Find).
 func All(base basedir.Env, c Context) (Registry, error) {
@@ -326,14 +320,14 @@ func (r Registry) choose(c Context, id, role string) (Space, error) {
 
 // Locate returns the root or a role's folder. An explicit ID always wins.
 func Locate(base basedir.Env, c Context, id, role string) (Space, error) {
-	r, err := List(base, c)
+	all, err := All(base, c)
 	if err != nil {
 		return Space{}, err
 	}
 	if role != "" && !slices.Contains(roles, role) {
 		return Space{}, cli.WrongLine("mingos space folder", "unknown role %q", role)
 	}
-	s, err := r.choose(c, id, role)
+	s, err := all.Enabled().choose(c, id, role)
 	if err != nil || role == "" {
 		return s, err
 	}
