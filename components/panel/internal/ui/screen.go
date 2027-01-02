@@ -175,19 +175,21 @@ func arrows(nameWidth, valueWidth int) (left, right int) {
 	return left, left + arrowWidth + valueWidth
 }
 
-// entry is a line the cursor can be on: pointer, mark, name, and a value in the
-// room between its arrows, which show when it can be switched here. The columns
-// have set widths, so that nothing moves when a value changes.
+// entry is a line the cursor can be on: pointer, mark, name, and a value centred
+// between its arrows, which show when it can be switched here. The columns have
+// set widths, and the value keeps its place with or without the arrows, so that
+// nothing moves when a value changes or the cursor passes.
 func entry(here bool, mark, name string, nameWidth int, value string, valueWidth int, switchable bool) string {
 	pointer, gap := "  ", strings.Repeat(" ", nameWidth-ansi.StringWidth(name)+nameGap)
 	if here {
 		pointer, name = hot("❯")+" ", hot(name)
 	}
-	after := strings.Repeat(" ", valueWidth-ansi.StringWidth(value))
+	spare := valueWidth - ansi.StringWidth(value)
+	before, after := strings.Repeat(" ", spare/2), strings.Repeat(" ", spare-spare/2) // the odd column on the right
 	if here && switchable {
-		value = dim("< ") + hot(value) + after + dim(" >")
+		value = dim("< ") + before + hot(value) + after + dim(" >")
 	} else {
-		value = "  " + dim(value) + after + "  "
+		value = "  " + before + dim(value) + after + "  "
 	}
 	return pointer + mark + " " + name + gap + value
 }
