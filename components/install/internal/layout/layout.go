@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	installcontract "github.com/mingosx/mingos/components/install/contract"
+	panelcontract "github.com/mingosx/mingos/components/panel/contract"
 	spacecontract "github.com/mingosx/mingos/components/space/contract"
 	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/basedir"
@@ -83,6 +84,7 @@ func components(bin string) []Program {
 	return []Program{
 		component(bin, installcontract.Name, installcontract.Words),
 		component(bin, spacecontract.Name, spacecontract.Words),
+		component(bin, panelcontract.Name, panelcontract.Words),
 	}
 }
 

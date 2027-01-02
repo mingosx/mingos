@@ -38,17 +38,16 @@ var mingos = sync.OnceValue(func() string {
 		panic(err)
 	}
 	path := filepath.Join(built, "mingos")
-	if out, err := goTool(built, "build", "-o", path, ".").CombinedOutput(); err != nil {
+	if out, err := goTool("build", "-o", path, ".").CombinedOutput(); err != nil {
 		panic(fmt.Sprintf("building the root: %v\n%s", err, out))
 	}
 	return path
 })
 
-// goTool is go on this package. Its module cache is named, below dir: go
-// has no home to look for it in.
-func goTool(dir string, args ...string) *exec.Cmd {
+// goTool is go on this package.
+func goTool(args ...string) *exec.Cmd {
 	cmd := exec.Command("go", args...)
-	cmd.Env = append(os.Environ(), "GOMODCACHE="+filepath.Join(dir, "mod"), "GOFLAGS=-buildvcs=false", "GOTOOLCHAIN=local")
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false", "GOTOOLCHAIN=local")
 	return cmd
 }
 

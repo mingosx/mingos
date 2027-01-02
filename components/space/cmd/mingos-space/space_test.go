@@ -47,7 +47,7 @@ func (w spaceWorld) command(bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append(os.Environ(), "HOME="+w.home, "USERPROFILE="+w.home, "LOCALAPPDATA="+w.home,
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GOMODCACHE="+filepath.Join(w.home, "mod"), "GOTOOLCHAIN=local")
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GOTOOLCHAIN=local")
 	return cmd
 }
 
@@ -711,6 +711,29 @@ func TestSpace(t *testing.T) {
 		if got := w.run("", "folder", "reminders").Path; want != "" && filepath.Base(got) != want {
 			w.Errorf("new without --language made %s; want a folder %s", got, want)
 		}
+	})
+	// Folder names stay as they are made. In another language than the one chosen
+	// in the settings, or guessed when those cannot be read, the user renames the
+	// folders one by one.
+	test("chosen_language", func(w spaceWorld, _ string) {
+		w.system = true // new is left without --language
+		file := filepath.Join(w.home, ".mingos/settings.json")
+		w.check(os.Mkdir(filepath.Dir(file), 0755))
+		// Both, so that one of them is not what the computer would give anyway.
+		for language, folder := range map[string]string{"zh": "待办", "en": "Reminders"} {
+			w.check(os.WriteFile(file, []byte(`{"language":"`+language+`"}`), 0600))
+			id := w.run("", "new", "--path", filepath.Join(w.home, language)).ID
+			if got := w.run("", "folder", "reminders", "--space", id).Path; filepath.Base(got) != folder {
+				w.Errorf("with %s chosen, new made %s; want a folder %s", language, got, folder)
+			}
+		}
+		w.check(os.WriteFile(file, []byte("{"), 0600))
+		before, other := w.tree(w.home), filepath.Join(w.home, "other")
+		if a := w.run("io_failed", "new", "--path", other); !strings.Contains(a.Message, file) {
+			w.Errorf("missing damaged path: %s", a.raw)
+		}
+		w.preserved(w.home, before, false)
+		w.run("", "new", "--path", other, "--language", "en")
 	})
 	// A truncated or newer entry must not be overwritten by an older writer.
 	test("registry", func(w spaceWorld, root string) {

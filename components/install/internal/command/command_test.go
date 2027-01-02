@@ -101,11 +101,14 @@ func TestUninstallingAComponentByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := filepath.Join(h.env.Home, ".mingos", "space")
-	var files, gone []string // of the whole install; of space
+	var files, space, optional []string // of the whole install; of space; of every optional component
 	for _, p := range places.Programs {
 		files = append(files, p.Files()...)
+		if p.OptionalName() != "" {
+			optional = append(optional, p.Files()...)
+		}
 		if p.OptionalName() == "space" {
-			gone = p.Files()
+			space = p.Files()
 		}
 	}
 	files = append(files, filepath.Join(data, "spaces.jsonl"))
@@ -148,7 +151,7 @@ func TestUninstallingAComponentByName(t *testing.T) {
 			t.Errorf("terminal %v: the help does not write the whole command:\n%s", terminal, said)
 		}
 	}
-	for _, names := range []string{"space", "all"} {
+	for names, gone := range map[string][]string{"space": space, "all": optional} {
 		install()
 		var r struct {
 			Outcome  string

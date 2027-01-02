@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/mingosx/mingos/shared/testseal"
@@ -28,6 +29,7 @@ func TestTheSealedHomeCannotBeWrittenInto(t *testing.T) {
 	for _, name := range homes {
 		t.Setenv(name, writable)
 	}
+	t.Setenv("GOMODCACHE", "") // as on most computers
 	t.Setenv("XDG_DATA_HOME", writable)
 	t.Setenv("GITHUB_TOKEN", "fake-token")
 	path := os.Getenv("PATH")
@@ -45,6 +47,11 @@ func TestTheSealedHomeCannotBeWrittenInto(t *testing.T) {
 		if v, ok := os.LookupEnv(name); ok {
 			t.Errorf("%s = %q reached the tests", name, v)
 		}
+	}
+	// A test builds programs with the modules already here, and downloads none
+	// into the real cache.
+	if dir := os.Getenv("GOMODCACHE"); !filepath.IsAbs(dir) || strings.HasPrefix(dir, os.Getenv("HOME")) || os.Getenv("GOPROXY") != "off" {
+		t.Errorf("GOMODCACHE = %q, GOPROXY = %q; want the cache outside the sealed home, and off", dir, os.Getenv("GOPROXY"))
 	}
 	if got := os.Getenv("PATH"); got != path {
 		t.Errorf("PATH = %q; want it kept, %q", got, path)

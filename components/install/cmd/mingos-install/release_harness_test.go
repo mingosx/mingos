@@ -124,9 +124,8 @@ func build(name, path, more string) (release, error) {
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = src
 		// git is told its repository: walking up it could find the real one.
-		// go has no home to keep its module cache in.
 		cmd.Env = append(os.Environ(), "GIT_DIR="+filepath.Join(src, ".git"), "GIT_WORK_TREE="+src,
-			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GOMODCACHE="+filepath.Join(top, "mod"), "GOTOOLCHAIN=local")
+			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GOTOOLCHAIN=local")
 		said, err := cmd.CombinedOutput()
 		if err != nil {
 			return release{}, fmt.Errorf("%q: %v\n%s", args, err, said)
