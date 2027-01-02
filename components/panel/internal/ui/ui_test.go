@@ -499,7 +499,9 @@ func TestADamagedRegistryIsNamed(t *testing.T) {
 
 // What cannot start is told in the panel, which stays: gone from the screen with
 // no tool it would say nothing. Nor may a space one has pulled run a program of
-// its own on this computer in the name of the user's check.
+// its own on this computer in the name of the user's check. A word misspelt in the
+// settings is told too: passed over, the check is silently not run, and it is the
+// user's account that pays.
 func TestWhatCannotStartIsToldInThePanel(t *testing.T) {
 	const checked = `{"language":"en","before_start":{"claude":["gatekeeper"]}}`
 	// No name holds what its row looks for: a name is part of the temporary paths,
@@ -508,6 +510,9 @@ func TestWhatCannotStartIsToldInThePanel(t *testing.T) {
 		{"the program only in the space", checked, "space", "gatekeeper"},
 		{"damaged settings", "{", "", "settings.json"},
 		{"the program on PATH", checked, "tools", ""},
+		{"a misspelt item", `{"language":"en","before_strat":{"claude":["gatekeeper"]}}`, "tools", "before_strat"},
+		{"a misspelt tool", `{"language":"en","before_start":{"cluade":["gatekeeper"]}}`, "tools", "cluade"},
+		{"a check for a tool not installed", `{"language":"en","before_start":{"agy":["gatekeeper"]}}`, "tools", ""},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			w := newWorld(t)
@@ -527,8 +532,8 @@ func TestWhatCannotStartIsToldInThePanel(t *testing.T) {
 				if !s.quit {
 					t.Errorf("enter does not start:\n%s", s.text())
 				}
-			} else if s.quit || !strings.Contains(s.text(), r.says) {
-				t.Errorf("want the panel to stay and name %s:\n%s", r.says, s.text())
+			} else if s.quit || !strings.Contains(s.text(), r.says) || !strings.Contains(s.text(), "settings.json") {
+				t.Errorf("want the panel to stay and show %q and settings.json:\n%s", r.says, s.text())
 			}
 		})
 	}
@@ -611,17 +616,13 @@ func TestChangingTheLanguageLeavesTheOtherSettings(t *testing.T) {
 	}
 
 	const en, zh = `"language":"en"`, `"language":"zh"`
-	// As written by hand, in no order a program would give them, and with a
-	// number a float rounds.
+	// As written by hand, in no order a program would give them.
 	const named = `{
-  "zoom": 9007199254740993,
   "before_start": {"claude": ["gatekeeper", "--strict"]},
-  "language": "en",
-  "editor": {"tabs": {"width": 4}}
+  "language": "en"
 }
 `
 	const unnamed = `{
-  "zoom": 9007199254740993,
   "before_start": {"claude": ["gatekeeper", "--strict"]}
 }
 `
