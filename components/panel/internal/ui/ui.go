@@ -1,5 +1,5 @@
-// Package ui is the panel's screen: the list of spaces, what each key and click
-// does there, and what is to be started once the screen is gone. It reads the
+// Package ui is the panel's screen: its pages, what each key and click does
+// there, and what is to be started once the screen is gone. It reads the
 // registry of spaces and changes it only by running mingos-space.
 package ui
 
@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	spacecontract "github.com/mingosx/mingos/components/space/contract"
+	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/aitool"
 	"github.com/mingosx/mingos/shared/basedir"
 	"github.com/mingosx/mingos/shared/cli"
@@ -35,6 +36,12 @@ type Start struct {
 	Failure FailureWords // to say if the tool does not start after all
 }
 
+// The pages, in the order of their tabs.
+const (
+	spacesTab = iota
+	settingsTab
+)
+
 // Model is the screen and where its cursor is.
 type Model struct {
 	in     Input
@@ -42,8 +49,10 @@ type Model struct {
 	say    words
 	tools  []installed
 	picked map[string]string // the program of the tool last chosen for a space, by ID
+	tab    int               // the page shown
 	rows   []row             // the spaces, the invalid ones last
-	cursor int               // the row it is on; -1 on none
+	cursor int               // the row it is on, or addRow
+	form   *form             // the create page, open in place of the list; nil when it is not
 	notice string            // what is to be told, until the next key
 
 	width, height int
@@ -72,7 +81,7 @@ func New(in Input) (Model, error) {
 		return Model{}, cli.BaseDirUnknown(err)
 	}
 	set, _ := settings.Read(own) // a damaged file is told of when something is to be started
-	m := Model{in: in, own: own, say: english, picked: map[string]string{}, cursor: -1}
+	m := Model{in: in, own: own, say: english, picked: map[string]string{}, cursor: addRow}
 	if set.Lang(in.Env) == "zh" {
 		m.say = chinese
 	}
@@ -90,6 +99,10 @@ func New(in Input) (Model, error) {
 	if err != nil {
 		return Model{}, err
 	}
+	if len(m.rows) == 0 { // nothing to choose from yet: make one
+		m.openForm(contract.Name)
+		return m, nil
+	}
 	// The cursor opens on the space stood in, else the one left last, else the
 	// first. Never on an invalid one: enter would make a space there.
 	for _, id := range []string{here, last} {
@@ -98,7 +111,7 @@ func New(in Input) (Model, error) {
 			return m, nil
 		}
 	}
-	if len(m.rows) > 0 && !m.rows[0].invalid() {
+	if !m.rows[0].invalid() {
 		m.cursor = 0
 	}
 	return m, nil
@@ -115,13 +128,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
-		cmd = m.press(msg.String())
+		cmd = m.press(msg.String(), msg.Text)
+	case tea.PasteMsg:
+		if m.tab == spacesTab && m.form != nil {
+			m.notice = ""
+			m.write(m.dropped(m.form.typed, msg.Content))
+		}
 	case tea.MouseWheelMsg:
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			cmd = m.press("up")
+			cmd = m.press("up", "")
 		case tea.MouseWheelDown:
-			cmd = m.press("down")
+			cmd = m.press("down", "")
 		}
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
@@ -131,20 +149,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// press does what key does where the cursor is.
-func (m *Model) press(key string) tea.Cmd {
+// press does what key does on the page shown; typed is the text it stands for,
+// "" when none.
+func (m *Model) press(key, typed string) tea.Cmd {
 	m.notice = ""
+	tabs := len(m.tabNames())
 	switch {
-	case key == "ctrl+c" || key == "esc":
+	case key == "ctrl+c":
 		return tea.Quit
+	case key == "esc":
+		return m.back()
+	case key == "tab":
+		m.tab = (m.tab + 1) % tabs
+	case key == "shift+tab":
+		m.tab = (m.tab + tabs - 1) % tabs
+	case m.tab == settingsTab:
+		if key == "left" || key == "right" {
+			m.turnLanguage()
+		}
+	case m.form != nil:
+		m.edit(key, typed)
 	case key == "up":
 		m.move(-1)
 	case key == "down":
 		m.move(1)
-	case m.cursor >= 0:
+	case m.cursor != addRow:
 		return m.act(m.rows[m.cursor], key)
+	case key == "enter" || key == "space":
+		m.openForm("")
 	}
 	return nil
+}
+
+// back leaves the create page for the list, and else the screen. With no space
+// at all there is no list behind that page.
+func (m *Model) back() tea.Cmd {
+	if m.tab == spacesTab && m.form != nil && len(m.rows) > 0 {
+		m.form = nil
+		return nil
+	}
+	return tea.Quit
 }
 
 // act does what key does to the space r.
@@ -172,39 +216,54 @@ func (m *Model) act(r row, key string) tea.Cmd {
 	return nil
 }
 
-// click moves the cursor to the row clicked on. On its mark it is space as
-// well, and on an arrow beside the tool it is that arrow.
+// click does what is drawn where it lands. A tab shows its page. A row takes
+// the cursor, and there its mark is space; an arrow beside a value is that
+// arrow key.
 func (m *Model) click(x, y int) tea.Cmd {
 	lines := m.screen()
-	if y >= len(lines) || lines[y].row < 0 {
+	if y >= len(lines) {
 		return nil
 	}
-	was := m.cursor
-	m.cursor, m.notice = lines[y].row, ""
-	left, right := m.arrows()
-	switch {
-	case x == markColumn:
-		return m.press("space")
-	case was != m.cursor: // the arrows show on the cursor's row alone
-	case x >= left && x < left+arrowWidth:
-		return m.press("left")
-	case x >= right && x < right+arrowWidth:
-		return m.press("right")
+	switch row := lines[y].row; {
+	case row == tabRow:
+		if i := m.tabAt(x); i >= 0 {
+			m.tab, m.notice = i, ""
+		}
+	case row == languageRow:
+		name, value := languageColumns()
+		return m.arrow(x, name, value)
+	case row == addRow || row >= 0:
+		was := m.cursor
+		m.cursor, m.notice = row, ""
+		switch {
+		case x == markColumn:
+			return m.press("space", "")
+		case was == row && row >= 0: // the arrows show on the cursor's row alone
+			name, value := m.columns()
+			return m.arrow(x, name, value)
+		}
 	}
 	return nil
 }
 
-// move steps the cursor, round from either end; from nowhere it goes to the
-// first row, or the last.
+// arrow presses the arrow at column x, if one is there beside a value in
+// columns of these widths.
+func (m *Model) arrow(x, nameWidth, valueWidth int) tea.Cmd {
+	left, right := arrows(nameWidth, valueWidth)
+	switch {
+	case x >= left && x < left+arrowWidth:
+		return m.press("left", "")
+	case x >= right && x < right+arrowWidth:
+		return m.press("right", "")
+	}
+	return nil
+}
+
+// move steps the cursor, round from either end; the line that makes a space is
+// the one above the first row.
 func (m *Model) move(by int) {
-	n := len(m.rows)
-	if n == 0 {
-		return
-	}
-	if m.cursor < 0 && by < 0 {
-		m.cursor = 0
-	}
-	m.cursor = (m.cursor + by + n) % n
+	n := len(m.rows) + 1
+	m.cursor = (m.cursor+1+by+n)%n - 1
 }
 
 // toolOf is the index of the space's tool: the one last chosen for it while

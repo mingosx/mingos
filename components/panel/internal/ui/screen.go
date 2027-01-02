@@ -9,19 +9,27 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
-// line is a line of the screen; row is the space on it, -1 when there is none.
+// line is a line of the screen; row says what is on it: the space at that index,
+// or one of these.
 type line struct {
 	text string
 	row  int
 }
 
-func plain(text string) line { return line{text, -1} }
+const (
+	addRow      = -1 - iota // the line that makes a space
+	noRow                   // nothing for the cursor or a click
+	tabRow                  // the tabs
+	languageRow             // the one of the settings page
+	inputRow                // where the location is typed
+)
 
-// The columns of a row that take a click: pointer, mark, name, then the tool
+func plain(text string) line { return line{text, noRow} }
+
+// The columns of a row that take a click: pointer, mark, name, then the value
 // between its arrows.
 const (
 	markColumn = 2
@@ -35,27 +43,35 @@ const (
 func (m Model) View() tea.View {
 	lines := m.screen()
 	text := make([]string, len(lines))
-	for i, l := range lines {
-		text[i] = l.text
+	var cursor *tea.Cursor
+	for y, l := range lines {
+		text[y] = l.text
+		// The terminal's own cursor stands where the typing goes, so that an input
+		// method shows what it composes there. A steady one: Bubble Tea does not
+		// put a blinking block back when it leaves.
+		if l.row == inputRow {
+			cursor = &tea.Cursor{Position: tea.Position{X: ansi.StringWidth(l.text), Y: y}}
+		}
 	}
 	v := tea.NewView(strings.Join(text, "\n"))
-	v.AltScreen, v.MouseMode = true, tea.MouseModeCellMotion
+	v.AltScreen, v.MouseMode, v.Cursor = true, tea.MouseModeCellMotion, cursor
 	return v
 }
 
-// screen is every line as shown: the tabs, the list, what is to be told and the
-// keys. A list too long for the window scrolls with the cursor, and a low
-// window gives up its blank lines before anything else.
+// low says the window gives up its blank lines and headings before anything else.
+func (m Model) low() bool { return m.height > 0 && m.height < 10 }
+
+// screen is every line as shown: the tabs, the page, what is to be told and the
+// keys. A page too long for the window scrolls, and what the keys are for stays
+// in sight.
 func (m Model) screen() []line {
-	tabs := plain("  " + bold(cli.Product) + "  " + reverse(bold(" "+m.say.spaces+" ")))
-	top, bottom := []line{plain(""), tabs, plain("")}, []line{plain("")}
-	low := m.height > 0 && m.height < 10
-	if low {
+	top, bottom := []line{plain(""), {m.tabLine(), tabRow}, plain("")}, []line{plain("")}
+	if m.low() {
 		top, bottom = top[1:2], nil
 	}
 	if m.notice != "" {
 		told := m.wrapped(m.notice)
-		if !low {
+		if !m.low() {
 			told = append(told, plain(""))
 		}
 		if m.height > 0 { // the cursor's row and the keys stay
@@ -64,11 +80,11 @@ func (m Model) screen() []line {
 		bottom = append(bottom, told...)
 	}
 	bottom = append(bottom, plain("  "+dim(m.keys())))
-	list := m.list()
+	page := m.page()
 	if m.height > 0 {
-		list = m.scroll(list, max(m.height-len(top)-len(bottom), 1))
+		page = m.scroll(page, max(m.height-len(top)-len(bottom), 1))
 	}
-	lines := slices.Concat(top, list, bottom)
+	lines := slices.Concat(top, page, bottom)
 	for i := range lines {
 		if m.width > 2 && ansi.StringWidth(lines[i].text) > m.width {
 			// one column spare: some terminals draw the ellipsis two wide
@@ -76,6 +92,58 @@ func (m Model) screen() []line {
 		}
 	}
 	return lines
+}
+
+// tabNames are the tabs, in the order of the pages.
+func (m Model) tabNames() []string { return []string{m.say.spaces, m.say.settings} }
+
+// tabLine is the product and the tabs, each as wide whether it is the page
+// shown or not.
+func (m Model) tabLine() string {
+	text := "  " + bold(cli.Product) + "  "
+	for i, name := range m.tabNames() {
+		if i == m.tab {
+			text += reverse(bold(" "+name+" ")) + " "
+		} else {
+			text += " " + name + "  "
+		}
+	}
+	return text
+}
+
+// tabAt is the tab at column x of that line, -1 when none is.
+func (m Model) tabAt(x int) int {
+	left := ansi.StringWidth(cli.Product) + 4
+	for i, name := range m.tabNames() {
+		right := left + ansi.StringWidth(name) + 2
+		if x >= left && x < right {
+			return i
+		}
+		left = right + 1
+	}
+	return -1
+}
+
+// page is what lies between the tabs and what is told.
+func (m Model) page() []line {
+	switch {
+	case m.tab == settingsTab:
+		return m.settingsPage()
+	case m.form != nil:
+		return m.createPage()
+	}
+	return m.list()
+}
+
+// focus is the row that must stay in sight.
+func (m Model) focus() int {
+	switch {
+	case m.tab == settingsTab:
+		return languageRow
+	case m.form != nil:
+		return inputRow
+	}
+	return m.cursor
 }
 
 // wrapped is text as lines of the screen. A sentence is not cut off as a row
@@ -103,26 +171,42 @@ func (m Model) columns() (name, tool int) {
 	return name, tool
 }
 
-// arrows are the columns where the two arrows beside the tool start.
-func (m Model) arrows() (left, right int) {
-	name, tool := m.columns()
-	left = nameColumn + name + nameGap
-	return left, left + arrowWidth + tool
+// arrows are the columns where the two arrows beside a value start, in columns
+// of these widths.
+func arrows(nameWidth, valueWidth int) (left, right int) {
+	left = nameColumn + nameWidth + nameGap
+	return left, left + arrowWidth + valueWidth
 }
 
-// list is the spaces, one to a line, the invalid ones in a block of their own.
-func (m Model) list() []line {
-	if len(m.rows) == 0 {
-		return m.wrapped(fmt.Sprintf(m.say.none, contract.Name+" space new"))
+// entry is a line the cursor can be on: pointer, mark, name, and a value in the
+// room between its arrows, which show when it can be switched here. The columns
+// have set widths, so that nothing moves when a value changes.
+func entry(here bool, mark, name string, nameWidth int, value string, valueWidth int, switchable bool) string {
+	pointer, gap := "  ", strings.Repeat(" ", nameWidth-ansi.StringWidth(name)+nameGap)
+	if here {
+		pointer, name = hot("❯")+" ", hot(name)
 	}
-	var lines []line
+	after := strings.Repeat(" ", valueWidth-ansi.StringWidth(value))
+	if here && switchable {
+		value = dim("< ") + hot(value) + after + dim(" >")
+	} else {
+		value = "  " + dim(value) + after + "  "
+	}
+	return pointer + mark + " " + name + gap + value
+}
+
+// list is the line that makes a space and the spaces, one to a line, the
+// invalid ones in a block of their own.
+func (m Model) list() []line {
+	add := "  + " + m.say.create
+	if m.cursor == addRow {
+		add = hot("❯") + " + " + hot(m.say.create)
+	}
+	lines := []line{{add, addRow}}
 	name, tool := m.columns()
 	for i, r := range m.rows {
 		if r.invalid() && (i == 0 || !m.rows[i-1].invalid()) {
-			if i > 0 {
-				lines = append(lines, plain(""))
-			}
-			lines = append(lines, plain("  "+bold(m.say.invalid)))
+			lines = append(lines, plain(""), plain("  "+bold(m.say.invalid)))
 		}
 		lines = append(lines, line{m.row(i, name, tool), i})
 	}
@@ -132,30 +216,20 @@ func (m Model) list() []line {
 // row is the line of the space at i, in columns of these widths.
 func (m Model) row(i, nameWidth, toolWidth int) string {
 	r, here := m.rows[i], i == m.cursor
-	name := filepath.Base(r.Path)
-	gap := strings.Repeat(" ", nameWidth-ansi.StringWidth(name)+nameGap)
-	pointer, mark := "  ", green(bold("✔"))
-	if here {
-		pointer, name = hot("❯")+" ", hot(name)
-	}
+	mark := green(bold("✔"))
 	if r.Off || r.invalid() {
 		mark = dim("○")
 	}
-	tool := strings.Repeat(" ", toolWidth+2*arrowWidth)
+	tool := ""
 	if !r.invalid() && len(m.tools) > 0 {
-		chosen := m.tools[m.toolOf(r.ID)].Name
-		after := strings.Repeat(" ", toolWidth-ansi.StringWidth(chosen))
-		if here && !r.Off && len(m.tools) > 1 {
-			tool = dim("< ") + hot(chosen) + after + dim(" >")
-		} else {
-			tool = "  " + dim(chosen) + after + "  "
-		}
+		tool = m.tools[m.toolOf(r.ID)].Name
 	}
 	path := "   " + m.short(r.Path)
 	if !here {
 		path = dim(path)
 	}
-	return pointer + mark + " " + name + gap + tool + path
+	switchable := tool != "" && !r.Off && len(m.tools) > 1
+	return entry(here, mark, filepath.Base(r.Path), nameWidth, tool, toolWidth, switchable) + path
 }
 
 // short is path with the home written as ~.
@@ -166,15 +240,28 @@ func (m Model) short(path string) string {
 	return path
 }
 
-// keys are those that do something where the cursor is. A narrow window gives
-// up the switch of tools first, then the row's second key, then its main one;
-// the one that leaves stays.
+// keys are those that do something here. A narrow window gives up the switch of
+// pages first, then the switch of tools, then the row's second key, then its
+// main one; the one that leaves stays.
 func (m Model) keys() string {
 	var tool, act, other string
-	if m.cursor >= 0 {
+	leave := m.say.quit
+	switch {
+	case m.tab == settingsTab:
+		act = m.say.change
+	case m.form != nil:
+		if m.form.says.acts() {
+			act = m.say.confirm
+		}
+		if len(m.rows) > 0 {
+			leave = m.say.back
+		}
+	case m.cursor == addRow:
+		act = m.say.add
+	default:
 		switch r := m.rows[m.cursor]; {
 		case r.invalid():
-			act, other = m.say.remake, m.say.del
+			act, other = m.say.add, m.say.del
 		case r.Off:
 			act = m.say.on
 		default:
@@ -184,8 +271,8 @@ func (m Model) keys() string {
 			}
 		}
 	}
-	shown := slices.DeleteFunc([]string{tool, act, other, m.say.quit}, func(k string) bool { return k == "" })
-	for _, spare := range []string{tool, other, act} {
+	shown := slices.DeleteFunc([]string{m.say.tab, tool, act, other, leave}, func(k string) bool { return k == "" })
+	for _, spare := range []string{m.say.tab, tool, other, act} {
 		if m.width <= 0 || ansi.StringWidth("  "+strings.Join(shown, " · ")) <= m.width {
 			break
 		}
@@ -194,35 +281,41 @@ func (m Model) keys() string {
 	return strings.Join(shown, " · ")
 }
 
-// scroll is the part of the list that fits into room lines, the cursor near its
-// middle. Its first and last line then say how many spaces are further up and
-// down, unless there are too few lines to spare them.
-func (m Model) scroll(list []line, room int) []line {
-	if len(list) <= room {
-		return list
+// scroll is the part of the page that fits into room lines, the row in focus
+// near its middle. Its first and last line then say how many spaces are further
+// up and down, unless there are too few lines to spare them.
+func (m Model) scroll(page []line, room int) []line {
+	if len(page) <= room {
+		return page
 	}
-	at := max(0, slices.IndexFunc(list, func(l line) bool { return l.row >= 0 && l.row == m.cursor }))
-	first := min(max(at-room/2, 0), len(list)-room)
-	shown := slices.Clone(list[first : first+room])
-	if room >= 3 && len(m.rows) > 0 {
-		if first > 0 {
-			shown[0] = m.more("↑", list[:first+1])
+	focus := m.focus()
+	at := max(0, slices.IndexFunc(page, func(l line) bool { return l.row == focus }))
+	first := min(max(at-room/2, 0), len(page)-room)
+	shown := slices.Clone(page[first : first+room])
+	if room >= 3 {
+		if n := spaces(page[:first+1]); first > 0 && n > 0 {
+			shown[0] = m.more("↑", n)
 		}
-		if first+room < len(list) {
-			shown[room-1] = m.more("↓", list[first+room-1:])
+		if n := spaces(page[first+room-1:]); first+room < len(page) && n > 0 {
+			shown[room-1] = m.more("↓", n)
 		}
 	}
 	return shown
 }
 
-// more stands for hidden, the lines out of sight.
-func (m Model) more(arrow string, hidden []line) line {
+// spaces counts those on lines.
+func spaces(lines []line) int {
 	n := 0
-	for _, l := range hidden {
+	for _, l := range lines {
 		if l.row >= 0 {
 			n++
 		}
 	}
+	return n
+}
+
+// more stands for the n spaces out of sight.
+func (m Model) more(arrow string, n int) line {
 	return plain("  " + dim(arrow+" "+fmt.Sprintf(m.say.more, n)))
 }
 

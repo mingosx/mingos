@@ -8,7 +8,7 @@
 	- `cmd/<程序名>/`：只有 `main.go`，把环境读一次，往下传。
 	- `internal/command/`：它的 `--help`、每个词做什么。代码先放 `run.go`，大到一个文件看不完再另开包。
 	- `contract/`：别的组件能引用的全部，至少有组件名与一份词的清单。
-- `shared/` 放程序共用的包，包括 `cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`jsonl`（逐行读写数据）、`settings`（读 `settings.json`）、`language`（电脑设的是中文还是英文）、`aitool`（认得哪几家 AI 工具，在 PATH 上找程序）、`handover`（换成另一个程序）、`gittool`（查找和安装 Git）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
+- `shared/` 放程序共用的包，包括 `cli`（命令行解析、帮助、输出、退出码、错误码）、`basedir`（家目录下的位置）、`jsonl`（逐行读写数据）、`settings`（读 `settings.json`，改里面的语言）、`language`（电脑设的是中文还是英文）、`aitool`（认得哪几家 AI 工具，在 PATH 上找程序）、`handover`（换成另一个程序）、`gittool`（查找和安装 Git）、`testseal`（测试碰不到真家目录）。仓库根的 Go 文件只有测试。
 - 引用方向：别的组件只经它的 `contract/` 引用；`contract/` 不引用任何组件的 `internal/`、`cmd/`；`shared/` 不引用组件。
 - 根的 `contract` 引用时用原名，组件的一律起别名 `<组件名>contract`（如 `installcontract`）。
 - 错误码：哪个程序都用得上的在 `shared/cli`；别的组件也会遇到的放所属组件的 `contract`。只给自己用的放 `command`，跟根一样。更里层的包也要报时才单开 `internal/codes`，今天只有 `install` 是这样。

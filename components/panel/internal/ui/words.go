@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"path/filepath"
 	"strings"
 
 	spacecontract "github.com/mingosx/mingos/components/space/contract"
+	"github.com/mingosx/mingos/root/contract"
 	"github.com/mingosx/mingos/shared/aitool"
 	"github.com/mingosx/mingos/shared/cli"
 	"github.com/mingosx/mingos/shared/gittool"
@@ -11,11 +13,18 @@ import (
 
 // words are what the screen says in one language.
 type words struct {
-	spaces, invalid, more                  string
-	tool, open, off, on, remake, del, quit string // the keys at the bottom
-	none, noTool, noProgram, badSettings   string
-	refused                                map[string]string // by the code mingos-space refuses with
-	failure                                FailureWords
+	code                            string // of the language, as settings.json has it
+	spaces, settings, invalid, more string // the tabs, and over a list
+	create                          string // the line and the page that make a space
+
+	// the keys at the bottom
+	tab, tool, open, off, on, add, del, change, confirm, back, quit string
+
+	location, language, name       string         // name is this language's own
+	verdicts                       [broken]string // what the create page says
+	noTool, noProgram, badSettings string
+	refused                        map[string]string // by the code mingos-space refuses with
+	failure                        FailureWords
 }
 
 // FailureWords are what the command line says when the tool does not start, once
@@ -36,14 +45,27 @@ var toolNames = func() []string {
 	return names
 }()
 
+// example is a place that suits a space.
+var example = "~" + string(filepath.Separator) + contract.Name
+
 var chinese = words{
-	spaces: "仓库", invalid: "无效仓库", more: "还有 %d 个",
-	tool: "←/→ 换工具", open: "enter 打开", off: "space 停用", on: "space 启用",
-	remake: "enter 创建仓库", del: "del 移除", quit: "esc 退出",
-	none:        "还没有仓库。跟 AI 说一声建一个，或者运行 %s",
+	code: "zh", spaces: "仓库", settings: "设置", invalid: "无效仓库", more: "还有 %d 个",
+	create: "创建仓库",
+	tab:    "tab 切换", tool: "←/→ 换工具", open: "enter 打开", off: "space 停用", on: "space 启用",
+	add: "enter 创建仓库", del: "del 移除",
+	change: "←/→ 更改", confirm: "enter 确定", back: "esc 返回", quit: "esc 退出",
+	location: "位置", language: "语言", name: "中文",
+	verdicts: [broken]string{
+		unwritten: "输入一个位置，也可以把文件夹拖进来",
+		nested:    "这个位置在另一个仓库里面，请换个地方",
+		known:     "这里本来就是一个仓库，回车后直接加进来",
+		unfit:     "家目录本身和桌面、下载、文稿、OneDrive 里不适合放仓库，请换个地方，比如 " + example,
+		filled:    "这个文件夹里已经有东西，回车后它会变成仓库，原来的东西不动",
+		fresh:     "回车后会新建，并搭好里面的目录",
+	},
 	noTool:      "没找到 AI 工具（" + strings.Join(toolNames, "、") + "）",
 	noProgram:   "启动前要先跑的程序 %s 找不到，见 settings.json",
-	badSettings: "%s 读不懂，改好了才能启动：%s",
+	badSettings: "%s 有问题，改好了再试：%s",
 	refused: map[string]string{
 		spacecontract.UnsafePath.Code: "这里不能放仓库：不能在另一个仓库里面，也不能是家目录本身，或在桌面、下载、文稿、OneDrive 里",
 		spacecontract.NotEmpty.Code:   "原来的位置里现在有别的东西，没有动它",
@@ -59,13 +81,23 @@ var chinese = words{
 }
 
 var english = words{
-	spaces: "Spaces", invalid: "Invalid spaces", more: "%d more",
-	tool: "←/→ tool", open: "enter open", off: "space disable", on: "space enable",
-	remake: "enter create space", del: "del remove", quit: "esc quit",
-	none:        "No spaces yet. Ask your AI to make one, or run %s",
+	code: "en", spaces: "Spaces", settings: "Settings", invalid: "Invalid spaces", more: "%d more",
+	create: "Create space",
+	tab:    "tab switch", tool: "←/→ tool", open: "enter open", off: "space disable", on: "space enable",
+	add: "enter create space", del: "del remove",
+	change: "←/→ change", confirm: "enter confirm", back: "esc back", quit: "esc quit",
+	location: "Location", language: "Language", name: "English",
+	verdicts: [broken]string{
+		unwritten: "Type a location, or drag a folder in",
+		nested:    "This is inside another space. Please pick another place",
+		known:     "This is already a space. Enter adds it",
+		unfit:     "The home itself, Desktop, Downloads, Documents and OneDrive do not suit a space. Please pick another place, such as " + example,
+		filled:    "This folder already has files. Enter turns it into a space and leaves them alone",
+		fresh:     "Enter creates it, with the folders inside",
+	},
 	noTool:      "No AI tool found (" + strings.Join(toolNames, ", ") + ")",
 	noProgram:   "The program to run before the start, %s, is not found. See settings.json",
-	badSettings: "%s cannot be read, so nothing is started: %s",
+	badSettings: "%s has a problem. Fix it, then try again: %s",
 	refused: map[string]string{
 		spacecontract.UnsafePath.Code: "A space cannot be here: not inside another space, nor the home itself, Desktop, Downloads, Documents or OneDrive",
 		spacecontract.NotEmpty.Code:   "There are other files at its place now. They are left alone",
