@@ -494,12 +494,22 @@ func TestOnlyEnteringASpaceWritesWhereItIs(t *testing.T) {
 	if !s.quit {
 		t.Errorf("enter does not start:\n%s", s.text())
 	}
-	if s := w.open(w.home); s.mark("larch") != "✔" {
+	if s = w.open(w.home); s.mark("larch") != "✔" {
 		t.Errorf("seen from outside afterwards:\n%s", s.text())
 	}
 	if got := w.listed(); !maps.Equal(got, map[string]string{id: moved}) {
 		t.Errorf("registered %q; want %s at %s alone", got, id, moved)
 	}
+	// A checkout in another window can take its mark away while the panel is
+	// open: add would then make a new space of the folder.
+	w.check(os.RemoveAll(filepath.Join(moved, ".mingos")))
+	before, record = w.tree(moved), w.read(w.registry())
+	s.to("larch")
+	s.press("enter")
+	if got := w.read(w.registry()); !s.quit || got != record {
+		t.Errorf("a space that lost its mark: started: %t; want the list as it was, it reads %q", s.quit, got)
+	}
+	w.unchanged(moved, before)
 }
 
 // Enter right after opening must not land on a space that is gone: there it
