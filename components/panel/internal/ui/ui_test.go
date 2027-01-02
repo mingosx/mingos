@@ -597,54 +597,35 @@ func TestChangingTheLanguageLeavesTheOtherSettings(t *testing.T) {
 		return s
 	}
 	chinese := func(s *screen) bool { return strings.Contains(s.text(), "仓库") }
-	compact := func(data string) string {
-		var b bytes.Buffer
-		w.check(json.Compact(&b, []byte(data)))
-		return b.String()
+	// Where among the others the language is written is free.
+	without := func(data, item string) string {
+		return strings.NewReplacer(","+item, "", item+",", "", item, "").Replace(data)
 	}
 
+	const en, zh = `"language":"en"`, `"language":"zh"`
 	// In no order a program would give them, and with a number a float rounds.
-	const written = `{
-  "zoom": 9007199254740993,
-  "before_start": {"claude": ["gatekeeper", "--strict"]},
-  "language": "en",
-  "editor": {"tabs": {"width": 4}}
-}
-`
-	w.settings(written)
-	s := onSettings()
-	s.press("right")
-	if got, want := compact(w.read(file)), strings.Replace(compact(written), `"en"`, `"zh"`, 1); !chinese(s) || got != want {
-		t.Errorf("want Chinese at once and settings %s; have %s:\n%s", want, got, s.text())
-	}
-	s.press("right")
-	if got, want := compact(w.read(file)), compact(written); chinese(s) || got != want {
-		t.Errorf("want English again and settings %s; have %s:\n%s", want, got, s.text())
-	}
-
-	// With no language on file the screen follows the computer, whatever that is
-	// set to: the key must turn what is on the screen.
-	for _, c := range []struct{ name, written string }{
-		{"a file that names none", `{"zoom": 9007199254740993, "before_start": {"claude": ["gatekeeper", "--strict"]}}`},
-		{"no file", ""},
-	} {
-		if c.written == "" {
+	const others = `"zoom":9007199254740993,"before_start":{"claude":["gatekeeper","--strict"]}`
+	// With none on file the screen follows the computer, whatever that is set
+	// to: the key must turn what is on the screen. "" is no file at all.
+	for _, written := range []string{`{` + others + `,` + en + `,"editor":{"tabs":{"width":4}}}`, `{` + others + `}`, ""} {
+		if written == "" {
 			w.check(os.Remove(file))
 		} else {
-			w.settings(c.written)
+			w.settings(written)
 		}
 		s := onSettings()
-		was := chinese(s)
-		s.press("right")
-		item := `"language":"en"`
-		if chinese(s) {
-			item = `"language":"zh"`
-		}
-		got := compact(w.read(file))
-		// Where among the others the language is put is free.
-		rest := strings.NewReplacer(","+item, "", item+",", "", item, "").Replace(got)
-		if chinese(s) == was || !strings.Contains(got, item) || rest != compact(cmp.Or(c.written, "{}")) {
-			t.Errorf("%s: want the other language on the screen and %s on file, the rest kept; have %s:\n%s", c.name, item, got, s.text())
+		for range 2 {
+			was, item := chinese(s), en
+			s.press("right")
+			if chinese(s) {
+				item = zh
+			}
+			var b bytes.Buffer
+			w.check(json.Compact(&b, []byte(w.read(file))))
+			got := b.String()
+			if chinese(s) == was || !strings.Contains(got, item) || without(got, item) != without(cmp.Or(written, "{}"), en) {
+				t.Errorf("from %q: want the other language on the screen and %s on file, the rest kept; have %s:\n%s", written, item, got, s.text())
+			}
 		}
 	}
 
