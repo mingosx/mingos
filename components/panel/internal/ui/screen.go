@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	spacecontract "github.com/mingosx/mingos/components/space/contract"
 	"github.com/mingosx/mingos/shared/cli"
 )
 
@@ -20,11 +21,12 @@ type line struct {
 }
 
 const (
-	addRow      = -1 - iota // the line that makes a space
-	noRow                   // nothing for the cursor or a click
-	tabRow                  // the tabs
-	languageRow             // the one of the settings page
-	inputRow                // where the location is typed
+	addRow       = -1 - iota // the line that makes a space
+	noRow                    // nothing for the cursor or a click
+	tabRow                   // the tabs
+	languageRow              // the one of the settings page
+	inputRow                 // where the location is typed
+	componentRow             // the first component's; each next one's is one less
 )
 
 func plain(text string) line { return line{text, noRow} }
@@ -97,7 +99,13 @@ func (m Model) screen() []line {
 
 // tabs are the pages that have a tab now, in order. Drawing them, clicking one
 // and the tab key all go by this.
-func (m Model) tabs() []tab { return []tab{spacesTab, settingsTab} }
+func (m Model) tabs() []tab {
+	all := []tab{spacesTab, componentsTab, settingsTab}
+	if !m.has[spacecontract.Name] {
+		return all[1:]
+	}
+	return all
+}
 
 // tabLine is the product and the tabs, each as wide whether it is the page
 // shown or not.
@@ -146,6 +154,8 @@ func (m *Model) current() page {
 				m.turnLanguage()
 			}
 		}}
+	case m.tab == componentsTab:
+		return m.onComponents()
 	case m.form != nil:
 		p := page{lines: m.createPage, focus: inputRow, press: m.edit,
 			paste: func(text string) { m.write(m.dropped(m.form.typed, text)) }}
@@ -246,10 +256,6 @@ func (m Model) list() []line {
 // row is the line of the space at i, in columns of these widths.
 func (m Model) row(i, nameWidth, toolWidth int) string {
 	r, here := m.rows[i], i == m.cursor
-	mark := green(bold("✔"))
-	if r.Off || r.invalid() {
-		mark = dim("○")
-	}
 	tool := ""
 	if !r.invalid() && len(m.tools) > 0 {
 		tool = m.tools[m.toolOf(r.ID)].Name
@@ -259,7 +265,15 @@ func (m Model) row(i, nameWidth, toolWidth int) string {
 		path = dim(path)
 	}
 	switchable := tool != "" && !r.Off && len(m.tools) > 1
-	return entry(here, mark, filepath.Base(r.Path), nameWidth, tool, toolWidth, switchable) + path
+	return entry(here, mark(!r.Off && !r.invalid()), filepath.Base(r.Path), nameWidth, tool, toolWidth, switchable) + path
+}
+
+// mark shows what is there to be used and what is not.
+func mark(on bool) string {
+	if on {
+		return green(bold("✔"))
+	}
+	return dim("○")
 }
 
 // short is path with the home written as ~.

@@ -52,14 +52,46 @@ func (m *Model) reload(id string, err error) {
 	}
 }
 
-// space runs one action of mingos-space, found by its manifest, and answers the
-// ID the reply names.
+// space runs one action of mingos-space and answers the ID the reply names.
 func (m Model) space(action string, args ...string) (string, error) {
-	dir, err := contract.ComponentsDir(m.in.Base)
+	r, err := m.ask(spacecontract.Name, append([]string{spacecontract.Name, action}, args...)...)
+	return r.ID, err
+}
+
+// reply is what the panel reads of a component's answer.
+type reply struct {
+	ID       string   `json:"id"`        // of a space
+	KeptDirs []string `json:"kept_dirs"` // of an uninstall
+	Code     string   `json:"code"`
+	Message  string   `json:"message"`
+}
+
+// ask runs a word of the component name, found by its manifest, and answers what
+// it replies.
+func (m Model) ask(name string, words ...string) (reply, error) {
+	program, err := m.program(name)
 	if err != nil {
-		return "", cli.BaseDirUnknown(err)
+		return reply{}, err
 	}
-	file := filepath.Join(dir, spacecontract.Name+".json")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, words...)
+	cmd.Env, cmd.WaitDelay = m.in.Env, 5*time.Second
+	out, runErr := cmd.Output()
+	var r reply
+	err = json.Unmarshal(out, &r)
+	switch {
+	case r.Code != "":
+		return reply{}, &cli.Error{Code: r.Code, Message: r.Message}
+	case cmp.Or(runErr, err) != nil:
+		return reply{}, fmt.Errorf("%s: %w", program, cmp.Or(runErr, err))
+	}
+	return r, nil
+}
+
+// program is what the manifest of the component name has run for it.
+func (m Model) program(name string) (string, error) {
+	file := m.manifest(name)
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return "", cli.IOFailed("reading", file, err)
@@ -68,24 +100,13 @@ func (m Model) space(action string, args ...string) (string, error) {
 	if bad != nil {
 		return "", cli.IOFailed("reading", file, errors.New(bad.Detail))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, manifest.Program, append([]string{spacecontract.Name, action}, args...)...)
-	cmd.Env, cmd.WaitDelay = m.in.Env, 5*time.Second
-	out, runErr := cmd.Output()
-	var reply struct {
-		ID      string `json:"id"`
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}
-	err = json.Unmarshal(out, &reply)
-	switch {
-	case reply.Code != "":
-		return "", &cli.Error{Code: reply.Code, Message: reply.Message}
-	case cmp.Or(runErr, err) != nil:
-		return "", fmt.Errorf("%s: %w", manifest.Program, cmp.Or(runErr, err))
-	}
-	return reply.ID, nil
+	return manifest.Program, nil
+}
+
+// manifest is where the manifest of the component name is.
+func (m Model) manifest(name string) string {
+	dir, _ := contract.ComponentsDir(m.in.Base) // New has found the home
+	return filepath.Join(dir, name+".json")
 }
 
 // unreadable says of the settings why they cannot be used, the file's name

@@ -1,6 +1,7 @@
 // Package ui is the panel's screen: its pages, what each key and click does
 // there, and what is to be started once the screen is gone. It reads the
-// registry of spaces and changes it only by running mingos-space.
+// registry of spaces and changes it only by running mingos-space, and
+// uninstalls a component only by running mingos-install.
 package ui
 
 import (
@@ -27,14 +28,20 @@ type Input struct {
 	Base basedir.Env
 }
 
-// Start is the tool the user chose, for once the screen is gone.
+// Start is what the user chose to run once the screen is gone: the tool of a
+// space, or the install of a component.
 type Start struct {
-	Name  string   // of the tool, as shown
-	Path  string   // its program
-	Dir   string   // the root of the space, where it starts
-	Check []string // the user's command to run first, its program found; nil when there is none
+	Name  string   // of the tool or the component, as shown
+	Path  string   // the tool's program
+	Dir   string   // the root of the space, where the tool starts; "" to stay
+	Check []string // to run first, its program found: the user's command, or the install line; nil when there is none
+	Says  string   // printed before Check runs, "" for nothing
 
-	Failure FailureWords // to say if the tool does not start after all
+	// Installed is set for an install, and asked once Check has run: the panel's
+	// program, to start in the tool's place, and whether the component is there.
+	Installed func() (panel string, there bool)
+
+	Failure FailureWords // to say if it does not start after all
 }
 
 // tab names a page that has a tab, not where the tab stands: that moves when a
@@ -43,6 +50,7 @@ type tab int
 
 const (
 	spacesTab tab = iota
+	componentsTab
 	settingsTab
 )
 
@@ -54,6 +62,8 @@ type Model struct {
 	tools  []installed
 	picked map[string]string // the program of the tool last chosen for a space, by ID
 	tab    tab               // the tab in front
+	has    map[string]bool   // the optional components installed, by name
+	part   int               // the component the cursor is on, on their page
 	rows   []row             // the spaces, the invalid ones last
 	cursor int               // the row it is on, or addRow
 	form   *form             // the create page, open in place of the list; nil when it is not
@@ -85,7 +95,7 @@ func New(in Input) (Model, error) {
 		return Model{}, cli.BaseDirUnknown(err)
 	}
 	set, _ := settings.Read(own) // a refused file is told of when something is to be started
-	m := Model{in: in, own: own, say: english, picked: map[string]string{}, cursor: addRow}
+	m := Model{in: in, own: own, say: english, picked: map[string]string{}, has: map[string]bool{}, cursor: addRow}
 	if set.Lang(in.Env) == "zh" {
 		m.say = chinese
 	}
@@ -98,6 +108,13 @@ func New(in Input) (Model, error) {
 	choices, _ := readChoices(ChoicesFile(own)) // what cannot be read counts as nothing chosen
 	for _, c := range choices {
 		m.picked[c.ID], last = c.Tool, c.ID
+	}
+	for _, c := range components {
+		m.has[c.name] = m.registered(c.name)
+	}
+	m.tab = m.tabs()[0]
+	if !m.has[spacecontract.Name] { // no spaces to list, nor anything to make one with
+		return m, nil
 	}
 	here, err := m.load()
 	if err != nil {
@@ -231,6 +248,11 @@ func (m *Model) click(x, y int) tea.Cmd {
 	case row == languageRow:
 		name, value := languageColumns()
 		return m.arrow(x, name, value)
+	case row <= componentRow:
+		m.part, m.notice = componentRow-row, ""
+		if x == markColumn {
+			return m.press("space", "")
+		}
 	case row == addRow || row >= 0:
 		was := m.cursor
 		m.cursor, m.notice = row, ""

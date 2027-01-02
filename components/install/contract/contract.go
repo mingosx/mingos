@@ -5,7 +5,12 @@
 // It is imported as installcontract, the root's as contract.
 package contract
 
-import "github.com/mingosx/mingos/shared/cli"
+import (
+	"runtime"
+	"strings"
+
+	"github.com/mingosx/mingos/shared/cli"
+)
 
 // Name is the component's name.
 const Name = "install"
@@ -25,6 +30,15 @@ var Words = []cli.Word{
 	{Name: "uninstall", Description: "remove mingos, or only the components you name; the data components keep for you stays", Options: []cli.Option{
 		{Name: Components, Value: "NAMES", Optional: true, Description: "remove only these optional components: comma-separated names, or all by itself for every optional one. By default all of mingos goes"},
 	}},
+}
+
+// InstallLineWith is the install line that adds the optional component name, as
+// a person types it into sh, on Windows into PowerShell.
+func InstallLineWith(name string) string {
+	if runtime.GOOS == "windows" {
+		return `$text = ` + strings.TrimSuffix(cli.InstallLine, " | iex") + ` -ErrorAction Stop; iex "& { $text } install ` + name + `"`
+	}
+	return cli.InstallLine + " -s -- install " + name
 }
 
 func missingFrom(line cli.Line) *cli.Error {
